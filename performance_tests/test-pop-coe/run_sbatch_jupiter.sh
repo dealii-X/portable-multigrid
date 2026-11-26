@@ -15,9 +15,11 @@
 # takes the largest size that fits, 270M DoFs per GPU: 1076890625 DoFs on the 4
 # GPUs of a node. One report per rank in pop-coe-<job>/.
 #
-# Build and submit from this directory:
+# Build and submit from this directory (KOKKOS_PREFIX: the Kokkos install of
+# deal.II, see docs/building_with_kokkos_cuda.md):
 #
 #   source ../../scripts/jupiter/env.sh [DEAL_II_DIR]
+#   export OMPI_CXX=$KOKKOS_PREFIX/bin/nvcc_wrapper OMPI_CC=gcc
 #   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEAL_II_DIR=$DEAL_II_DIR
 #   cmake --build build
 #   sbatch run_sbatch_jupiter.sh
