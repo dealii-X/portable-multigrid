@@ -18,6 +18,7 @@
 //             [--coarse=cg|amg-cg|amg] [--amg-every=K] [--coarse-tol=tol]
 //             [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]
 //             [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]
+//             [--macroscopic]
 //
 // SVK: E = 1 (--youngs), nu = 0.3. Ogden (decoupled, Portable::OgdenMaterial) by default
 // the alveolar wall of Singh et al. (2024), Table 2, as in ExaDG's
@@ -44,6 +45,11 @@
 // displacement increment, scaled by the ratio of the load increments, in
 // place of the homogeneous deformation; --first-step=f adds a first load
 // step f / n_load_steps, which gives a first increment to extrapolate.
+//
+// --macroscopic prints after each load step the macroscopic first
+// Piola-Kirchhoff stress (the integral over the solid divided by the volume
+// of the bounding box) and the reference and current solid volume, the
+// macroscopic quantities of ExaDG's alveolar_hex application.
 //
 // --pmg preconditions CG by polynomial multigrid (tangent_pmg.h): degrees
 // p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 5), CG to
@@ -73,6 +79,7 @@
 
 #include <deal.II/fe/fe_q.h>
 #include <deal.II/fe/fe_system.h>
+#include <deal.II/fe/fe_values.h>
 #include <deal.II/fe/mapping_q.h>
 
 #include <deal.II/grid/grid_generator.h>
@@ -145,6 +152,7 @@ struct Options
   unsigned int   amg_every        = 1;
   double         first_step       = 1.;
   bool           extrapolate      = false;
+  bool           macroscopic      = false;
   unsigned int   smoothing_degree = 5;
 };
 
@@ -429,6 +437,61 @@ run(const Options &options, const Material &material, const std::string &materia
   if (output)
     write_solution(0, 0.);
 
+  // --macroscopic: the first Piola-Kirchhoff stress integrated over the solid
+  // and divided by the volume of the bounding box, and the reference and
+  // current solid volume (as the macroscopic quantities of ExaDG's
+  // alveolar_hex application)
+  const auto print_macroscopic = [&](const double load)
+  {
+    LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+    rw.import_elements(u, VectorOperation::insert);
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> u_host(locally_owned_dofs,
+                                                                         locally_relevant_dofs,
+                                                                         comm);
+    u_host.import_elements(rw, VectorOperation::insert);
+    constraints.distribute(u_host);
+    u_host.update_ghost_values();
+
+    const QGauss<dim> quadrature(degree + 1);
+    FEValues<dim>     fe_values(mapping, fe, quadrature, update_gradients | update_JxW_values);
+    const FEValuesExtractors::Vector    displacement(0);
+    std::vector<Tensor<2, dim, Number>> grad_u(quadrature.size());
+
+    // P (row-major), reference volume, current volume
+    std::vector<double> sums(dim * dim + 2, 0.);
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned())
+        {
+          fe_values.reinit(cell);
+          fe_values[displacement].get_function_gradients(u_host, grad_u);
+          for (const unsigned int q : fe_values.quadrature_point_indices())
+            {
+              const Tensor<2, dim, Number> P = material.stress(grad_u[q]);
+              Tensor<2, dim, Number>       F = grad_u[q];
+              for (unsigned int d = 0; d < dim; ++d)
+                {
+                  F[d][d] += 1.;
+                  for (unsigned int e = 0; e < dim; ++e)
+                    sums[d * dim + e] += P[d][e] * fe_values.JxW(q);
+                }
+              sums[dim * dim] += fe_values.JxW(q);
+              sums[dim * dim + 1] += determinant(F) * fe_values.JxW(q);
+            }
+        }
+    Utilities::MPI::sum(sums, comm, sums);
+
+    double box_volume = 1.;
+    for (unsigned int d = 0; d < dim; ++d)
+      box_volume *= box.side_length(d);
+
+    const std::streamsize precision = pcout.get_stream().precision();
+    pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " P";
+    for (unsigned int i = 0; i < dim * dim; ++i)
+      pcout << " " << sums[i] / box_volume;
+    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1]
+          << std::defaultfloat << std::setprecision(precision) << std::endl;
+  };
+
   // load factors 1/n, ..., 1; --first-step=f < 1 puts f/n in front (as the
   // quasi-static driver of ExaDG with f = 0.01)
   std::vector<double> loads;
@@ -556,6 +619,8 @@ run(const Options &options, const Material &material, const std::string &materia
             }
         }
       AssertThrow(converged, ExcMessage("Newton did not converge"));
+      if (options.macroscopic)
+        print_macroscopic(load);
       if (output)
         write_solution(step, load);
     }
@@ -620,6 +685,8 @@ main(int argc, char *argv[])
         options.first_step = std::stod(a.substr(13));
       else if (a == "--extrapolate")
         options.extrapolate = true;
+      else if (a == "--macroscopic")
+        options.macroscopic = true;
       else if (a == "--pmg")
         options.pmg = true;
       else if (a == "--outer=cg")
@@ -669,7 +736,7 @@ main(int argc, char *argv[])
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--coarse-tol=tol]"
                 << " [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
-                << std::endl;
+                << " [--macroscopic]" << std::endl;
     return 1;
   };
 
