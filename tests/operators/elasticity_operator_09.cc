@@ -141,9 +141,12 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &materi
     report(name, relative_l2_difference(dst, dst_ref), tolerance);
   };
 
-  const auto linearized = [&](VectorType &d, const VectorType &s) { op.vmult_linearized(d, s); };
+  // the linearization point: u, then 0
+  const VectorType *point      = &u;
+  const auto        linearized = [&](VectorType &d, const VectorType &s)
+  { op.vmult_linearized(d, s, *point); };
   const auto linearized_fused = [&](VectorType &d, const VectorType &s)
-  { op.vmult_linearized_fused(d, s); };
+  { op.vmult_linearized_fused(d, s, *point); };
 
   {
     VectorType residual(u);
@@ -183,12 +186,28 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &materi
         op.evaluate_residual_fused(residual, v);
       }
       check("vmult_linearized after evaluate_residual at another point", linearized, du);
+
+      // nothing stored: grad u recomputed from u
+      const Portable::ElasticityOperator<dim,
+                                         fe_degree,
+                                         Number,
+                                         Portable::RecomputedLinearization<dim, Number, Material>,
+                                         n_q_points_1d>
+        op_recomputed(dof_handler, constraints, material, false);
+      check(
+        "vmult_linearized, nothing stored",
+        [&](VectorType &d, const VectorType &s) { op_recomputed.vmult_linearized(d, s, u); },
+        du);
+      check(
+        "vmult_linearized_fused, nothing stored",
+        [&](VectorType &d, const VectorType &s) { op_recomputed.vmult_linearized_fused(d, s, u); },
+        du);
     }
 
   // central differences of R = vmult() against vmult_linearized()
   {
     VectorType tangent(du);
-    op.vmult_linearized(tangent, du);
+    op.vmult_linearized(tangent, du, u);
 
     const auto difference_error = [&](const double eps)
     {
@@ -210,8 +229,8 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &materi
   // v^T A du = du^T A v
   {
     VectorType A_du(du), A_v(du);
-    op.vmult_linearized(A_du, du);
-    op.vmult_linearized(A_v, v);
+    op.vmult_linearized(A_du, du, u);
+    op.vmult_linearized(A_v, v, u);
     const double v_A_du = v * A_du;
     report("symmetry", std::abs(v_A_du - du * A_v) / std::abs(v_A_du), tolerance);
   }
@@ -223,6 +242,7 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &materi
     VectorType   zero(u), residual(u);
     zero = 0.;
     op.evaluate_residual_and_linearize(residual, zero);
+    point = &zero;
     reference_elasticity<dim, Number>(mapping,
                                       dof_handler,
                                       constraints,

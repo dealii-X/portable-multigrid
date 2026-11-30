@@ -23,7 +23,9 @@ DEAL_II_NAMESPACE_OPEN
 namespace Portable
 {
   // The operator of ElasticityOperator linearized at the u of the last
-  // linearize() call, as a multigrid level operator: with prescribed DoFs
+  // linearize() call, as a multigrid level operator; it keeps a reference to
+  // u, which has to stay alive and unchanged while the operator is in use (a
+  // frozen tangent: linearize at a u of its own). With prescribed DoFs
   // (indicator S, D = 1 - S), which the constraints of the operator do not
   // contain, D A D + S, and the diagonal D diag(A) + S.
   template <int dim, int fe_degree, typename number, typename Material>
@@ -42,7 +44,8 @@ namespace Portable
                                    const Material                  &material,
                                    const IndexSet                  &prescribed);
 
-    // stores the linearization data for the linearized operator; residual is R(u)
+    // stores the linearization data for the linearized operator and keeps a
+    // reference to u; residual is R(u)
     void
     linearize(VectorType &residual, const VectorType &u);
 
@@ -96,6 +99,7 @@ namespace Portable
 
   private:
     Operator           op;
+    const VectorType  *linearization_point = nullptr;
     bool               has_prescribed;
     VectorType         prescribed_mask, free_mask;
     mutable VectorType tmp;
@@ -175,6 +179,7 @@ namespace Portable
                                                                               const VectorType &u)
   {
     op.evaluate_residual_and_linearize(residual, u);
+    linearization_point = &u;
   }
 
 
@@ -184,6 +189,7 @@ namespace Portable
   ElasticityTangentLevelOperator<dim, fe_degree, number, Material>::linearize(const VectorType &u)
   {
     op.evaluate_residual_and_linearize(tmp, u);
+    linearization_point = &u;
   }
 
 
@@ -203,14 +209,15 @@ namespace Portable
     VectorType       &dst,
     const VectorType &src) const
   {
+    Assert(linearization_point != nullptr, ExcMessage("vmult() needs linearize() first"));
     if (!has_prescribed)
       {
-        op.vmult_linearized(dst, src);
+        op.vmult_linearized(dst, src, *linearization_point);
         return;
       }
     tmp = src;
     tmp.scale(free_mask);
-    op.vmult_linearized(dst, tmp);
+    op.vmult_linearized(dst, tmp, *linearization_point);
     dst.scale(free_mask);
     tmp = src;
     tmp.scale(prescribed_mask);
@@ -259,7 +266,9 @@ namespace Portable
   {
     inverse_diagonal_entries = std::make_shared<DiagonalMatrix<VectorType>>();
     VectorType &diagonal     = inverse_diagonal_entries->get_vector();
-    op.compute_linearized_diagonal(diagonal);
+    Assert(linearization_point != nullptr,
+           ExcMessage("compute_diagonal() needs linearize() first"));
+    op.compute_linearized_diagonal(diagonal, *linearization_point);
     if (has_prescribed)
       {
         diagonal.scale(free_mask);

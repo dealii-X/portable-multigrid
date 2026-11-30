@@ -36,6 +36,23 @@ namespace Portable
     {}
   };
 
+  // nothing: the linearized operator recomputes grad u from the u passed to
+  // it (storage level 0, RecomputedLinearization)
+  template <typename Number>
+  struct LinearizationFromSolution : NoLinearizationData<Number>
+  {
+    static constexpr bool from_solution = true;
+  };
+
+  template <typename Data, typename = void>
+  struct IsLinearizationFromSolution : std::false_type
+  {};
+
+  template <typename Data>
+  struct IsLinearizationFromSolution<Data, std::void_t<decltype(Data::from_solution)>>
+    : std::bool_constant<Data::from_solution>
+  {};
+
   // grad u, component c = i + dim j; the default of materials without a
   // LinearizationData type
   template <int dim, typename Number>
@@ -324,7 +341,7 @@ namespace Portable
       const Principal pr = principal(grad_u);
       if (!pr.valid)
         return nan_tensor();
-      return stress(pr);
+      return principal_stress(pr);
     }
 
     DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
@@ -407,7 +424,7 @@ namespace Portable
                     coefficient_c2(pr, c1, a, b) - pr.p_vol / (lambda_sq[a] * lambda_sq[b]);
             }
         }
-      return stress(pr);
+      return principal_stress(pr);
     }
 
     DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
@@ -468,7 +485,7 @@ namespace Portable
             {
               compute_stress_coefficients(pr);
             }
-          return linearized_stress(pr, grad_du);
+          return principal_linearized_stress(pr, grad_du);
         }
     }
 
@@ -481,7 +498,7 @@ namespace Portable
       const Principal pr = principal(grad_u);
       if (!pr.valid)
         return nan_tensor();
-      return linearized_stress(pr, grad_du);
+      return principal_linearized_stress(pr, grad_du);
     }
 
   private:
@@ -501,7 +518,7 @@ namespace Portable
     };
 
     DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
-    stress(const Principal &pr)
+    principal_stress(const Principal &pr)
     {
       Tensor<2, dim, Number> P;
       for (unsigned int i = 0; i < dim; ++i)
@@ -552,7 +569,7 @@ namespace Portable
     }
 
     DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
-    linearized_stress(const Principal &pr, const Tensor<2, dim, Number> &grad_du) const
+    principal_linearized_stress(const Principal &pr, const Tensor<2, dim, Number> &grad_du) const
     {
       const Tensor<1, dim, Number> &lambda_sq = pr.eigen.values;
       const Tensor<2, dim, Number> &N         = pr.eigen.vectors;
@@ -853,6 +870,44 @@ namespace Portable
 
 
 
+  // Material with nothing stored for its linearized operator: grad u is
+  // recomputed from u at every application (storage level 0)
+  template <int dim, typename Number, typename Material>
+  struct RecomputedLinearization : Material
+  {
+    using BaseMaterial      = Material;
+    using LinearizationData = LinearizationFromSolution<Number>;
+
+    RecomputedLinearization() = default;
+
+    RecomputedLinearization(const Material &material)
+      : Material(material)
+    {}
+
+    using Material::linearized_stress;
+    using Material::stress;
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    stress_and_linearization_data(const Tensor<2, dim, Number> &grad_u, LinearizationData &) const
+    {
+      return Material::stress(grad_u);
+    }
+
+    // not called (ElasticityOperator recomputes grad u), compiled in the
+    // kernels of the stored levels
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    linearized_stress(const LinearizationData &, const Tensor<2, dim, Number> &) const
+    {
+      Tensor<2, dim, Number> T;
+      for (unsigned int i = 0; i < dim; ++i)
+        for (unsigned int j = 0; j < dim; ++j)
+          T[i][j] = std::numeric_limits<Number>::quiet_NaN();
+      return T;
+    }
+  };
+
+
+
   // Cell operator (grad v, material.stress(grad u)). FEEvaluationType is
   // Portable::FEEvaluation (one cell per team) or its batched counterpart
   // (a batch of cells per team); the stress need not be symmetric. fused:
@@ -914,6 +969,8 @@ namespace Portable
   {
     using Data = LinearizationGradient<dim, Number>;
 
+    static constexpr bool from_solution = false;
+
     DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
     stress(const Material &material, const Tensor<2, dim, Number> &grad_u, Data &data)
     {
@@ -937,6 +994,9 @@ namespace Portable
                                std::void_t<typename Material::LinearizationData>>
   {
     using Data = typename Material::LinearizationData;
+
+    // nothing stored: vmult_linearized() recomputes grad u from u
+    static constexpr bool from_solution = IsLinearizationFromSolution<Data>::value;
 
     DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
     stress(const Material &material, const Tensor<2, dim, Number> &grad_u, Data &data)

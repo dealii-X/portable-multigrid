@@ -2,8 +2,8 @@
 // residual R(u) by evaluate_residual{,_fused}() and
 // evaluate_residual_and_linearize{,_fused}(), which store grad u, and the
 // operator linearized at u by vmult_linearized() and
-// vmult_linearized_fused() (and, with grad u recomputed from u,
-// vmult_linearized_recompute{,_fused}()) on the curved, sheared mesh of deformed_mesh_util.h
+// vmult_linearized_fused() (and, with grad u recomputed from u and nothing
+// stored, RecomputedLinearization) on the curved, sheared mesh of deformed_mesh_util.h
 // against the CPU FEValues references. Further checks of the linearization:
 // - R is cubic in u, so the error of the central difference
 //   (R(u + eps du) - R(u - eps du)) / (2 eps) is exactly quadratic in eps:
@@ -106,9 +106,12 @@ test()
     report(name, relative_l2_difference(dst, dst_ref), tolerance);
   };
 
-  const auto linearized = [&](VectorType &d, const VectorType &s) { op.vmult_linearized(d, s); };
+  // the linearization point: u, then 0
+  const VectorType *point      = &u;
+  const auto        linearized = [&](VectorType &d, const VectorType &s)
+  { op.vmult_linearized(d, s, *point); };
   const auto linearized_fused = [&](VectorType &d, const VectorType &s)
-  { op.vmult_linearized_fused(d, s); };
+  { op.vmult_linearized_fused(d, s, *point); };
 
   // residual and linearization at u, with grad u stored by either variant
   reference_svk_residual<dim, Number>(mapping,
@@ -156,20 +159,29 @@ test()
   }
   check("vmult_linearized after evaluate_residual at another point", linearized, du);
 
-  op.set_linearization_point(u);
-  check(
-    "vmult_linearized_recompute",
-    [&](VectorType &d, const VectorType &s) { op.vmult_linearized_recompute(d, s); },
-    du);
-  check(
-    "vmult_linearized_recompute_fused",
-    [&](VectorType &d, const VectorType &s) { op.vmult_linearized_recompute_fused(d, s); },
-    du);
+  // nothing stored: grad u recomputed from u
+  {
+    const Portable::ElasticityOperator<dim,
+                                       fe_degree,
+                                       Number,
+                                       Portable::RecomputedLinearization<dim, Number, Material>,
+                                       n_q_points_1d>
+      op_recomputed(dof_handler, constraints, material, false);
+    static_assert(decltype(op_recomputed)::n_linearization_components == 0);
+    check(
+      "vmult_linearized, nothing stored",
+      [&](VectorType &d, const VectorType &s) { op_recomputed.vmult_linearized(d, s, u); },
+      du);
+    check(
+      "vmult_linearized_fused, nothing stored",
+      [&](VectorType &d, const VectorType &s) { op_recomputed.vmult_linearized_fused(d, s, u); },
+      du);
+  }
 
   // central differences of R = vmult() against vmult_linearized()
   {
     VectorType tangent(du);
-    op.vmult_linearized(tangent, du);
+    op.vmult_linearized(tangent, du, u);
 
     const auto difference_error = [&](const double eps)
     {
@@ -191,8 +203,8 @@ test()
   // v^T A du = du^T A v
   {
     VectorType A_du(du), A_v(du);
-    op.vmult_linearized(A_du, du);
-    op.vmult_linearized(A_v, v);
+    op.vmult_linearized(A_du, du, u);
+    op.vmult_linearized(A_v, v, u);
     const double v_A_du = v * A_du;
     report("symmetry", std::abs(v_A_du - du * A_v) / std::abs(v_A_du), tolerance);
   }
@@ -202,6 +214,7 @@ test()
     VectorType zero(u), residual(u);
     zero = 0.;
     op.evaluate_residual_and_linearize(residual, zero);
+    point = &zero;
     reference_elasticity<dim, Number>(mapping,
                                       dof_handler,
                                       constraints,

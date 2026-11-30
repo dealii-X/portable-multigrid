@@ -27,6 +27,10 @@ using MaterialOgden4 =
   MaterialOgdenLevel<dealii::Portable::OgdenLinearization::stress_coefficients>;
 using MaterialOgden5 = MaterialOgdenLevel<dealii::Portable::OgdenLinearization::folded>;
 
+// nothing stored: grad u recomputed
+using MaterialSvk0   = dealii::Portable::RecomputedLinearization<3, Number, MaterialSvk>;
+using MaterialOgden0 = dealii::Portable::RecomputedLinearization<3, Number, MaterialOgden>;
+
 template <int degree, typename Material>
 int
 run(const double target_n_dofs, const int n_repetitions, const unsigned int cells_per_batch);

@@ -15,11 +15,10 @@
 //                            point; ogden2 .. ogden5: 15, 18, 25, 27)
 //   residual_linearize_fused the same as vmult_fused
 //   linearized       the operator linearized at u = src, applied to src: as
-//                    vmult_batched, plus the stored data read
+//                    vmult_batched, plus the stored data read (svk0, ogden0:
+//                    grad u recomputed from u, a second evaluation in a second
+//                    set of team memory, nothing stored)
 //   linearized_fused the same as vmult_fused
-//   recompute        linearized with grad u recomputed from u (a second
-//                    evaluation in a second set of team memory), not stored
-//   recompute_fused  the same as linearized_fused
 // The linear material stores nothing (its linearized operator is the
 // operator itself), so only the vmult_* variants run for it.
 // The mesh is a box of 2^k cubes (k = 3 refinements + 0, 1 or 2 directions
@@ -41,7 +40,8 @@
 //             [cells_per_batch (default 0)] [material (default svk)]
 //   material: linear, svk, ogden (stores grad u) or ogden2 .. ogden5, the
 //   further levels of Portable::OgdenLinearization (eigenvectors, stretches,
-//   stress_coefficients, folded)
+//   stress_coefficients, folded), or svk0, ogden0: nothing stored, grad u
+//   recomputed (Portable::RecomputedLinearization)
 //
 // Only the materials and degrees of the CMake variables
 // ELASTICITY_RESIDUAL_MATERIALS and ELASTICITY_RESIDUAL_DEGREES are compiled
@@ -69,6 +69,12 @@ using namespace dealii;
 #endif
 #ifndef ELASTICITY_RESIDUAL_OGDEN
 #  define ELASTICITY_RESIDUAL_OGDEN 1
+#endif
+#ifndef ELASTICITY_RESIDUAL_SVK0
+#  define ELASTICITY_RESIDUAL_SVK0 1
+#endif
+#ifndef ELASTICITY_RESIDUAL_OGDEN0
+#  define ELASTICITY_RESIDUAL_OGDEN0 1
 #endif
 #ifndef ELASTICITY_RESIDUAL_OGDEN2
 #  define ELASTICITY_RESIDUAL_OGDEN2 1
@@ -143,7 +149,7 @@ main(int argc, char *argv[])
       std::cerr << "usage: " << argv[0]
                 << " degree [n_dofs (default 1e7)] [n_repetitions (default 20)]"
                 << " [cells_per_batch (default 0)]"
-                << " [material linear|svk|ogden|ogden2..5 (default svk)]"
+                << " [material linear|svk|svk0|ogden|ogden0|ogden2..5 (default svk)]"
                 << std::endl;
       return 1;
     }
@@ -154,10 +160,11 @@ main(int argc, char *argv[])
   const unsigned int cells_per_batch = (argc > 4) ? std::atoi(argv[4]) : 0;
   const std::string  material        = (argc > 5) ? argv[5] : "svk";
   const std::vector<std::string> materials = {
-    "linear", "svk", "ogden", "ogden2", "ogden3", "ogden4", "ogden5"};
+    "linear", "svk", "svk0", "ogden", "ogden0", "ogden2", "ogden3", "ogden4", "ogden5"};
   if (std::find(materials.begin(), materials.end(), material) == materials.end())
     {
-      std::cerr << "material must be linear, svk, ogden or ogden2 .. ogden5" << std::endl;
+      std::cerr << "material must be linear, svk, svk0, ogden, ogden0 or ogden2 .. ogden5"
+                << std::endl;
       return 1;
     }
 
@@ -172,6 +179,14 @@ main(int argc, char *argv[])
 #if ELASTICITY_RESIDUAL_OGDEN
   if (material == "ogden")
     return run_degree<MaterialOgden>(degree, n_dofs, n_repetitions, cells_per_batch);
+#endif
+#if ELASTICITY_RESIDUAL_SVK0
+  if (material == "svk0")
+    return run_degree<MaterialSvk0>(degree, n_dofs, n_repetitions, cells_per_batch);
+#endif
+#if ELASTICITY_RESIDUAL_OGDEN0
+  if (material == "ogden0")
+    return run_degree<MaterialOgden0>(degree, n_dofs, n_repetitions, cells_per_batch);
 #endif
 #if ELASTICITY_RESIDUAL_OGDEN2
   if (material == "ogden2")

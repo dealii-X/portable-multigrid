@@ -143,7 +143,7 @@ test(const unsigned int n_refinements)
   {
     op.compute_diagonal();
     VectorType diagonal, ones;
-    op.get_operator().compute_linearized_diagonal(diagonal);
+    op.get_operator().compute_linearized_diagonal(diagonal, u);
     fine.mask(diagonal, false);
     op.initialize_dof_vector(ones);
     ones = 1.;
