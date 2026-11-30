@@ -402,14 +402,25 @@ namespace BK4
 
         auto *kernel = &gemm_laplace_operator<double, nq, nm, nelmtPerBatch, n_components>;
 
-        constexpr unsigned int shmem_ceiling = 225'000;
-        const cudaError_t      attr_err =
-          cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, shmem_ceiling);
+        // Opt in to the dynamic shared memory this kernel needs: the per-block maximum above
+        // the 48 KB default is architecture-dependent.
+        int         device    = 0;
+        int         max_optin = 0;
+        cudaError_t query_err = cudaGetDevice(&device);
+        if (query_err == cudaSuccess)
+          query_err =
+            cudaDeviceGetAttribute(&max_optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
+        AssertThrow(query_err == cudaSuccess,
+                    ExcMessage("querying cudaDevAttrMaxSharedMemoryPerBlockOptin failed: " +
+                               std::string(cudaGetErrorString(query_err))));
+
+        const cudaError_t attr_err =
+          cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, shmem_size);
         AssertThrow(attr_err == cudaSuccess,
                     ExcMessage("cudaFuncSetAttribute() failed for gemm_laplace_operator "
-                               "(shmem_ceiling = " +
-                               std::to_string(shmem_ceiling) +
-                               " bytes, requested shmem_size = " + std::to_string(shmem_size) +
+                               "(requested shmem_size = " +
+                               std::to_string(shmem_size) +
+                               " bytes, device maximum = " + std::to_string(max_optin) +
                                " bytes): " + cudaGetErrorString(attr_err)));
 
         kernel<<<numBlocks, threadsPerBlock, shmem_size>>>(
@@ -636,14 +647,25 @@ namespace BK4
 
         auto *kernel = &gemm_rhs_operator<double, nq, nm, nelmtPerBatch, n_components>;
 
-        constexpr unsigned int shmem_ceiling = 225'000;
-        const cudaError_t      attr_err =
-          cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, shmem_ceiling);
+        // Opt in to the dynamic shared memory this kernel needs: the per-block maximum above
+        // the 48 KB default is architecture-dependent.
+        int         device    = 0;
+        int         max_optin = 0;
+        cudaError_t query_err = cudaGetDevice(&device);
+        if (query_err == cudaSuccess)
+          query_err =
+            cudaDeviceGetAttribute(&max_optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, device);
+        AssertThrow(query_err == cudaSuccess,
+                    ExcMessage("querying cudaDevAttrMaxSharedMemoryPerBlockOptin failed: " +
+                               std::string(cudaGetErrorString(query_err))));
+
+        const cudaError_t attr_err =
+          cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, shmem_size);
         AssertThrow(attr_err == cudaSuccess,
                     ExcMessage("cudaFuncSetAttribute() failed for gemm_rhs_operator "
-                               "(shmem_ceiling = " +
-                               std::to_string(shmem_ceiling) +
-                               " bytes, requested shmem_size = " + std::to_string(shmem_size) +
+                               "(requested shmem_size = " +
+                               std::to_string(shmem_size) +
+                               " bytes, device maximum = " + std::to_string(max_optin) +
                                " bytes): " + cudaGetErrorString(attr_err)));
 
         kernel<<<numBlocks, threadsPerBlock, shmem_size>>>(
