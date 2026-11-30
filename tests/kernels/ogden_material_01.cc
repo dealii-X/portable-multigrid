@@ -137,8 +137,14 @@ device_stress(const Material &m, const std::vector<Tensor<2, dim>> &grads)
           d_P(c, i * dim + j) = P[i][j];
     });
   Kokkos::fence();
-  auto P = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), d_P);
-  return std::vector<double>(P.data(), P.data() + n * dim * dim);
+  // read through operator(): a View's default layout is LayoutLeft in CudaSpace and
+  // LayoutRight in HostSpace, so P.data() is not row-major on every backend
+  auto                P = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), d_P);
+  std::vector<double> stress(n * dim * dim);
+  for (unsigned int c = 0; c < n; ++c)
+    for (unsigned int k = 0; k < dim * dim; ++k)
+      stress[c * dim * dim + k] = P(c, k);
+  return stress;
 }
 
 template <int dim, Portable::EigenSolver eigen_solver>
