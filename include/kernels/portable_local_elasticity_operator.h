@@ -223,15 +223,94 @@ namespace Portable
 
 
 
+  // What OgdenMaterial stores per quadrature point for its linearized
+  // operator, numbers per point in 3D / 2D. N_dim is not stored:
+  // N_3 = N_1 x N_2 (3D), N_2 = N_1 rotated (2D); the tangent does not depend
+  // on the signs of the N_a.
+  //   gradient             grad u (all of the tangent recomputed)         9 / 4
+  //   eigenvectors         grad u, N_a; lambda_a^2 = |F N_a|^2             15 / 6
+  //   stretches            grad u, N_a, lambda_a^2                         18 / 8
+  //   stress_coefficients  + S_iso_a, gamma_a, sum gamma: no pow           25 / 13
+  //   folded               F N_a, N_a, s_a, A_ac (symmetric), B_ab (a < b) 27 / 12
+  //                        with D_aa = sum_c A_ac M_cc, D_ab = B_ab M_ab
+  enum class OgdenLinearization
+  {
+    gradient,
+    eigenvectors,
+    stretches,
+    stress_coefficients,
+    folded
+  };
+
+  // numbers per point of OgdenLinearization l
+  template <int dim>
+  constexpr unsigned int
+  ogden_n_stored(const OgdenLinearization l)
+  {
+    constexpr unsigned int n_tensor  = dim * dim;
+    constexpr unsigned int n_vectors = dim * (dim - 1);
+    switch (l)
+      {
+        case OgdenLinearization::gradient:
+          return n_tensor;
+        case OgdenLinearization::eigenvectors:
+          return n_tensor + n_vectors;
+        case OgdenLinearization::stretches:
+          return n_tensor + n_vectors + dim;
+        case OgdenLinearization::stress_coefficients:
+          return n_tensor + n_vectors + 3 * dim + 1;
+        case OgdenLinearization::folded:
+          return n_tensor + n_vectors + dim + dim * (dim + 1) / 2 + dim * (dim - 1) / 2;
+      }
+    return 0;
+  }
+
+  // n numbers, for the stored data of OgdenMaterial
+  template <typename Number, unsigned int n>
+  struct LinearizationArray
+  {
+    static constexpr unsigned int n_components = n;
+
+    Number v[n];
+
+    DEAL_II_HOST_DEVICE Number
+    get(const unsigned int c) const
+    {
+      return v[c];
+    }
+
+    DEAL_II_HOST_DEVICE void
+    set(const unsigned int c, const Number value)
+    {
+      v[c] = value;
+    }
+  };
+
+
+
   // Decoupled Ogden hyperelasticity (docs: lung_application ogden_material):
   // Psi = sum_a sum_p mu_p / alpha_p (lambda_bar_a^alpha_p - 1)
   //       + kappa / 4 (J^2 - 1 - 2 ln J), lambda_bar_a = J^(-1/3) lambda_a,
   // P = F S. In 2D plane strain: lambda_3 = 1. NaN for J <= 0.
   // eigen_solver: the eigenbasis of C by symmetric_eigenbasis_closed_form()
-  // or symmetric_eigenbasis() (Jacobi)
-  template <int dim, typename Number, EigenSolver eigen_solver = EigenSolver::closed_form>
+  // or symmetric_eigenbasis() (Jacobi); linearization: the stored data
+  template <int dim,
+            typename Number,
+            EigenSolver        eigen_solver  = EigenSolver::closed_form,
+            OgdenLinearization linearization = OgdenLinearization::gradient>
   struct OgdenMaterial
   {
+  private:
+    // offsets into the stored data: grad u or F N, the N_a, then the rest
+    static constexpr unsigned int n_tensor  = dim * dim;
+    static constexpr unsigned int n_vectors = dim * (dim - 1);
+
+  public:
+    using LinearizationData =
+      std::conditional_t<linearization == OgdenLinearization::gradient,
+                         LinearizationGradient<dim, Number>,
+                         LinearizationArray<Number, ogden_n_stored<dim>(linearization)>>;
+
     Number mu1    = 1.;
     Number alpha1 = 2.;
     Number mu2    = 0.;
@@ -245,18 +324,152 @@ namespace Portable
       const Principal pr = principal(grad_u);
       if (!pr.valid)
         return nan_tensor();
+      return stress(pr);
+    }
 
-      Tensor<2, dim, Number> P;
-      for (unsigned int i = 0; i < dim; ++i)
-        for (unsigned int j = 0; j < dim; ++j)
-          {
-            Number sum = 0.;
-            for (unsigned int a = 0; a < dim; ++a)
-              sum += (pr.S_iso[a] + pr.p_vol / pr.eigen.values[a]) * pr.FN[i][a] *
-                     pr.eigen.vectors[a][j];
-            P[i][j] = sum;
-          }
-      return P;
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    stress_and_linearization_data(const Tensor<2, dim, Number> &grad_u,
+                                  LinearizationData            &data) const
+    {
+      const Principal pr = principal(grad_u);
+      if (!pr.valid)
+        {
+          for (unsigned int c = 0; c < LinearizationData::n_components; ++c)
+            data.set(c, std::numeric_limits<Number>::quiet_NaN());
+          return nan_tensor();
+        }
+
+      if constexpr (linearization == OgdenLinearization::gradient)
+        {
+          data.grad_u = grad_u;
+        }
+      else
+        {
+          // folded: F N_dim for the N_dim of complete_basis()
+          Number sign = 1.;
+          if constexpr (linearization == OgdenLinearization::folded)
+            {
+              Tensor<2, dim, Number> N = pr.eigen.vectors;
+              complete_basis(N);
+              sign = 0.;
+              for (unsigned int k = 0; k < dim; ++k)
+                sign += N[dim - 1][k] * pr.eigen.vectors[dim - 1][k];
+            }
+          for (unsigned int j = 0; j < dim; ++j)
+            for (unsigned int i = 0; i < dim; ++i)
+              data.v[i + dim * j] = (linearization == OgdenLinearization::folded) ?
+                                      (j + 1 < dim ? pr.FN[i][j] : sign * pr.FN[i][j]) :
+                                      grad_u[i][j];
+          for (unsigned int a = 0; a + 1 < dim; ++a)
+            for (unsigned int k = 0; k < dim; ++k)
+              data.v[n_tensor + dim * a + k] = pr.eigen.vectors[a][k];
+
+          constexpr unsigned int offset = n_tensor + n_vectors;
+          if constexpr (linearization == OgdenLinearization::stretches ||
+                        linearization == OgdenLinearization::stress_coefficients)
+            {
+              for (unsigned int a = 0; a < dim; ++a)
+                data.v[offset + a] = pr.eigen.values[a];
+            }
+          if constexpr (linearization == OgdenLinearization::stress_coefficients)
+            {
+              for (unsigned int a = 0; a < dim; ++a)
+                {
+                  data.v[offset + dim + a]     = pr.S_iso[a];
+                  data.v[offset + 2 * dim + a] = pr.gamma[a];
+                }
+              data.v[offset + 3 * dim] = pr.gamma_sum;
+            }
+          if constexpr (linearization == OgdenLinearization::folded)
+            {
+              const Tensor<1, dim, Number> &lambda_sq = pr.eigen.values;
+              Number                        c1[dim][dim];
+              coefficients_c1(pr, c1);
+              for (unsigned int a = 0; a < dim; ++a)
+                data.v[offset + a] = pr.S_iso[a] + pr.p_vol / lambda_sq[a];
+              // A_ac = c1_ac / 2 + kappa J^2 / (2 lambda_a^2 lambda_c^2)
+              //        - delta_ac p_vol / lambda_a^4
+              unsigned int k = offset + dim;
+              for (unsigned int a = 0; a < dim; ++a)
+                for (unsigned int c = a; c < dim; ++c)
+                  {
+                    Number value =
+                      Number(0.5) * c1[a][c] +
+                      Number(0.5) * kappa * pr.J * pr.J / (lambda_sq[a] * lambda_sq[c]);
+                    if (a == c)
+                      value -= pr.p_vol / (lambda_sq[a] * lambda_sq[a]);
+                    data.v[k++] = value;
+                  }
+              // B_ab = c2_ab - p_vol / (lambda_a^2 lambda_b^2)
+              for (unsigned int a = 0; a < dim; ++a)
+                for (unsigned int b = a + 1; b < dim; ++b)
+                  data.v[k++] =
+                    coefficient_c2(pr, c1, a, b) - pr.p_vol / (lambda_sq[a] * lambda_sq[b]);
+            }
+        }
+      return stress(pr);
+    }
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    linearized_stress(const LinearizationData &data, const Tensor<2, dim, Number> &grad_du) const
+    {
+      if constexpr (linearization == OgdenLinearization::gradient)
+        {
+          return linearized_stress(data.grad_u, grad_du);
+        }
+      else if constexpr (linearization == OgdenLinearization::folded)
+        {
+          return folded_linearized_stress(data, grad_du);
+        }
+      else
+        {
+          // F, N and F N from the data; NaN data (J <= 0) stays NaN
+          Principal              pr;
+          Tensor<2, dim, Number> F;
+          for (unsigned int j = 0; j < dim; ++j)
+            for (unsigned int i = 0; i < dim; ++i)
+              F[i][j] = data.v[i + dim * j];
+          for (unsigned int d = 0; d < dim; ++d)
+            F[d][d] += Number(1.);
+          pr.valid = true;
+          pr.J     = determinant(F);
+          read_eigenvectors(data, pr.eigen.vectors);
+          compute_FN(F, pr);
+
+          constexpr unsigned int offset = n_tensor + n_vectors;
+          if constexpr (linearization == OgdenLinearization::eigenvectors)
+            {
+              // lambda_a^2 = N_a . C N_a = |F N_a|^2
+              for (unsigned int a = 0; a < dim; ++a)
+                {
+                  Number sum = 0.;
+                  for (unsigned int i = 0; i < dim; ++i)
+                    sum += pr.FN[i][a] * pr.FN[i][a];
+                  pr.eigen.values[a] = sum;
+                }
+            }
+          else
+            {
+              for (unsigned int a = 0; a < dim; ++a)
+                pr.eigen.values[a] = data.v[offset + a];
+            }
+
+          if constexpr (linearization == OgdenLinearization::stress_coefficients)
+            {
+              for (unsigned int a = 0; a < dim; ++a)
+                {
+                  pr.S_iso[a] = data.v[offset + dim + a];
+                  pr.gamma[a] = data.v[offset + 2 * dim + a];
+                }
+              pr.gamma_sum = data.v[offset + 3 * dim];
+              pr.p_vol     = Number(0.5) * kappa * (pr.J * pr.J - Number(1.));
+            }
+          else
+            {
+              compute_stress_coefficients(pr);
+            }
+          return linearized_stress(pr, grad_du);
+        }
     }
 
     // dP = G S + F DS, G = grad_du, DS of eqs. (11), (12) in the eigenbasis:
@@ -268,95 +481,7 @@ namespace Portable
       const Principal pr = principal(grad_u);
       if (!pr.valid)
         return nan_tensor();
-      const Tensor<1, dim, Number> &lambda_sq = pr.eigen.values;
-      const Tensor<2, dim, Number> &N         = pr.eigen.vectors;
-
-      Number GN[dim][dim];
-      for (unsigned int i = 0; i < dim; ++i)
-        for (unsigned int a = 0; a < dim; ++a)
-          {
-            Number sum = 0.;
-            for (unsigned int k = 0; k < dim; ++k)
-              sum += grad_du[i][k] * N[a][k];
-            GN[i][a] = sum;
-          }
-      Number M[dim][dim];
-      for (unsigned int a = 0; a < dim; ++a)
-        for (unsigned int b = 0; b < dim; ++b)
-          {
-            Number sum = 0.;
-            for (unsigned int i = 0; i < dim; ++i)
-              sum += pr.FN[i][a] * GN[i][b] + GN[i][a] * pr.FN[i][b];
-            M[a][b] = sum;
-          }
-
-      // c1_ab of eq. (7)
-      Number c1[dim][dim];
-      for (unsigned int a = 0; a < dim; ++a)
-        for (unsigned int b = 0; b < dim; ++b)
-          {
-            c1[a][b] = ((a == b ? pr.gamma[a] : Number(0.)) -
-                        (pr.gamma[a] + pr.gamma[b]) / Number(3.) + pr.gamma_sum / Number(9.)) /
-                       (lambda_sq[a] * lambda_sq[b]);
-            if (a == b)
-              c1[a][b] -= Number(2.) * pr.S_iso[a] / lambda_sq[a];
-          }
-
-      // DJ / J = C^-1 : DC / 2
-      Number DJ_over_J = 0.;
-      for (unsigned int a = 0; a < dim; ++a)
-        DJ_over_J += Number(0.5) * M[a][a] / lambda_sq[a];
-
-      // volumetric part: kappa J^2 DJ/J C^-1 + p_vol DC^-1, DC^-1 = -C^-1 DC C^-1
-      const Number cbrt_eps = Kokkos::cbrt(std::numeric_limits<Number>::epsilon());
-      Number       D[dim][dim];
-      for (unsigned int a = 0; a < dim; ++a)
-        for (unsigned int b = 0; b < dim; ++b)
-          {
-            Number value = -pr.p_vol * M[a][b] / (lambda_sq[a] * lambda_sq[b]);
-            if (a == b)
-              {
-                for (unsigned int c = 0; c < dim; ++c)
-                  value += Number(0.5) * c1[a][c] * M[c][c];
-                value += kappa * pr.J * pr.J * DJ_over_J / lambda_sq[a];
-              }
-            else
-              {
-                // c2_ab of eq. (9). S_iso carries an error ~ eps mu, so the
-                // quotient has an error ~ eps mu / |lambda_b^2 - lambda_a^2|;
-                // the symmetric limit (c1_aa + c1_bb - 2 c1_ab) / 4 one of
-                // O(|lambda_b^2 - lambda_a^2|^2): switch at eps^(1/3)
-                const Number difference = lambda_sq[b] - lambda_sq[a];
-                const Number c2         = (Kokkos::abs(difference) <
-                                   cbrt_eps * Number(0.5) * (lambda_sq[a] + lambda_sq[b])) ?
-                                            Number(0.25) * (c1[a][a] + c1[b][b]) - Number(0.5) * c1[a][b] :
-                                            (pr.S_iso[b] - pr.S_iso[a]) / difference;
-                value += c2 * M[a][b];
-              }
-            D[a][b] = value;
-          }
-
-      // dP = sum_b (s_b G N_b + sum_a D_ab F N_a) (x) N_b
-      Tensor<2, dim, Number> dP;
-      for (unsigned int i = 0; i < dim; ++i)
-        {
-          Number row[dim];
-          for (unsigned int b = 0; b < dim; ++b)
-            {
-              Number sum = (pr.S_iso[b] + pr.p_vol / lambda_sq[b]) * GN[i][b];
-              for (unsigned int a = 0; a < dim; ++a)
-                sum += D[a][b] * pr.FN[i][a];
-              row[b] = sum;
-            }
-          for (unsigned int j = 0; j < dim; ++j)
-            {
-              Number sum = 0.;
-              for (unsigned int b = 0; b < dim; ++b)
-                sum += row[b] * N[b][j];
-              dP[i][j] = sum;
-            }
-        }
-      return dP;
+      return linearized_stress(pr, grad_du);
     }
 
   private:
@@ -374,6 +499,261 @@ namespace Portable
       // kappa / 2 (J^2 - 1), eq. (5)
       Number p_vol;
     };
+
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    stress(const Principal &pr)
+    {
+      Tensor<2, dim, Number> P;
+      for (unsigned int i = 0; i < dim; ++i)
+        for (unsigned int j = 0; j < dim; ++j)
+          {
+            Number sum = 0.;
+            for (unsigned int a = 0; a < dim; ++a)
+              sum += (pr.S_iso[a] + pr.p_vol / pr.eigen.values[a]) * pr.FN[i][a] *
+                     pr.eigen.vectors[a][j];
+            P[i][j] = sum;
+          }
+      return P;
+    }
+
+    // c1_ab of eq. (7)
+    DEAL_II_HOST_DEVICE static void
+    coefficients_c1(const Principal &pr, Number (&c1)[dim][dim])
+    {
+      const Tensor<1, dim, Number> &lambda_sq = pr.eigen.values;
+      for (unsigned int a = 0; a < dim; ++a)
+        for (unsigned int b = 0; b < dim; ++b)
+          {
+            c1[a][b] = ((a == b ? pr.gamma[a] : Number(0.)) -
+                        (pr.gamma[a] + pr.gamma[b]) / Number(3.) + pr.gamma_sum / Number(9.)) /
+                       (lambda_sq[a] * lambda_sq[b]);
+            if (a == b)
+              c1[a][b] -= Number(2.) * pr.S_iso[a] / lambda_sq[a];
+          }
+    }
+
+    // c2_ab of eq. (9), a != b. S_iso carries an error ~ eps mu, so the
+    // quotient has an error ~ eps mu / |lambda_b^2 - lambda_a^2|; the
+    // symmetric limit (c1_aa + c1_bb - 2 c1_ab) / 4 one of
+    // O(|lambda_b^2 - lambda_a^2|^2): switch at eps^(1/3)
+    DEAL_II_HOST_DEVICE static Number
+    coefficient_c2(const Principal &pr,
+                   const Number (&c1)[dim][dim],
+                   const unsigned int a,
+                   const unsigned int b)
+    {
+      const Tensor<1, dim, Number> &lambda_sq  = pr.eigen.values;
+      const Number                  epsilon    = std::numeric_limits<Number>::epsilon();
+      const Number                  cbrt_eps   = Kokkos::cbrt(epsilon);
+      const Number                  difference = lambda_sq[b] - lambda_sq[a];
+      return (Kokkos::abs(difference) < cbrt_eps * Number(0.5) * (lambda_sq[a] + lambda_sq[b])) ?
+               Number(0.25) * (c1[a][a] + c1[b][b]) - Number(0.5) * c1[a][b] :
+               (pr.S_iso[b] - pr.S_iso[a]) / difference;
+    }
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    linearized_stress(const Principal &pr, const Tensor<2, dim, Number> &grad_du) const
+    {
+      const Tensor<1, dim, Number> &lambda_sq = pr.eigen.values;
+      const Tensor<2, dim, Number> &N         = pr.eigen.vectors;
+
+      Number GN[dim][dim];
+      Number M[dim][dim];
+      compute_GN_and_M(pr.FN, N, grad_du, GN, M);
+
+      Number c1[dim][dim];
+      coefficients_c1(pr, c1);
+
+      // DJ / J = C^-1 : DC / 2
+      Number DJ_over_J = 0.;
+      for (unsigned int a = 0; a < dim; ++a)
+        DJ_over_J += Number(0.5) * M[a][a] / lambda_sq[a];
+
+      // volumetric part: kappa J^2 DJ/J C^-1 + p_vol DC^-1, DC^-1 = -C^-1 DC C^-1
+      Number D[dim][dim];
+      for (unsigned int a = 0; a < dim; ++a)
+        for (unsigned int b = 0; b < dim; ++b)
+          {
+            Number value = -pr.p_vol * M[a][b] / (lambda_sq[a] * lambda_sq[b]);
+            if (a == b)
+              {
+                for (unsigned int c = 0; c < dim; ++c)
+                  value += Number(0.5) * c1[a][c] * M[c][c];
+                value += kappa * pr.J * pr.J * DJ_over_J / lambda_sq[a];
+              }
+            else
+              value += coefficient_c2(pr, c1, a, b) * M[a][b];
+            D[a][b] = value;
+          }
+
+      Number s[dim];
+      for (unsigned int b = 0; b < dim; ++b)
+        s[b] = pr.S_iso[b] + pr.p_vol / lambda_sq[b];
+      return assemble_linearized_stress(pr.FN, N, s, GN, D);
+    }
+
+    // the tangent from the folded data: no material work left
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    folded_linearized_stress(const LinearizationData &data, const Tensor<2, dim, Number> &grad_du)
+    {
+      Number FN[dim][dim];
+      for (unsigned int a = 0; a < dim; ++a)
+        for (unsigned int i = 0; i < dim; ++i)
+          FN[i][a] = data.v[i + dim * a];
+      Tensor<2, dim, Number> N;
+      read_eigenvectors(data, N);
+
+      constexpr unsigned int offset = n_tensor + n_vectors;
+      Number                 s[dim];
+      for (unsigned int a = 0; a < dim; ++a)
+        s[a] = data.v[offset + a];
+
+      Number GN[dim][dim];
+      Number M[dim][dim];
+      compute_GN_and_M(FN, N, grad_du, GN, M);
+
+      Number       D[dim][dim];
+      unsigned int k = offset + dim;
+      for (unsigned int a = 0; a < dim; ++a)
+        D[a][a] = 0.;
+      for (unsigned int a = 0; a < dim; ++a)
+        for (unsigned int c = a; c < dim; ++c)
+          {
+            const Number A_ac = data.v[k++];
+            D[a][a] += A_ac * M[c][c];
+            if (c != a)
+              D[c][c] += A_ac * M[a][a];
+          }
+      for (unsigned int a = 0; a < dim; ++a)
+        for (unsigned int b = a + 1; b < dim; ++b)
+          {
+            const Number B_ab = data.v[k++];
+            D[a][b]           = B_ab * M[a][b];
+            D[b][a]           = B_ab * M[b][a];
+          }
+      return assemble_linearized_stress(FN, N, s, GN, D);
+    }
+
+    // GN[i][a] = (G N_a)_i, M_ab = F N_a . G N_b + G N_a . F N_b
+    DEAL_II_HOST_DEVICE static void
+    compute_GN_and_M(const Number (&FN)[dim][dim],
+                     const Tensor<2, dim, Number> &N,
+                     const Tensor<2, dim, Number> &grad_du,
+                     Number (&GN)[dim][dim],
+                     Number (&M)[dim][dim])
+    {
+      for (unsigned int i = 0; i < dim; ++i)
+        for (unsigned int a = 0; a < dim; ++a)
+          {
+            Number sum = 0.;
+            for (unsigned int k = 0; k < dim; ++k)
+              sum += grad_du[i][k] * N[a][k];
+            GN[i][a] = sum;
+          }
+      for (unsigned int a = 0; a < dim; ++a)
+        for (unsigned int b = 0; b < dim; ++b)
+          {
+            Number sum = 0.;
+            for (unsigned int i = 0; i < dim; ++i)
+              sum += FN[i][a] * GN[i][b] + GN[i][a] * FN[i][b];
+            M[a][b] = sum;
+          }
+    }
+
+    // dP = sum_b (s_b G N_b + sum_a D_ab F N_a) (x) N_b
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    assemble_linearized_stress(const Number (&FN)[dim][dim],
+                               const Tensor<2, dim, Number> &N,
+                               const Number (&s)[dim],
+                               const Number (&GN)[dim][dim],
+                               const Number (&D)[dim][dim])
+    {
+      Tensor<2, dim, Number> dP;
+      for (unsigned int i = 0; i < dim; ++i)
+        {
+          Number row[dim];
+          for (unsigned int b = 0; b < dim; ++b)
+            {
+              Number sum = s[b] * GN[i][b];
+              for (unsigned int a = 0; a < dim; ++a)
+                sum += D[a][b] * FN[i][a];
+              row[b] = sum;
+            }
+          for (unsigned int j = 0; j < dim; ++j)
+            {
+              Number sum = 0.;
+              for (unsigned int b = 0; b < dim; ++b)
+                sum += row[b] * N[b][j];
+              dP[i][j] = sum;
+            }
+        }
+      return dP;
+    }
+
+    // N_1 .. N_{dim-1} from the data, N_dim completing the basis
+    DEAL_II_HOST_DEVICE static void
+    read_eigenvectors(const LinearizationData &data, Tensor<2, dim, Number> &N)
+    {
+      for (unsigned int a = 0; a + 1 < dim; ++a)
+        for (unsigned int k = 0; k < dim; ++k)
+          N[a][k] = data.v[n_tensor + dim * a + k];
+      complete_basis(N);
+    }
+
+    // N_dim from N_1 .. N_{dim-1}: N_1 rotated (2D), N_1 x N_2 (3D)
+    DEAL_II_HOST_DEVICE static void
+    complete_basis(Tensor<2, dim, Number> &N)
+    {
+      if constexpr (dim == 2)
+        {
+          N[1][0] = -N[0][1];
+          N[1][1] = N[0][0];
+        }
+      else
+        {
+          N[2][0] = N[0][1] * N[1][2] - N[0][2] * N[1][1];
+          N[2][1] = N[0][2] * N[1][0] - N[0][0] * N[1][2];
+          N[2][2] = N[0][0] * N[1][1] - N[0][1] * N[1][0];
+        }
+    }
+
+    DEAL_II_HOST_DEVICE static void
+    compute_FN(const Tensor<2, dim, Number> &F, Principal &pr)
+    {
+      for (unsigned int i = 0; i < dim; ++i)
+        for (unsigned int a = 0; a < dim; ++a)
+          {
+            Number sum = 0.;
+            for (unsigned int k = 0; k < dim; ++k)
+              sum += F[i][k] * pr.eigen.vectors[a][k];
+            pr.FN[i][a] = sum;
+          }
+    }
+
+    // S_iso, gamma and p_vol from J and lambda_a^2:
+    // beta_a = sum_p mu_p lambda_bar_a^alpha_p,
+    // gamma_a = sum_p mu_p alpha_p lambda_bar_a^alpha_p
+    DEAL_II_HOST_DEVICE void
+    compute_stress_coefficients(Principal &pr) const
+    {
+      const Number J_pow = Kokkos::pow(pr.J, Number(-2. / 3.));
+      Number       beta[3];
+      Number       beta_sum = 0.;
+      pr.gamma_sum          = 0.;
+      for (unsigned int a = 0; a < 3; ++a)
+        {
+          const Number lambda_bar_sq = J_pow * (a < dim ? pr.eigen.values[a] : Number(1.));
+          const Number pow1          = Kokkos::pow(lambda_bar_sq, Number(0.5) * alpha1);
+          const Number pow2          = Kokkos::pow(lambda_bar_sq, Number(0.5) * alpha2);
+          beta[a]                    = mu1 * pow1 + mu2 * pow2;
+          pr.gamma[a]                = mu1 * alpha1 * pow1 + mu2 * alpha2 * pow2;
+          beta_sum += beta[a];
+          pr.gamma_sum += pr.gamma[a];
+        }
+      for (unsigned int a = 0; a < dim; ++a)
+        pr.S_iso[a] = (beta[a] - beta_sum / Number(3.)) / pr.eigen.values[a];
+      pr.p_vol = Number(0.5) * kappa * (pr.J * pr.J - Number(1.));
+    }
 
     DEAL_II_HOST_DEVICE Principal
     principal(const Tensor<2, dim, Number> &grad_u) const
@@ -407,34 +787,8 @@ namespace Portable
         {
           pr.eigen = symmetric_eigenbasis(C);
         }
-      for (unsigned int i = 0; i < dim; ++i)
-        for (unsigned int a = 0; a < dim; ++a)
-          {
-            Number sum = 0.;
-            for (unsigned int k = 0; k < dim; ++k)
-              sum += F[i][k] * pr.eigen.vectors[a][k];
-            pr.FN[i][a] = sum;
-          }
-
-      // beta_a = sum_p mu_p lambda_bar_a^alpha_p,
-      // gamma_a = sum_p mu_p alpha_p lambda_bar_a^alpha_p
-      const Number J_pow = Kokkos::pow(pr.J, Number(-2. / 3.));
-      Number       beta[3];
-      Number       beta_sum = 0.;
-      pr.gamma_sum          = 0.;
-      for (unsigned int a = 0; a < 3; ++a)
-        {
-          const Number lambda_bar_sq = J_pow * (a < dim ? pr.eigen.values[a] : Number(1.));
-          const Number pow1          = Kokkos::pow(lambda_bar_sq, Number(0.5) * alpha1);
-          const Number pow2          = Kokkos::pow(lambda_bar_sq, Number(0.5) * alpha2);
-          beta[a]                    = mu1 * pow1 + mu2 * pow2;
-          pr.gamma[a]                = mu1 * alpha1 * pow1 + mu2 * alpha2 * pow2;
-          beta_sum += beta[a];
-          pr.gamma_sum += pr.gamma[a];
-        }
-      for (unsigned int a = 0; a < dim; ++a)
-        pr.S_iso[a] = (beta[a] - beta_sum / Number(3.)) / pr.eigen.values[a];
-      pr.p_vol = Number(0.5) * kappa * (pr.J * pr.J - Number(1.));
+      compute_FN(F, pr);
+      compute_stress_coefficients(pr);
       return pr;
     }
 

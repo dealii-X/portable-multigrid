@@ -1,0 +1,145 @@
+
+DEAL:0::Mooney-Rivlin, dim = 2, fe_degree = 2, level 2, 6 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 2, fe_degree = 2, level 3, 8 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 2, fe_degree = 2, level 4, 13 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 2, fe_degree = 2, level 5, 12 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 2, fe_degree = 2, level 2, 6 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 2, fe_degree = 2, level 3, 8 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 2, fe_degree = 2, level 4, 13 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 2, fe_degree = 2, level 5, 12 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 1, level 2, 15 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 1, level 3, 18 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 1, level 4, 25 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 1, level 5, 27 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 1, level 2, 15 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 1, level 3, 18 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 1, level 4, 25 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 1, level 5, 27 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 2, level 2, 15 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 2, level 3, 18 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 2, level 4, 25 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Mooney-Rivlin, dim = 3, fe_degree = 2, level 5, 27 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 2, level 2, 15 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 2, level 3, 18 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 2, level 4, 25 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK
+DEAL:0::Ogden, dim = 3, fe_degree = 2, level 5, 27 numbers per point
+DEAL:0::evaluate_residual_and_linearize against grad u: OK
+DEAL:0::vmult_linearized against grad u: OK
+DEAL:0::vmult_linearized_fused against grad u: OK
+DEAL:0::compute_linearized_diagonal against grad u: OK

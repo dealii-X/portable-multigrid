@@ -89,11 +89,26 @@ struct SmoothDisplacement : public Function<dim>
 
 
 
+// level of OgdenLinearization (1: grad u, .. 5: folded), 0 for other materials
+template <typename Material>
+struct OgdenLevel
+{
+  static constexpr int value = 0;
+};
+
+template <Portable::EigenSolver eigen_solver, Portable::OgdenLinearization linearization>
+struct OgdenLevel<Portable::OgdenMaterial<3, Number, eigen_solver, linearization>>
+{
+  static constexpr int value = static_cast<int>(linearization) + 1;
+};
+
+
+
 template <typename Material>
 Material
 make_material()
 {
-  if constexpr (std::is_same_v<Material, Portable::OgdenMaterial<3, Number>>)
+  if constexpr (OgdenLevel<Material>::value > 0)
     {
       return Material{6.24, 16.714, 935., 4.456, 2.1e4};
     }
@@ -113,9 +128,13 @@ material_name()
     {
       return "linear";
     }
-  else if constexpr (std::is_same_v<Material, Portable::OgdenMaterial<3, Number>>)
+  else if constexpr (OgdenLevel<Material>::value == 1)
     {
       return "ogden";
+    }
+  else if constexpr (OgdenLevel<Material>::value > 1)
+    {
+      return "ogden" + std::to_string(OgdenLevel<Material>::value);
     }
   else
     {
@@ -131,7 +150,7 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
 {
   constexpr int  dim    = 3;
   constexpr bool linear = std::is_same_v<Material, Portable::LinearElasticMaterial<dim, Number>>;
-  constexpr bool ogden  = std::is_same_v<Material, Portable::OgdenMaterial<dim, Number>>;
+  constexpr bool ogden  = OgdenLevel<Material>::value > 0;
   using Operator        = Portable::ElasticityOperator<dim, degree, Number, Material, degree + 1>;
 
   const MPI_Comm     comm = MPI_COMM_WORLD;

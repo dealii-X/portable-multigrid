@@ -11,7 +11,8 @@
 //   store nothing)
 //   residual_linearize       evaluate_residual_and_linearize(): vmult_batched
 //                            storing the material's linearization data
-//                            (grad u: 9 doubles per quadrature point)
+//                            (svk, ogden: grad u, 9 doubles per quadrature
+//                            point; ogden2 .. ogden5: 15, 18, 25, 27)
 //   residual_linearize_fused the same as vmult_fused
 //   linearized       the operator linearized at u = src, applied to src: as
 //                    vmult_batched, plus the stored data read
@@ -37,7 +38,10 @@
 // Every line prints the number of non-finite entries of dst (should be 0).
 //
 //   ./program degree [n_dofs (default 1e7)] [n_repetitions (default 20)]
-//             [cells_per_batch (default 0)] [material svk|linear|ogden (default svk)]
+//             [cells_per_batch (default 0)] [material (default svk)]
+//   material: linear, svk, ogden (stores grad u) or ogden2 .. ogden5, the
+//   further levels of Portable::OgdenLinearization (eigenvectors, stretches,
+//   stress_coefficients, folded)
 //
 // Only the materials and degrees of the CMake variables
 // ELASTICITY_RESIDUAL_MATERIALS and ELASTICITY_RESIDUAL_DEGREES are compiled
@@ -47,9 +51,11 @@
 
 #include <deal.II/base/mpi.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "elasticity_residual.h"
 
@@ -63,6 +69,18 @@ using namespace dealii;
 #endif
 #ifndef ELASTICITY_RESIDUAL_OGDEN
 #  define ELASTICITY_RESIDUAL_OGDEN 1
+#endif
+#ifndef ELASTICITY_RESIDUAL_OGDEN2
+#  define ELASTICITY_RESIDUAL_OGDEN2 1
+#endif
+#ifndef ELASTICITY_RESIDUAL_OGDEN3
+#  define ELASTICITY_RESIDUAL_OGDEN3 1
+#endif
+#ifndef ELASTICITY_RESIDUAL_OGDEN4
+#  define ELASTICITY_RESIDUAL_OGDEN4 1
+#endif
+#ifndef ELASTICITY_RESIDUAL_OGDEN5
+#  define ELASTICITY_RESIDUAL_OGDEN5 1
 #endif
 #ifndef ELASTICITY_RESIDUAL_DEGREE_1
 #  define ELASTICITY_RESIDUAL_DEGREE_1 1
@@ -124,7 +142,8 @@ main(int argc, char *argv[])
     {
       std::cerr << "usage: " << argv[0]
                 << " degree [n_dofs (default 1e7)] [n_repetitions (default 20)]"
-                << " [cells_per_batch (default 0)] [material svk|linear|ogden (default svk)]"
+                << " [cells_per_batch (default 0)]"
+                << " [material linear|svk|ogden|ogden2..5 (default svk)]"
                 << std::endl;
       return 1;
     }
@@ -134,9 +153,11 @@ main(int argc, char *argv[])
   const int          n_repetitions   = (argc > 3) ? std::atoi(argv[3]) : 20;
   const unsigned int cells_per_batch = (argc > 4) ? std::atoi(argv[4]) : 0;
   const std::string  material        = (argc > 5) ? argv[5] : "svk";
-  if (material != "linear" && material != "svk" && material != "ogden")
+  const std::vector<std::string> materials = {
+    "linear", "svk", "ogden", "ogden2", "ogden3", "ogden4", "ogden5"};
+  if (std::find(materials.begin(), materials.end(), material) == materials.end())
     {
-      std::cerr << "material must be linear, svk or ogden" << std::endl;
+      std::cerr << "material must be linear, svk, ogden or ogden2 .. ogden5" << std::endl;
       return 1;
     }
 
@@ -151,6 +172,22 @@ main(int argc, char *argv[])
 #if ELASTICITY_RESIDUAL_OGDEN
   if (material == "ogden")
     return run_degree<MaterialOgden>(degree, n_dofs, n_repetitions, cells_per_batch);
+#endif
+#if ELASTICITY_RESIDUAL_OGDEN2
+  if (material == "ogden2")
+    return run_degree<MaterialOgden2>(degree, n_dofs, n_repetitions, cells_per_batch);
+#endif
+#if ELASTICITY_RESIDUAL_OGDEN3
+  if (material == "ogden3")
+    return run_degree<MaterialOgden3>(degree, n_dofs, n_repetitions, cells_per_batch);
+#endif
+#if ELASTICITY_RESIDUAL_OGDEN4
+  if (material == "ogden4")
+    return run_degree<MaterialOgden4>(degree, n_dofs, n_repetitions, cells_per_batch);
+#endif
+#if ELASTICITY_RESIDUAL_OGDEN5
+  if (material == "ogden5")
+    return run_degree<MaterialOgden5>(degree, n_dofs, n_repetitions, cells_per_batch);
 #endif
   std::cerr << "material " << material << " not compiled (ELASTICITY_RESIDUAL_MATERIALS)"
             << std::endl;
