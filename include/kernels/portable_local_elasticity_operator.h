@@ -8,6 +8,7 @@
 #include <deal.II/matrix_free/portable_matrix_free.h>
 
 #include <limits>
+#include <type_traits>
 
 #include "kernels/portable_symmetric_eigenbasis.h"
 
@@ -15,13 +16,72 @@ DEAL_II_NAMESPACE_OPEN
 
 namespace Portable
 {
+  // What a material stores per quadrature point at the residual for its
+  // linearized operator: n_components numbers, component c by get(c) / set(c).
+
+  // nothing: the linearized operator does not depend on u
+  template <typename Number>
+  struct NoLinearizationData
+  {
+    static constexpr unsigned int n_components = 0;
+
+    DEAL_II_HOST_DEVICE Number
+    get(const unsigned int) const
+    {
+      return Number(0.);
+    }
+
+    DEAL_II_HOST_DEVICE void
+    set(const unsigned int, const Number)
+    {}
+  };
+
+  // grad u, component c = i + dim j; the default of materials without a
+  // LinearizationData type
+  template <int dim, typename Number>
+  struct LinearizationGradient
+  {
+    static constexpr unsigned int n_components = dim * dim;
+
+    Tensor<2, dim, Number> grad_u;
+
+    DEAL_II_HOST_DEVICE Number
+    get(const unsigned int c) const
+    {
+      return grad_u[c % dim][c / dim];
+    }
+
+    DEAL_II_HOST_DEVICE void
+    set(const unsigned int c, const Number value)
+    {
+      grad_u[c % dim][c / dim] = value;
+    }
+  };
+
+
+
   // Isotropic linear elasticity: stress = lambda tr(eps) I + 2 mu eps with
-  // eps = sym(grad u).
+  // eps = sym(grad u). Stores nothing for the linearized operator, which is
+  // the operator itself.
   template <int dim, typename Number>
   struct LinearElasticMaterial
   {
+    using LinearizationData = NoLinearizationData<Number>;
+
     Number lambda = 1.;
     Number mu     = 1.;
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    stress_and_linearization_data(const Tensor<2, dim, Number> &grad_u, LinearizationData &) const
+    {
+      return stress(grad_u);
+    }
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    linearized_stress(const LinearizationData &, const Tensor<2, dim, Number> &grad_du) const
+    {
+      return stress(grad_du);
+    }
 
     DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
     stress(const Tensor<2, dim, Number> &grad_u) const
@@ -406,10 +466,24 @@ namespace Portable
 
 
 
-  // stress = grad u, the vector Laplacian; for tests.
+  // stress = grad u, the vector Laplacian; for tests. Stores nothing.
   template <int dim, typename Number>
   struct IdentityMaterial
   {
+    using LinearizationData = NoLinearizationData<Number>;
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    stress_and_linearization_data(const Tensor<2, dim, Number> &grad_u, LinearizationData &) const
+    {
+      return grad_u;
+    }
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    linearized_stress(const LinearizationData &, const Tensor<2, dim, Number> &grad_du) const
+    {
+      return grad_du;
+    }
+
     DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
     stress(const Tensor<2, dim, Number> &grad_u) const
     {
@@ -478,41 +552,93 @@ namespace Portable
 
 
 
-  // grad u at all quadrature points of all colors, point q of cell c at
-  // values(n_q_points c + q, i, j); LayoutLeft: the point index runs fastest
-  template <int dim, typename Number>
-  struct QuadraturePointGradients
+  // The stored data of a material: its LinearizationData type with
+  // stress_and_linearization_data(grad_u, data) and linearized_stress(data,
+  // grad_du), or else grad u with stress() and linearized_stress(grad_u, grad_du).
+  template <int dim, typename Number, typename Material, typename = void>
+  struct MaterialLinearization
   {
-    using ViewType =
-      Kokkos::View<Number *[dim][dim], Kokkos::LayoutLeft, MemorySpace::Default::kokkos_space>;
+    using Data = LinearizationGradient<dim, Number>;
+
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    stress(const Material &material, const Tensor<2, dim, Number> &grad_u, Data &data)
+    {
+      data.grad_u = grad_u;
+      return material.stress(grad_u);
+    }
+
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    linearized_stress(const Material               &material,
+                      const Data                   &data,
+                      const Tensor<2, dim, Number> &grad_du)
+    {
+      return material.linearized_stress(data.grad_u, grad_du);
+    }
+  };
+
+  template <int dim, typename Number, typename Material>
+  struct MaterialLinearization<dim,
+                               Number,
+                               Material,
+                               std::void_t<typename Material::LinearizationData>>
+  {
+    using Data = typename Material::LinearizationData;
+
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    stress(const Material &material, const Tensor<2, dim, Number> &grad_u, Data &data)
+    {
+      return material.stress_and_linearization_data(grad_u, data);
+    }
+
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    linearized_stress(const Material               &material,
+                      const Data                   &data,
+                      const Tensor<2, dim, Number> &grad_du)
+    {
+      return material.linearized_stress(data, grad_du);
+    }
+  };
+
+
+
+  // Data (a LinearizationData type) at all quadrature points of all colors,
+  // component c of point q of cell c' at values(n_q_points c' + q, c);
+  // LayoutLeft: the point index runs fastest. Never allocated for
+  // n_components = 0.
+  template <typename Number, typename Data>
+  struct QuadraturePointData
+  {
+    static constexpr unsigned int n_components = Data::n_components;
+
+    using ViewType = Kokkos::View<Number *[(n_components > 0 ? n_components : 1)],
+                                  Kokkos::LayoutLeft,
+                                  MemorySpace::Default::kokkos_space>;
 
     ViewType values;
 
-    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    DEAL_II_HOST_DEVICE Data
     get(const std::size_t point) const
     {
-      Tensor<2, dim, Number> grad;
-      for (unsigned int i = 0; i < dim; ++i)
-        for (unsigned int j = 0; j < dim; ++j)
-          grad[i][j] = values(point, i, j);
-      return grad;
+      Data data;
+      for (unsigned int c = 0; c < n_components; ++c)
+        data.set(c, values(point, c));
+      return data;
     }
 
     DEAL_II_HOST_DEVICE void
-    set(const std::size_t point, const Tensor<2, dim, Number> &grad) const
+    set(const std::size_t point, const Data &data) const
     {
-      for (unsigned int i = 0; i < dim; ++i)
-        for (unsigned int j = 0; j < dim; ++j)
-          values(point, i, j) = grad[i][j];
+      for (unsigned int c = 0; c < n_components; ++c)
+        values(point, c) = data.get(c);
     }
   };
 
 
 
   // linearize = false: the residual (grad v, material.stress(grad u)), storing
-  // grad u in gradients; true: the linearized operator
-  // (grad v, material.linearized_stress(grad u, grad du)) with grad u read
-  // from gradients. FEEvaluationType is the batched FEEvaluation.
+  // the material's linearization data (MaterialLinearization) in stored; true:
+  // the linearized operator (grad v, dP(grad du)) at the data read from
+  // stored. FEEvaluationType is the batched FEEvaluation.
   template <int dim,
             int fe_degree,
             int n_q_points_1d,
@@ -527,11 +653,13 @@ namespace Portable
     static constexpr unsigned int n_local_dofs = dim * Utilities::pow(fe_degree + 1, dim);
     static constexpr unsigned int n_q_points   = Utilities::pow(n_q_points_1d, dim);
 
+    using Linearization = MaterialLinearization<dim, Number, Material>;
+    using StoredData    = QuadraturePointData<Number, typename Linearization::Data>;
+
     DEAL_II_HOST_DEVICE
-    LocalElasticityLinearizationOperator(const Material                              &material,
-                                         const QuadraturePointGradients<dim, Number> &gradients)
+    LocalElasticityLinearizationOperator(const Material &material, const StoredData &stored)
       : material(material)
-      , gradients(gradients)
+      , stored(stored)
     {}
 
     DEAL_II_HOST_DEVICE void
@@ -551,12 +679,14 @@ namespace Portable
           q_point % n_q_points;
         if (linearize)
           {
-            return material.linearized_stress(gradients.get(point), grad);
+            return Linearization::linearized_stress(material, stored.get(point), grad);
           }
         else
           {
-            gradients.set(point, grad);
-            return material.stress(grad);
+            typename Linearization::Data data;
+            const Tensor<2, dim, Number> P = Linearization::stress(material, grad, data);
+            stored.set(point, data);
+            return P;
           }
       };
 
@@ -579,8 +709,8 @@ namespace Portable
     }
 
   private:
-    Material                              material;
-    QuadraturePointGradients<dim, Number> gradients;
+    Material   material;
+    StoredData stored;
   };
 
 
@@ -737,7 +867,7 @@ namespace Portable
     Material material;
   };
 
-  // The linearized form at one quadrature point, at the grad u stored by
+  // The linearized form at one quadrature point, at the data stored by
   // evaluate_residual(), for MatrixFreeTools::compute_diagonal().
   template <int dim, int fe_degree, int n_q_points_1d, typename Number, typename Material>
   class ElasticityLinearizedOperatorQuad
@@ -745,11 +875,13 @@ namespace Portable
   public:
     static constexpr unsigned int n_q_points = Utilities::pow(n_q_points_1d, dim);
 
+    using Linearization = MaterialLinearization<dim, Number, Material>;
+    using StoredData    = QuadraturePointData<Number, typename Linearization::Data>;
+
     DEAL_II_HOST_DEVICE
-    ElasticityLinearizedOperatorQuad(const Material                              &material,
-                                     const QuadraturePointGradients<dim, Number> &gradients)
+    ElasticityLinearizedOperatorQuad(const Material &material, const StoredData &stored)
       : material(material)
-      , gradients(gradients)
+      , stored(stored)
     {}
 
     DEAL_II_HOST_DEVICE void
@@ -758,14 +890,15 @@ namespace Portable
     {
       const std::size_t point =
         static_cast<std::size_t>(fe_eval->get_current_cell_index()) * n_q_points + q_point;
-      fe_eval->submit_gradient(
-        material.linearized_stress(gradients.get(point), fe_eval->get_gradient(q_point)),
-        q_point);
+      fe_eval->submit_gradient(Linearization::linearized_stress(material,
+                                                                stored.get(point),
+                                                                fe_eval->get_gradient(q_point)),
+                               q_point);
     }
 
   private:
-    Material                              material;
-    QuadraturePointGradients<dim, Number> gradients;
+    Material   material;
+    StoredData stored;
   };
 
 } // namespace Portable
