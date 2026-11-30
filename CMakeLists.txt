@@ -117,6 +117,9 @@ endif()
 
 if(TARGET performance_tests.elasticity_residual)
   include(${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual/instantiations.cmake)
+  # one translation unit per (material, degree), compiled in parallel
+  elasticity_residual_sources(_elasticity_residual_src)
+  target_sources(performance_tests.elasticity_residual PRIVATE ${_elasticity_residual_src})
   elasticity_residual_instantiations(performance_tests.elasticity_residual)
 endif()
 
