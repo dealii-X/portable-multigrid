@@ -42,7 +42,7 @@ namespace Portable
                                    const Material                  &material,
                                    const IndexSet                  &prescribed);
 
-    // stores grad u for the linearized operator; residual is R(u)
+    // stores the linearization data for the linearized operator; residual is R(u)
     void
     linearize(VectorType &residual, const VectorType &u);
 
@@ -174,7 +174,7 @@ namespace Portable
   ElasticityTangentLevelOperator<dim, fe_degree, number, Material>::linearize(VectorType &residual,
                                                                               const VectorType &u)
   {
-    op.evaluate_residual(residual, u);
+    op.evaluate_residual_and_linearize(residual, u);
   }
 
 
@@ -183,7 +183,7 @@ namespace Portable
   void
   ElasticityTangentLevelOperator<dim, fe_degree, number, Material>::linearize(const VectorType &u)
   {
-    op.evaluate_residual(tmp, u);
+    op.evaluate_residual_and_linearize(tmp, u);
   }
 
 

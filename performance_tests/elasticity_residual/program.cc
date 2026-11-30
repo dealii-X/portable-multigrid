@@ -7,9 +7,12 @@
 //   vmult_fused      vmult_batched with the stress inside evaluate_and_apply()
 //   vmult_benchmark  the kernel of the dealii-X benchmarks
 //   vmult_bk3        the BK3-style counterpart of the benchmark kernel
-//   residual_store   vmult_batched storing the material's linearization data
-//                    (grad u: 9 doubles per quadrature point)
-//   residual_fused   the same as vmult_fused
+//   (vmult_batched and vmult_fused are evaluate_residual{,_fused}(), which
+//   store nothing)
+//   residual_linearize       evaluate_residual_and_linearize(): vmult_batched
+//                            storing the material's linearization data
+//                            (grad u: 9 doubles per quadrature point)
+//   residual_linearize_fused the same as vmult_fused
 //   linearized       the operator linearized at u = src, applied to src: as
 //                    vmult_batched, plus the stored data read
 //   linearized_fused the same as vmult_fused

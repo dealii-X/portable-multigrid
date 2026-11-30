@@ -213,11 +213,11 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
         << memory_op_max * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
         << " bytes/dof)" << std::endl;
 
-  // the linearization data, allocated by the first evaluate_residual()
+  // the linearization data, allocated by the first evaluate_residual_and_linearize()
   if constexpr (!linear)
     {
       const double memory_before_state = device_memory_used();
-      op.evaluate_residual(dst, src);
+      op.evaluate_residual_and_linearize(dst, src);
       Kokkos::fence();
       const double memory_state =
         Utilities::MPI::max(device_memory_used() - memory_before_state, comm);
@@ -246,10 +246,12 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
   if constexpr (!linear)
     variants.insert(
       variants.end(),
-      {{"residual_store", op.cells_per_batch_batched(), [&]() { op.evaluate_residual(dst, src); }},
-       {"residual_fused",
+      {{"residual_linearize",
         op.cells_per_batch_batched(),
-        [&]() { op.evaluate_residual_fused(dst, src); }},
+        [&]() { op.evaluate_residual_and_linearize(dst, src); }},
+       {"residual_linearize_fused",
+        op.cells_per_batch_batched(),
+        [&]() { op.evaluate_residual_and_linearize_fused(dst, src); }},
        {"linearized", op.cells_per_batch_batched(), [&]() { op.vmult_linearized(dst, src); }, true},
        {"linearized_fused",
         op.cells_per_batch_batched(),
@@ -299,7 +301,7 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
       dst -= dst_ref;
       const double difference = dst.l2_norm() / reference_norm;
 
-      pcout << "  " << std::left << std::setw(19) << name << std::right << " batch " << std::setw(2)
+      pcout << "  " << std::left << std::setw(24) << name << std::right << " batch " << std::setw(2)
             << batch << " median " << std::setw(9) << std::setprecision(4) << 1e3 * t_median
             << " ms, min " << std::setw(9) << 1e3 * t_min << " ms, " << std::setw(7)
             << std::setprecision(4) << 1e-9 * n_dofs / t_median

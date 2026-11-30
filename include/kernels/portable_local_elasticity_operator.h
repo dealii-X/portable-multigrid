@@ -868,7 +868,7 @@ namespace Portable
   };
 
   // The linearized form at one quadrature point, at the data stored by
-  // evaluate_residual(), for MatrixFreeTools::compute_diagonal().
+  // evaluate_residual_and_linearize(), for MatrixFreeTools::compute_diagonal().
   template <int dim, int fe_degree, int n_q_points_1d, typename Number, typename Material>
   class ElasticityLinearizedOperatorQuad
   {

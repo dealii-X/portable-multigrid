@@ -2,7 +2,7 @@
 // Portable::ElasticityOperator: a beam [0, 4] x [0, 1] x [0, 1], clamped at
 // x = 0, under the body force (0, 0, -g), in load steps lambda = 1/n, ..., 1.
 // Per Newton iteration the residual R(u) = A(u) - lambda F by
-// evaluate_residual(), which stores grad u, and the correction from
+// evaluate_residual_and_linearize(), which stores grad u, and the correction from
 // A'(u) du = -R(u) by CG on vmult_linearized() with the identity as
 // preconditioner. Newton stops at |R| <= 1e-10 |lambda F|; the printed
 // |R_k| / |R_{k-1}|^2 shows the quadratic convergence.
@@ -270,7 +270,7 @@ run(const Options &options, const Material &material, const std::string &materia
 
   // stretch_direction: 1 on the DoFs of u_d at the upper bound in direction d;
   // free_mask: 0 on these and the constrained DoFs (the residual rows
-  // evaluate_residual() sets to u)
+  // evaluate_residual_and_linearize() sets to u)
   {
     LinearAlgebra::ReadWriteVector<Number> rw_mask(locally_owned_dofs),
       rw_stretch(locally_owned_dofs);
@@ -357,7 +357,7 @@ run(const Options &options, const Material &material, const std::string &materia
   const auto compute_residual = [&](const double load)
   {
     Timer timer;
-    op.evaluate_residual(residual, u);
+    op.evaluate_residual_and_linearize(residual, u);
     residual.add(-load, force);
     residual.scale(free_mask);
     const double norm = residual.l2_norm();
