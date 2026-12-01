@@ -301,7 +301,12 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
         true},
        {"linearized_fused",
         op.cells_per_batch_batched(),
-        [&]() { op.vmult_linearized_fused(dst, src, src); }}});
+        [&]() { op.vmult_linearized_fused(dst, src, src); }},
+       // its own reference: checked against FEValues in tests/operators
+       {"diagonal",
+        op.cells_per_batch_batched(),
+        [&]() { op.compute_linearized_diagonal(dst, src); },
+        true}});
 
   double reference_norm = 0.;
   for (const auto &[name, batch, vmult, new_reference] : variants)
