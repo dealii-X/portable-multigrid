@@ -8,6 +8,8 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <type_traits>
+
 #include "kernels/portable_local_elasticity_operator.h"
 #include "matrix_free_dealii/portable_batched_cell_loop.h"
 #include "matrix_free_dealii/portable_batched_tensor_product_kernels.h"
@@ -26,13 +28,80 @@ namespace Portable
   // (S.S', S.S) of C^c[j][l] + C^c[l][j], {j, l} = the directions other than
   // m (2d: a values integration with S.S' of C^c[0][1] + C^c[1][0]).
 
+  template <typename Material, typename = void>
+  struct HasFoldedLinearization : std::false_type
+  {};
+
+  template <typename Material>
+  struct HasFoldedLinearization<Material, std::void_t<typename Material::FoldedLinearizationData>>
+    : std::true_type
+  {};
+
+  // The data of a point for its dim^2 tangent evaluations, prepared once:
+  // the folded data if the material has it (OgdenMaterial), else the stored
+  // data or, at level 0, grad u.
+  template <int dim, typename Number, typename Material>
+  struct DiagonalLinearization
+  {
+    using Linearization = MaterialLinearization<dim, Number, Material>;
+
+    static constexpr bool folded        = HasFoldedLinearization<Material>::value;
+    static constexpr bool from_solution = Linearization::from_solution;
+
+    DEAL_II_HOST_DEVICE static auto
+    prepare(const Material                     &material,
+            const Tensor<2, dim, Number>       &grad_u,
+            const typename Linearization::Data &data)
+    {
+      if constexpr (folded && from_solution)
+        {
+          return material.folded_linearization_data(grad_u);
+        }
+      else if constexpr (folded)
+        {
+          return material.folded_linearization_data(data);
+        }
+      else if constexpr (from_solution)
+        {
+          return grad_u;
+        }
+      else
+        {
+          return data;
+        }
+    }
+
+    template <typename Prepared>
+    DEAL_II_HOST_DEVICE static Tensor<2, dim, Number>
+    linearized_stress(const Material               &material,
+                      const Prepared               &prepared,
+                      const Tensor<2, dim, Number> &G)
+    {
+      if constexpr (folded)
+        {
+          return Material::folded_linearized_stress(prepared, G);
+        }
+      else if constexpr (from_solution)
+        {
+          return material.linearized_stress(prepared, G);
+        }
+      else
+        {
+          return Linearization::linearized_stress(material, prepared, G);
+        }
+    }
+  };
+
+
+
   // S.S, S.S', S'.S' in team memory
   template <typename Number>
   struct SquaredShapeData
   {
-    using ViewType = Kokkos::View<Number *,
-                                  MemorySpace::Default::kokkos_space::execution_space::scratch_memory_space,
-                                  Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+    using ViewType =
+      Kokkos::View<Number *,
+                   MemorySpace::Default::kokkos_space::execution_space::scratch_memory_space,
+                   Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
 
     ViewType values_values;
     ViewType values_gradients;
@@ -57,8 +126,9 @@ namespace Portable
   public:
     static constexpr unsigned int n_q_points = Utilities::pow(n_q_points_1d, dim);
 
-    using Linearization = MaterialLinearization<dim, Number, Material>;
-    using StoredData    = QuadraturePointData<Number, typename Linearization::Data>;
+    using Linearization      = MaterialLinearization<dim, Number, Material>;
+    using StoredData         = QuadraturePointData<Number, typename Linearization::Data>;
+    using PointLinearization = DiagonalLinearization<dim, Number, Material>;
 
     static constexpr bool from_solution = Linearization::from_solution;
 
@@ -83,9 +153,9 @@ namespace Portable
           fe_eval_u.evaluate(EvaluationFlags::gradients);
         }
 
-      const auto &precomputed = data->precomputed_data[0];
-      const auto &diagonal_pairs   = data->shared_data[0].gradients;
-      const auto &off_diagonal     = data->shared_data[1].gradients;
+      const auto &precomputed    = data->precomputed_data[0];
+      const auto &diagonal_pairs = data->shared_data[0].gradients;
+      const auto &off_diagonal   = data->shared_data[1].gradients;
 
       data->for_each_quad_point(
         [&](const int &q_point)
@@ -93,9 +163,9 @@ namespace Portable
           const int cell_in_color = data->cell_range.first + q_point / static_cast<int>(n_q_points);
           const int q             = q_point % static_cast<int>(n_q_points);
 
-          const unsigned int index = precomputed.inv_jacobian_index(cell_in_color, q);
-          const bool         is_cartesian =
-            precomputed.cell_type(cell_in_color) == ::dealii::internal::MatrixFreeFunctions::cartesian;
+          const unsigned int index        = precomputed.inv_jacobian_index(cell_in_color, q);
+          const bool         is_cartesian = precomputed.cell_type(cell_in_color) ==
+                                    ::dealii::internal::MatrixFreeFunctions::cartesian;
           Number inv_jac[dim][dim];
           for (unsigned int d_1 = 0; d_1 < dim; ++d_1)
             for (unsigned int d_2 = 0; d_2 < dim; ++d_2)
@@ -122,7 +192,7 @@ namespace Portable
 
           const std::size_t point =
             static_cast<std::size_t>(precomputed.first_cell + cell_in_color) * n_q_points + q;
-          const typename Linearization::Data point_data = stored.get(point);
+          const auto prepared = PointLinearization::prepare(material, grad_u, stored.get(point));
 
           // C[c][j][l]
           Number C[dim][dim][dim];
@@ -133,15 +203,8 @@ namespace Portable
                 for (unsigned int d = 0; d < dim; ++d)
                   G[c][d] = inv_jac[j][d];
 
-                Tensor<2, dim, Number> dP;
-                if (from_solution)
-                  {
-                    dP = material.linearized_stress(grad_u, G);
-                  }
-                else
-                  {
-                    dP = Linearization::linearized_stress(material, point_data, G);
-                  }
+                const Tensor<2, dim, Number> dP =
+                  PointLinearization::linearized_stress(material, prepared, G);
 
                 for (unsigned int l = 0; l < dim; ++l)
                   {
@@ -158,8 +221,8 @@ namespace Portable
                 diagonal_pairs(q_point, m, c) = C[c][m][m];
                 if (dim == 3)
                   {
-                    const unsigned int j = (m == 0) ? 1 : 0;
-                    const unsigned int l = (m == 2) ? 1 : 2;
+                    const unsigned int j        = (m == 0) ? 1 : 0;
+                    const unsigned int l        = (m == 2) ? 1 : 2;
                     off_diagonal(q_point, m, c) = C[c][j][l] + C[c][l][j];
                   }
                 else if (dim == 2)
@@ -177,7 +240,8 @@ namespace Portable
 
   private:
     DEAL_II_HOST_DEVICE static void
-    integrate(const typename FEEvaluationType::data_type *data, const SquaredShapeData<Number> &squared)
+    integrate(const typename FEEvaluationType::data_type *data,
+              const SquaredShapeData<Number>             &squared)
     {
       using Evaluator = Copy::Portable::internal::batched::EvaluatorTensorProduct<
         Copy::Portable::internal::evaluate_general,
@@ -214,27 +278,30 @@ namespace Portable
 
           if constexpr (dim == 2)
             {
-              auto temp = Kokkos::subview(data->shared_data[0].scratch_pad,
-                                          Kokkos::make_pair(0, batch_size * (fe_degree + 1) * n_q_points_1d));
+              auto temp =
+                Kokkos::subview(data->shared_data[0].scratch_pad,
+                                Kokkos::make_pair(0, batch_size * (fe_degree + 1) * n_q_points_1d));
 
-              eval_a.template derivative<1, false, false, false>(Kokkos::subview(f_a, Kokkos::ALL, 1), temp);
+              eval_a.template derivative<1, false, false, false>(
+                Kokkos::subview(f_a, Kokkos::ALL, 1), temp);
               eval_a.template value<0, false, false, false>(temp, out);
-              eval_a.template value<1, false, false, false>(Kokkos::subview(f_a, Kokkos::ALL, 0), temp);
+              eval_a.template value<1, false, false, false>(Kokkos::subview(f_a, Kokkos::ALL, 0),
+                                                            temp);
               eval_a.template derivative<0, false, true, false>(temp, out);
 
-              eval_b.template value<1, false, false, false>(Kokkos::subview(f_b, Kokkos::ALL, 0), temp);
+              eval_b.template value<1, false, false, false>(Kokkos::subview(f_b, Kokkos::ALL, 0),
+                                                            temp);
               eval_b.template value<0, false, true, false>(temp, out);
             }
           else if constexpr (dim == 3)
             {
-              auto temp1 = Kokkos::subview(data->shared_data[0].scratch_pad,
-                                           Kokkos::make_pair(0,
-                                                             batch_size * n_q_points_1d * n_q_points_1d *
-                                                               (fe_degree + 1)));
+              auto temp1 = Kokkos::subview(
+                data->shared_data[0].scratch_pad,
+                Kokkos::make_pair(0, batch_size * n_q_points_1d * n_q_points_1d * (fe_degree + 1)));
               auto temp2 = Kokkos::subview(data->shared_data[1].scratch_pad,
                                            Kokkos::make_pair(0,
-                                                             batch_size * (fe_degree + 1) * (fe_degree + 1) *
-                                                               n_q_points_1d));
+                                                             batch_size * (fe_degree + 1) *
+                                                               (fe_degree + 1) * n_q_points_1d));
 
               integrate_gradients<false>(eval_a, f_a, out, temp1, temp2);
               integrate_gradients<true>(eval_b, f_b, out, temp1, temp2);
@@ -243,7 +310,11 @@ namespace Portable
     }
 
     // the gradient integration of FEEvaluationImpl in 3d
-    template <bool add, typename Evaluator, typename GradientView, typename OutView, typename TempView>
+    template <bool add,
+              typename Evaluator,
+              typename GradientView,
+              typename OutView,
+              typename TempView>
     DEAL_II_HOST_DEVICE static void
     integrate_gradients(const Evaluator    &eval,
                         const GradientView &f,
@@ -273,7 +344,8 @@ namespace Portable
   template <int dim, typename Number, typename Functor>
   struct DiagonalKernel
   {
-    using TeamHandle = Kokkos::TeamPolicy<MemorySpace::Default::kokkos_space::execution_space>::member_type;
+    using TeamHandle =
+      Kokkos::TeamPolicy<MemorySpace::Default::kokkos_space::execution_space>::member_type;
     using PrecomputedArray =
       Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData, n_max_dof_handlers>;
     using SharedData = Copy::Portable::internal::batched::SharedData<dim, Number>;
@@ -323,12 +395,16 @@ namespace Portable
            batch += team_member.league_size())
         {
           const int                    first = batch * batch_size;
-          const Kokkos::pair<int, int> cell_range(first,
-                                                  (first + batch_size < n_cells) ? first + batch_size :
-                                                                                   n_cells);
+          const Kokkos::pair<int, int> cell_range(
+            first, (first + batch_size < n_cells) ? first + batch_size : n_cells);
 
           const Copy::Portable::internal::batched::BatchedData<dim, Number> data{
-            team_member, Functor::n_q_points, n_dof_handler, cell_range, precomputed_data, shared_data};
+            team_member,
+            Functor::n_q_points,
+            n_dof_handler,
+            cell_range,
+            precomputed_data,
+            shared_data};
 
           DeviceVector<Number> nonconstdst = dst;
           func(&data, squared, nonconstdst);
