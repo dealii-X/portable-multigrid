@@ -806,19 +806,21 @@ namespace Portable
 
     // S_iso, gamma and p_vol from J and lambda_a^2:
     // beta_a = sum_p mu_p lambda_bar_a^alpha_p,
-    // gamma_a = sum_p mu_p alpha_p lambda_bar_a^alpha_p
+    // gamma_a = sum_p mu_p alpha_p lambda_bar_a^alpha_p,
+    // lambda_bar_a^alpha_p = exp(alpha_p / 2 (log lambda_a^2 - 2/3 log J))
     DEAL_II_HOST_DEVICE void
     compute_stress_coefficients(Principal &pr) const
     {
-      const Number J_pow = Kokkos::pow(pr.J, Number(-2. / 3.));
+      const Number log_J_pow = Number(-2. / 3.) * Kokkos::log(pr.J);
       Number       beta[3];
       Number       beta_sum = 0.;
       pr.gamma_sum          = 0.;
       for (unsigned int a = 0; a < 3; ++a)
         {
-          const Number lambda_bar_sq = J_pow * (a < dim ? pr.eigen.values[a] : Number(1.));
-          const Number pow1          = Kokkos::pow(lambda_bar_sq, Number(0.5) * alpha1);
-          const Number pow2          = Kokkos::pow(lambda_bar_sq, Number(0.5) * alpha2);
+          const Number log_lambda_bar_sq =
+            log_J_pow + (a < dim ? Kokkos::log(pr.eigen.values[a]) : Number(0.));
+          const Number pow1          = Kokkos::exp(Number(0.5) * alpha1 * log_lambda_bar_sq);
+          const Number pow2          = Kokkos::exp(Number(0.5) * alpha2 * log_lambda_bar_sq);
           beta[a]                    = mu1 * pow1 + mu2 * pow2;
           pr.gamma[a]                = mu1 * alpha1 * pow1 + mu2 * alpha2 * pow2;
           beta_sum += beta[a];
