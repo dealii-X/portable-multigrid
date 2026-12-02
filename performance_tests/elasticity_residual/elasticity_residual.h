@@ -14,6 +14,19 @@ using MaterialLinear = dealii::Portable::LinearElasticMaterial<3, Number>;
 using MaterialSvk    = dealii::Portable::SaintVenantKirchhoffMaterial<3, Number>;
 using MaterialOgden  = dealii::Portable::OgdenMaterial<3, Number>;
 
+// the stored levels 2 .. 5 of OgdenLinearization
+template <dealii::Portable::OgdenLinearization linearization>
+using MaterialOgdenLevel =
+  dealii::Portable::OgdenMaterial<3,
+                                  Number,
+                                  dealii::Portable::EigenSolver::closed_form,
+                                  linearization>;
+using MaterialOgden2 = MaterialOgdenLevel<dealii::Portable::OgdenLinearization::eigenvectors>;
+using MaterialOgden3 = MaterialOgdenLevel<dealii::Portable::OgdenLinearization::stretches>;
+using MaterialOgden4 =
+  MaterialOgdenLevel<dealii::Portable::OgdenLinearization::stress_coefficients>;
+using MaterialOgden5 = MaterialOgdenLevel<dealii::Portable::OgdenLinearization::folded>;
+
 template <int degree, typename Material>
 int
 run(const double target_n_dofs, const int n_repetitions, const unsigned int cells_per_batch);
