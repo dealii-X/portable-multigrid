@@ -3,6 +3,8 @@
 
 #include <deal.II/dofs/dof_handler.h>
 
+#include <deal.II/lac/read_write_vector.h>
+
 #include <deal.II/matrix_free/constraint_info.h>
 #include <deal.II/matrix_free/portable_matrix_free.h> // DeviceVector
 #include <deal.II/matrix_free/shape_info.h>
@@ -680,6 +682,11 @@ namespace Portable
       LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
       const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const override;
 
+    void
+    interpolate(
+      LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
+      const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const override;
+
     using MGTransferBase<dim, number>::reinit;
 
     void
@@ -702,6 +709,18 @@ namespace Portable
     void
     setup_weights_and_dof_indices();
 
+    // the data of interpolate(), built at its first call
+    void
+    setup_interpolation() const;
+
+    // the restriction kernel with the 1d interpolation matrix, unit weights
+    // and all coarse DoFs: adds, per cell, the fine function at the coarse
+    // nodes
+    void
+    add_interpolated(
+      LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
+      const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const;
+
     ObserverPointer<const OperatorInfoBase<dim>> operator_info_coarse;
     ObserverPointer<const OperatorInfoBase<dim>> operator_info_fine;
 
@@ -719,6 +738,15 @@ namespace Portable
       plain_dof_indices_fine;
 
     std::vector<Kokkos::View<number **, MemorySpace::Default::kokkos_space>> weights_view_kokkos;
+
+    // interpolate(): [coarse node][fine dof] in 1d, the coarse DoF
+    // indices without the constraints, weights 1, and 1 / (number of cells
+    // adding to a coarse DoF)
+    mutable Kokkos::View<number *, MemorySpace::Default::kokkos_space> interpolation_matrix_1d;
+    mutable std::vector<Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space>>
+      plain_dof_indices_coarse;
+    mutable std::vector<Kokkos::View<number **, MemorySpace::Default::kokkos_space>> unit_weights;
+    mutable LinearAlgebra::distributed::Vector<number, MemorySpace::Default> inverse_multiplicity;
 
     // vector-valued elements: the kernels see each (cell, component) as a
     // scalar cell, column cell * n_components + c of the index arrays
@@ -947,6 +975,174 @@ namespace Portable
 
   template <int dim, int p_coarse, int p_fine, typename number>
   void
+  PolynomialTransfer<dim, p_coarse, p_fine, number>::add_interpolated(
+    LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
+    const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const
+  {
+    const auto &colored_graph = operator_info_fine->get_colored_graph();
+
+    constexpr bool is_serial =
+      std::is_same<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>::value;
+    const unsigned int numBlocks       = is_serial ? 1u : numbers::invalid_unsigned_int;
+    const unsigned int threadsPerBlock = is_serial ? 1u : numbers::invalid_unsigned_int;
+
+    src.update_ghost_values();
+
+    DeviceVector<number> src_device(src.get_values(), src.locally_owned_size()),
+      dst_device(dst.get_values(), dst.locally_owned_size());
+
+    for (unsigned int color = 0; color < colored_graph.size(); ++color)
+      if (colored_graph[color].size() > 0)
+        BK1::Parallel::
+          KokkosRestrictionBatchedKernelAbstracted<dim, p_coarse + 1, p_fine + 1, number>(
+            this->interpolation_matrix_1d,
+            src_device,
+            dst_device,
+            this->plain_dof_indices_coarse[color],
+            this->plain_dof_indices_fine[color],
+            this->unit_weights[color],
+            colored_graph[color].size() * n_components,
+            numBlocks,
+            threadsPerBlock);
+    Kokkos::fence();
+
+    dst.compress(VectorOperation::add);
+    src.zero_out_ghost_values();
+  }
+
+
+
+  template <int dim, int p_coarse, int p_fine, typename number>
+  void
+  PolynomialTransfer<dim, p_coarse, p_fine, number>::interpolate(
+    LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
+    const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const
+  {
+    if (interpolation_matrix_1d.size() == 0)
+      setup_interpolation();
+
+    dst = 0.;
+    add_interpolated(dst, src);
+    dst.scale(inverse_multiplicity);
+  }
+
+
+
+  template <int dim, int p_coarse, int p_fine, typename number>
+  void
+  PolynomialTransfer<dim, p_coarse, p_fine, number>::setup_interpolation() const
+  {
+    using DeviceSpace = MemorySpace::Default::kokkos_space;
+
+    // 1. coarse nodal values of a fine function in 1d, lexicographic
+    {
+      const FE_Q<1> fe_coarse_1d(p_coarse);
+      const FE_Q<1> fe_fine_1d(p_fine);
+
+      // vertex 0, line DoFs, vertex 1
+      const auto lexicographic = [](const FE_Q<1> &fe)
+      {
+        std::vector<unsigned int> numbering(fe.n_dofs_per_cell());
+        numbering[0] = 0;
+        for (unsigned int i = 0; i < fe.dofs_per_line; ++i)
+          numbering[i + 1] = 2 + i;
+        numbering[fe.n_dofs_per_cell() - 1] = 1;
+        return numbering;
+      };
+      const auto numbering_coarse = lexicographic(fe_coarse_1d);
+      const auto numbering_fine   = lexicographic(fe_fine_1d);
+
+      FullMatrix<number> matrix(fe_coarse_1d.n_dofs_per_cell(), fe_fine_1d.n_dofs_per_cell());
+      FETools::get_interpolation_matrix(fe_fine_1d, fe_coarse_1d, matrix);
+
+      Kokkos::View<number *, Kokkos::HostSpace> host("interpolation_matrix_1d",
+                                                     matrix.m() * matrix.n());
+      for (unsigned int i = 0, k = 0; i < matrix.m(); ++i)
+        for (unsigned int j = 0; j < matrix.n(); ++j, ++k)
+          host(k) = matrix(numbering_coarse[i], numbering_fine[j]);
+      interpolation_matrix_1d = Kokkos::create_mirror_view_and_copy(DeviceSpace(), host);
+    }
+
+    // 2. coarse DoF indices as in setup_weights_and_dof_indices(), none
+    //    left out, and weights 1
+    const auto        &dof_handler_coarse   = operator_info_coarse->get_dof_handler();
+    const auto        &fe_coarse            = dof_handler_coarse.get_fe();
+    const auto        &colored_graph_coarse = operator_info_coarse->get_colored_graph();
+    const auto        &partitioner_coarse   = operator_info_coarse->get_vector_partitioner();
+    const unsigned int n_colors             = colored_graph_coarse.size();
+
+    const unsigned int n_dofs_per_cell_coarse = fe_coarse.n_dofs_per_cell();
+    const unsigned int n_scalar_dofs_coarse   = n_dofs_per_cell_coarse / n_components;
+
+    std::vector<unsigned int> lex_numbering_coarse;
+    {
+      const Quadrature<1> dummy_quadrature(std::vector<Point<1>>(1, Point<1>()));
+      dealii::internal::MatrixFreeFunctions::ShapeInfo<double> shape_info;
+      shape_info.reinit(dummy_quadrature, fe_coarse, 0);
+      lex_numbering_coarse = shape_info.lexicographic_numbering;
+    }
+
+    plain_dof_indices_coarse.assign(n_colors, {});
+    unit_weights.assign(n_colors, {});
+    std::vector<types::global_dof_index> local_dof_indices(n_dofs_per_cell_coarse);
+    for (unsigned int color = 0; color < n_colors; ++color)
+      {
+        const auto        &graph   = colored_graph_coarse[color];
+        const unsigned int n_cells = graph.size();
+        if (n_cells == 0)
+          continue;
+
+        plain_dof_indices_coarse[color] =
+          Kokkos::View<unsigned int **, DeviceSpace>("plain_dof_indices_coarse_" +
+                                                       std::to_string(color),
+                                                     n_scalar_dofs_coarse,
+                                                     n_cells * n_components);
+        auto host = Kokkos::create_mirror_view(plain_dof_indices_coarse[color]);
+
+        for (unsigned int cell_id = 0; cell_id < n_cells; ++cell_id)
+          {
+            typename DoFHandler<dim>::cell_iterator cell =
+              graph[cell_id]->as_dof_handler_iterator(dof_handler_coarse);
+            cell->get_dof_indices(local_dof_indices);
+            for (unsigned int i = 0; i < n_dofs_per_cell_coarse; ++i)
+              {
+                const types::global_dof_index global = local_dof_indices[lex_numbering_coarse[i]];
+                host(i % n_scalar_dofs_coarse, cell_id * n_components + i / n_scalar_dofs_coarse) =
+                  partitioner_coarse ? partitioner_coarse->global_to_local(global) : global;
+              }
+          }
+        Kokkos::deep_copy(plain_dof_indices_coarse[color], host);
+
+        unit_weights[color] =
+          Kokkos::View<number **, DeviceSpace>("unit_weights_" + std::to_string(color),
+                                               weights_view_kokkos[color].extent(0),
+                                               weights_view_kokkos[color].extent(1));
+        Kokkos::deep_copy(unit_weights[color], number(1.));
+      }
+    Kokkos::fence();
+
+    // 3. the interpolant of 1 counts the cells of a coarse DoF
+    LinearAlgebra::distributed::Vector<number, MemorySpace::Default> ones;
+    ones.reinit(operator_info_fine->get_vector_partitioner());
+    inverse_multiplicity.reinit(partitioner_coarse);
+    ones                 = 1.;
+    inverse_multiplicity = 0.;
+    add_interpolated(inverse_multiplicity, ones);
+    {
+      // on the host: no device lambda in a private member function (nvcc)
+      const IndexSet                        &owned = dof_handler_coarse.locally_owned_dofs();
+      LinearAlgebra::ReadWriteVector<number> rw(owned);
+      rw.import_elements(inverse_multiplicity, VectorOperation::insert);
+      for (const auto i : owned)
+        rw(i) = (rw(i) > number(0.5)) ? number(1.) / rw(i) : number(0.);
+      inverse_multiplicity.import_elements(rw, VectorOperation::insert);
+    }
+  }
+
+
+
+  template <int dim, int p_coarse, int p_fine, typename number>
+  void
   PolynomialTransfer<dim, p_coarse, p_fine, number>::reinit(
     const OperatorInfoBase<dim>     &op_coarse,
     const OperatorInfoBase<dim>     &op_fine,
@@ -1015,6 +1211,11 @@ namespace Portable
     Kokkos::fence();
 
     setup_weights_and_dof_indices();
+
+    // the data of interpolate() belongs to the previous operators
+    interpolation_matrix_1d = {};
+    plain_dof_indices_coarse.clear();
+    unit_weights.clear();
   }
 
   template <int dim, int p_coarse, int p_fine, typename number>
