@@ -26,6 +26,7 @@
 #include "base/portable_operator_info_base.h"
 #include "kernels/bk3_elasticity_kokkos_kernel.h"
 #include "kernels/elasticity_benchmark_kernel.h"
+#include "kernels/portable_elasticity_diagonal_kernel.h"
 #include "kernels/portable_local_elasticity_operator.h"
 #include "matrix_free_dealii/portable_batched_cell_loop.h"
 #include "matrix_free_dealii/portable_batched_fe_evaluation.h"
@@ -237,10 +238,16 @@ namespace Portable
     void
     vmult_linearized_fused(VectorType &dst, const VectorType &src, const VectorType &u) const;
 
-    // the diagonal of the operator linearized at u, 1 on the constrained DoFs;
-    // level 0: from the data of its base material, stored for this call
+    // the diagonal of the operator linearized at u, 1 on the constrained DoFs,
+    // with kernels/portable_elasticity_diagonal_kernel.h; with hanging nodes
+    // as compute_linearized_diagonal_dealii()
     void
     compute_linearized_diagonal(VectorType &diagonal, const VectorType &u) const;
+
+    // the same with MatrixFreeTools::compute_diagonal(); level 0: from the
+    // data of its base material, stored for this call
+    void
+    compute_linearized_diagonal_dealii(VectorType &diagonal, const VectorType &u) const;
 
     void
     vmult_dummy(VectorType       &dst,
@@ -340,6 +347,9 @@ namespace Portable
     linearized_vmult_recompute(VectorType       &dst,
                                const VectorType &src,
                                const VectorType &u) const;
+
+    void
+    linearized_diagonal_kernel(VectorType &diagonal, const VectorType &u) const;
 
     // owned + ghost entries, what a DeviceVector over vec.get_values() spans
     static unsigned int
@@ -938,6 +948,21 @@ namespace Portable
     VectorType       &diagonal,
     const VectorType &u) const
   {
+    using ElementType = ::dealii::internal::MatrixFreeFunctions::ElementType;
+    if (!has_hanging_nodes && colored_graph.size() > 0 &&
+        matrix_free.get_data(0).element_type >= ElementType::tensor_symmetric)
+      linearized_diagonal_kernel(diagonal, u);
+    else
+      compute_linearized_diagonal_dealii(diagonal, u);
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::
+    compute_linearized_diagonal_dealii(VectorType &diagonal, const VectorType &u) const
+  {
     initialize_dof_vector(diagonal);
 
     if constexpr (linearization_from_solution)
@@ -989,6 +1014,78 @@ namespace Portable
           EvaluationFlags::gradients,
           EvaluationFlags::gradients);
       }
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::linearized_diagonal_kernel(
+    VectorType       &diagonal,
+    const VectorType &u) const
+  {
+    namespace batched   = Copy::Portable::internal::batched;
+    using LocalOperator = LocalElasticityDiagonalOperator<dim,
+                                                          fe_degree,
+                                                          n_q_points_1d,
+                                                          number,
+                                                          Material,
+                                                          BatchedFEEvaluation>;
+    using Kernel        = DiagonalKernel<dim, number, LocalOperator>;
+
+    AssertThrow(linearization_from_solution || n_linearization_components == 0 ||
+                  linearization_data.values.extent(0) == n_q_points_total,
+                ExcMessage(
+                  "compute_linearized_diagonal() needs evaluate_residual_and_linearize() first"));
+
+    initialize_dof_vector(diagonal);
+
+    const bool u_has_ghosts = u.has_ghost_elements();
+    if (linearization_from_solution && !u_has_ghosts)
+      u.update_ghost_values();
+
+    const DeviceVector<number> dst_device(diagonal.get_values(), mpi_local_size(diagonal));
+    const DeviceVector<number> u_device(u.get_values(), mpi_local_size(u));
+
+    MemorySpace::Default::kokkos_space::execution_space exec;
+    const std::size_t                                   scratch_size_max =
+      Kokkos::TeamPolicy<MemorySpace::Default::kokkos_space::execution_space>::scratch_size_max(0);
+
+    for (unsigned int color = 0; color < colored_graph.size(); ++color)
+      {
+        if (colored_graph[color].size() == 0)
+          continue;
+
+        typename Kernel::PrecomputedArray colored_data;
+        colored_data[0] = matrix_free.get_data(color);
+        colored_data[1] = colored_data[0];
+
+        int batch_size = batched::compute_batch_size<dim, number>(LocalOperator::n_q_points,
+                                                                  Kernel::n_dof_handler,
+                                                                  colored_data,
+                                                                  requested_batch_size);
+        while (batch_size > 1 && Kernel::shmem_size(colored_data, batch_size) > scratch_size_max)
+          --batch_size;
+
+        const Kernel kernel{LocalOperator(material, linearization_data, u_device),
+                            colored_data,
+                            batch_size,
+                            dst_device};
+
+        auto policy = batched::make_team_policy<dim, number>(
+          exec, kernel, LocalOperator::n_q_points, batch_size, Kernel::n_dof_handler, colored_data);
+        policy.set_scratch_size(0, Kokkos::PerTeam(Kernel::shmem_size(colored_data, batch_size)));
+
+        Kokkos::parallel_for(
+          "ElasticityOperator linearized diagonal color " + std::to_string(color), policy, kernel);
+      }
+    Kokkos::fence();
+
+    diagonal.compress(VectorOperation::add);
+    if (linearization_from_solution && !u_has_ghosts)
+      u.zero_out_ghost_values();
+
+    matrix_free.set_constrained_values(number(1.), diagonal);
   }
 
 

@@ -19,6 +19,7 @@
 //                    grad u recomputed from u, a second evaluation in a second
 //                    set of team memory, nothing stored)
 //   linearized_fused the same as vmult_fused
+//   diagonal         compute_linearized_diagonal() at u = src
 // The linear material stores nothing (its linearized operator is the
 // operator itself), so only the vmult_* variants run for it.
 // The mesh is a box of 2^k cubes (k = 3 refinements + 0, 1 or 2 directions
