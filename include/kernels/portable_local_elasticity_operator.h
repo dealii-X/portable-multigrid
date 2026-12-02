@@ -1078,13 +1078,21 @@ namespace Portable
   // Data (a LinearizationData type) at all quadrature points of all colors,
   // component c of point q of cell c' at values(n_q_points c' + q, c);
   // LayoutLeft: the point index runs fastest. Never allocated for
-  // n_components = 0.
+  // n_components = 0. PORTABLE_ELASTICITY_LINEARIZATION_SINGLE_PRECISION: stored
+  // as float (half the memory read by the linearized operator, which is then
+  // the one at data rounded to float), for measurements.
   template <typename Number, typename Data>
   struct QuadraturePointData
   {
     static constexpr unsigned int n_components = Data::n_components;
 
-    using ViewType = Kokkos::View<Number *[(n_components > 0 ? n_components : 1)],
+#ifdef PORTABLE_ELASTICITY_LINEARIZATION_SINGLE_PRECISION
+    using StorageNumber = float;
+#else
+    using StorageNumber = Number;
+#endif
+
+    using ViewType = Kokkos::View<StorageNumber *[(n_components > 0 ? n_components : 1)],
                                   Kokkos::LayoutLeft,
                                   MemorySpace::Default::kokkos_space>;
 
@@ -1095,7 +1103,7 @@ namespace Portable
     {
       Data data;
       for (unsigned int c = 0; c < n_components; ++c)
-        data.set(c, values(point, c));
+        data.set(c, static_cast<Number>(values(point, c)));
       return data;
     }
 
@@ -1103,7 +1111,7 @@ namespace Portable
     set(const std::size_t point, const Data &data) const
     {
       for (unsigned int c = 0; c < n_components; ++c)
-        values(point, c) = data.get(c);
+        values(point, c) = static_cast<StorageNumber>(data.get(c));
     }
   };
 

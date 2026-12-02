@@ -301,7 +301,11 @@ run(const double       target_n_dofs,
       pcout << "  stored linearization data (" << Operator::n_linearization_components
             << " numbers per point) per rank: max " << memory_state << " GiB ("
             << memory_state * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
-            << " bytes/dof)" << std::endl;
+            << " bytes/dof)"
+#ifdef PORTABLE_ELASTICITY_LINEARIZATION_SINGLE_PRECISION
+            << ", single precision"
+#endif
+            << std::endl;
     }
 
   // new_reference: compare this and the following variants with this one
