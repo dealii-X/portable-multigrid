@@ -3,4 +3,7 @@
 
 #include "elasticity_residual.templates.h"
 
-template int run<@_DEGREE@, @_MATERIAL_TYPE@>(const double, const int, const unsigned int);
+template int run<@_DEGREE@, @_MATERIAL_TYPE@>(const double,
+                                              const int,
+                                              const unsigned int,
+                                              const std::string &);

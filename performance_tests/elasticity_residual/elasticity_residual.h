@@ -6,6 +6,8 @@
 #ifndef elasticity_residual_h
 #define elasticity_residual_h
 
+#include <string>
+
 #include "operators/portable_elasticity_operator.h"
 
 using Number = double;
@@ -31,8 +33,16 @@ using MaterialOgden5 = MaterialOgdenLevel<dealii::Portable::OgdenLinearization::
 using MaterialSvk0   = dealii::Portable::RecomputedLinearization<3, Number, MaterialSvk>;
 using MaterialOgden0 = dealii::Portable::RecomputedLinearization<3, Number, MaterialOgden>;
 
+// ogden with the Jacobi eigensolver in place of the closed form
+using MaterialOgdenJacobi =
+  dealii::Portable::OgdenMaterial<3, Number, dealii::Portable::EigenSolver::jacobi>;
+
+// mesh_file: a Gmsh mesh in place of the box, or empty
 template <int degree, typename Material>
 int
-run(const double target_n_dofs, const int n_repetitions, const unsigned int cells_per_batch);
+run(const double       target_n_dofs,
+    const int          n_repetitions,
+    const unsigned int cells_per_batch,
+    const std::string &mesh_file);
 
 #endif
