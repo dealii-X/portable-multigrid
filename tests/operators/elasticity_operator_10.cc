@@ -80,11 +80,11 @@ test(const unsigned int n_refinements)
                                     diagonal_ref);
 
   // nothing to store: valid before any evaluate_residual_and_linearize()
-  op.vmult_linearized(dst, src);
+  op.vmult_linearized(dst, src, src);
   report("vmult_linearized before evaluate_residual_and_linearize",
          relative_l2_difference(dst, dst_ref),
          1e-12);
-  op.compute_linearized_diagonal(diagonal);
+  op.compute_linearized_diagonal(diagonal, src);
   report("compute_linearized_diagonal", relative_l2_difference(diagonal, diagonal_ref), 1e-12);
 
   op.evaluate_residual(dst, src);
@@ -95,9 +95,9 @@ test(const unsigned int n_refinements)
   report("evaluate_residual_and_linearize", relative_l2_difference(dst, dst_ref), 1e-12);
   op.evaluate_residual_and_linearize_fused(dst, src);
   report("evaluate_residual_and_linearize_fused", relative_l2_difference(dst, dst_ref), 1e-12);
-  op.vmult_linearized(dst, src);
+  op.vmult_linearized(dst, src, src);
   report("vmult_linearized", relative_l2_difference(dst, dst_ref), 1e-12);
-  op.vmult_linearized_fused(dst, src);
+  op.vmult_linearized_fused(dst, src, src);
   report("vmult_linearized_fused", relative_l2_difference(dst, dst_ref), 1e-12);
 }
 

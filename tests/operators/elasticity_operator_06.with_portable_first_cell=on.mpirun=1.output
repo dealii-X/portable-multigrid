@@ -10,8 +10,8 @@ DEAL:0::vmult_linearized_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized_fused after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual at another point: OK
-DEAL:0::vmult_linearized_recompute: OK
-DEAL:0::vmult_linearized_recompute_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::vmult_linearized_fused, nothing stored: OK
 DEAL:0::central difference error ratio eps / (eps / 2): 4.00
 DEAL:0::symmetry: OK
 DEAL:0::vmult_linearized at u = 0 against linear elasticity: OK
@@ -26,8 +26,8 @@ DEAL:0::vmult_linearized_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized_fused after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual at another point: OK
-DEAL:0::vmult_linearized_recompute: OK
-DEAL:0::vmult_linearized_recompute_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::vmult_linearized_fused, nothing stored: OK
 DEAL:0::central difference error ratio eps / (eps / 2): 4.00
 DEAL:0::symmetry: OK
 DEAL:0::vmult_linearized at u = 0 against linear elasticity: OK
@@ -42,8 +42,8 @@ DEAL:0::vmult_linearized_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized_fused after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual at another point: OK
-DEAL:0::vmult_linearized_recompute: OK
-DEAL:0::vmult_linearized_recompute_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::vmult_linearized_fused, nothing stored: OK
 DEAL:0::central difference error ratio eps / (eps / 2): 4.00
 DEAL:0::symmetry: OK
 DEAL:0::vmult_linearized at u = 0 against linear elasticity: OK
@@ -58,8 +58,8 @@ DEAL:0::vmult_linearized_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized_fused after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual at another point: OK
-DEAL:0::vmult_linearized_recompute: OK
-DEAL:0::vmult_linearized_recompute_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::vmult_linearized_fused, nothing stored: OK
 DEAL:0::central difference error ratio eps / (eps / 2): 4.00
 DEAL:0::symmetry: OK
 DEAL:0::vmult_linearized at u = 0 against linear elasticity: OK
@@ -74,8 +74,8 @@ DEAL:0::vmult_linearized_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized_fused after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual at another point: OK
-DEAL:0::vmult_linearized_recompute: OK
-DEAL:0::vmult_linearized_recompute_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::vmult_linearized_fused, nothing stored: OK
 DEAL:0::central difference error ratio eps / (eps / 2): 4.00
 DEAL:0::symmetry: OK
 DEAL:0::vmult_linearized at u = 0 against linear elasticity: OK
@@ -90,8 +90,8 @@ DEAL:0::vmult_linearized_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized_fused after evaluate_residual_and_linearize_fused: OK
 DEAL:0::vmult_linearized after evaluate_residual at another point: OK
-DEAL:0::vmult_linearized_recompute: OK
-DEAL:0::vmult_linearized_recompute_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::vmult_linearized_fused, nothing stored: OK
 DEAL:0::central difference error ratio eps / (eps / 2): 4.00
 DEAL:0::symmetry: OK
 DEAL:0::vmult_linearized at u = 0 against linear elasticity: OK

@@ -89,6 +89,24 @@ struct SmoothDisplacement : public Function<dim>
 
 
 
+// the material without RecomputedLinearization
+template <typename Material, typename = void>
+struct Base
+{
+  using type = Material;
+};
+
+template <typename Material>
+struct Base<Material, std::void_t<typename Material::BaseMaterial>>
+{
+  using type = typename Material::BaseMaterial;
+};
+
+template <typename Material>
+constexpr bool recomputed = !std::is_same_v<typename Base<Material>::type, Material>;
+
+
+
 // level of OgdenLinearization (1: grad u, .. 5: folded), 0 for other materials
 template <typename Material>
 struct OgdenLevel
@@ -108,7 +126,11 @@ template <typename Material>
 Material
 make_material()
 {
-  if constexpr (OgdenLevel<Material>::value > 0)
+  if constexpr (recomputed<Material>)
+    {
+      return Material(make_material<typename Base<Material>::type>());
+    }
+  else if constexpr (OgdenLevel<Material>::value > 0)
     {
       return Material{6.24, 16.714, 935., 4.456, 2.1e4};
     }
@@ -124,7 +146,11 @@ template <typename Material>
 std::string
 material_name()
 {
-  if constexpr (std::is_same_v<Material, Portable::LinearElasticMaterial<3, Number>>)
+  if constexpr (recomputed<Material>)
+    {
+      return material_name<typename Base<Material>::type>() + "0";
+    }
+  else if constexpr (std::is_same_v<Material, Portable::LinearElasticMaterial<3, Number>>)
     {
       return "linear";
     }
@@ -150,7 +176,7 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
 {
   constexpr int  dim    = 3;
   constexpr bool linear = std::is_same_v<Material, Portable::LinearElasticMaterial<dim, Number>>;
-  constexpr bool ogden  = OgdenLevel<Material>::value > 0;
+  constexpr bool ogden  = OgdenLevel<typename Base<Material>::type>::value > 0;
   using Operator        = Portable::ElasticityOperator<dim, degree, Number, Material, degree + 1>;
 
   const MPI_Comm     comm = MPI_COMM_WORLD;
@@ -244,8 +270,6 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
             << " numbers per point) per rank: max " << memory_state << " GiB ("
             << memory_state * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
             << " bytes/dof)" << std::endl;
-      // u for the recompute variants
-      op.set_linearization_point(src);
     }
 
   // new_reference: compare this and the following variants with this one
@@ -271,16 +295,13 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
        {"residual_linearize_fused",
         op.cells_per_batch_batched(),
         [&]() { op.evaluate_residual_and_linearize_fused(dst, src); }},
-       {"linearized", op.cells_per_batch_batched(), [&]() { op.vmult_linearized(dst, src); }, true},
+       {"linearized",
+        op.cells_per_batch_batched(),
+        [&]() { op.vmult_linearized(dst, src, src); },
+        true},
        {"linearized_fused",
         op.cells_per_batch_batched(),
-        [&]() { op.vmult_linearized_fused(dst, src); }},
-       {"recompute",
-        op.cells_per_batch_batched(),
-        [&]() { op.vmult_linearized_recompute(dst, src); }},
-       {"recompute_fused",
-        op.cells_per_batch_batched(),
-        [&]() { op.vmult_linearized_recompute_fused(dst, src); }}});
+        [&]() { op.vmult_linearized_fused(dst, src, src); }}});
 
   double reference_norm = 0.;
   for (const auto &[name, batch, vmult, new_reference] : variants)

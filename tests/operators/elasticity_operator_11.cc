@@ -1,5 +1,6 @@
 // Portable::ElasticityOperator with the Ogden material at the stored levels
-// of OgdenLinearization beyond grad u: vmult_linearized(),
+// of OgdenLinearization beyond grad u and at level 0, nothing stored
+// (RecomputedLinearization): vmult_linearized(),
 // vmult_linearized_fused() and compute_linearized_diagonal() after
 // evaluate_residual_and_linearize(), on the curved, sheared mesh of
 // deformed_mesh_util.h. For (alpha1, alpha2) = (2, -2), Mooney-Rivlin,
@@ -73,26 +74,35 @@ mooney_rivlin_linearized(const double          mu1,
 
 
 
-template <int dim, int fe_degree, Portable::OgdenLinearization level>
+template <int dim, int fe_degree, typename Material>
 void
-test(const std::string &name, const Portable::OgdenMaterial<dim, double> &parameters)
+test(const std::string                          &name,
+     const int                                   level,
+     const Portable::OgdenMaterial<dim, double> &parameters)
 {
   using Number     = double;
   using VectorType = DeviceVectorType<Number>;
-  using Material =
-    Portable::OgdenMaterial<dim, Number, Portable::EigenSolver::closed_form, level>;
   using Operator = Portable::ElasticityOperator<dim, fe_degree, Number, Material>;
   using OperatorGradient =
     Portable::ElasticityOperator<dim, fe_degree, Number, Portable::OgdenMaterial<dim, Number>>;
 
   constexpr double tolerance = 1e-12;
 
-  const Material material{
-    parameters.mu1, parameters.alpha1, parameters.mu2, parameters.alpha2, parameters.kappa};
+  const Material material = [&]() {
+    if constexpr (std::is_constructible_v<Material, const Portable::OgdenMaterial<dim, Number> &>)
+      {
+        return Material(parameters);
+      }
+    else
+      {
+        return Material{
+          parameters.mu1, parameters.alpha1, parameters.mu2, parameters.alpha2, parameters.kappa};
+      }
+  }();
   const bool is_mooney_rivlin = (material.alpha1 == 2. && material.alpha2 == -2.);
 
-  deallog << name << ", dim = " << dim << ", fe_degree = " << fe_degree << ", level "
-          << static_cast<int>(level) + 1 << ", " << Operator::n_linearization_components
+  deallog << name << ", dim = " << dim << ", fe_degree = " << fe_degree << ", level " << level
+          << ", " << Operator::n_linearization_components
           << " numbers per point" << std::endl;
 
   parallel::distributed::Triangulation<dim> triangulation(MPI_COMM_WORLD);
@@ -143,9 +153,9 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &parame
     Kokkos::fence();
     report(name, relative_l2_difference(dst, dst_ref), tolerance);
   };
-  const auto linearized = [&](VectorType &d, const VectorType &s) { op.vmult_linearized(d, s); };
+  const auto linearized = [&](VectorType &d, const VectorType &s) { op.vmult_linearized(d, s, u); };
   const auto linearized_fused = [&](VectorType &d, const VectorType &s)
-  { op.vmult_linearized_fused(d, s); };
+  { op.vmult_linearized_fused(d, s, u); };
 
   if (is_mooney_rivlin)
     {
@@ -168,18 +178,21 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &parame
       check("vmult_linearized_fused", linearized_fused);
     }
 
-  op_gradient.vmult_linearized(dst_ref, du);
+  op_gradient.vmult_linearized(dst_ref, du, u);
   check("vmult_linearized against grad u", linearized);
   check("vmult_linearized_fused against grad u", linearized_fused);
 
-  op.compute_linearized_diagonal(diagonal);
-  op_gradient.compute_linearized_diagonal(diagonal_ref);
+  op.compute_linearized_diagonal(diagonal, u);
+  op_gradient.compute_linearized_diagonal(diagonal_ref, u);
   report("compute_linearized_diagonal against grad u",
          relative_l2_difference(diagonal, diagonal_ref),
          tolerance);
 }
 
 
+
+template <int dim, Portable::OgdenLinearization level>
+using Ogden = Portable::OgdenMaterial<dim, double, Portable::EigenSolver::closed_form, level>;
 
 template <int dim, int fe_degree>
 void
@@ -192,10 +205,14 @@ test()
         std::pair<std::string, Portable::OgdenMaterial<dim, double>>{"Ogden",
                                                                      {0.9, 3.7, -0.2, -1.3, 2.5}}})
     {
-      test<dim, fe_degree, L::eigenvectors>(name, parameters);
-      test<dim, fe_degree, L::stretches>(name, parameters);
-      test<dim, fe_degree, L::stress_coefficients>(name, parameters);
-      test<dim, fe_degree, L::folded>(name, parameters);
+      test<dim,
+           fe_degree,
+           Portable::RecomputedLinearization<dim, double, Portable::OgdenMaterial<dim, double>>>(
+        name, 0, parameters);
+      test<dim, fe_degree, Ogden<dim, L::eigenvectors>>(name, 2, parameters);
+      test<dim, fe_degree, Ogden<dim, L::stretches>>(name, 3, parameters);
+      test<dim, fe_degree, Ogden<dim, L::stress_coefficients>>(name, 4, parameters);
+      test<dim, fe_degree, Ogden<dim, L::folded>>(name, 5, parameters);
     }
 }
 

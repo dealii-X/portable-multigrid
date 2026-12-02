@@ -1,7 +1,8 @@
 // Portable::ElasticityOperator with the Saint Venant-Kirchhoff material: the
 // diagonal of the operator linearized at u by compute_linearized_diagonal(),
 // against the CPU FEValues reference of the linearized operator applied to
-// the unit vectors, on the curved, sheared mesh of deformed_mesh_util.h.
+// the unit vectors, on the curved, sheared mesh of deformed_mesh_util.h; also
+// with nothing stored (RecomputedLinearization).
 
 #include <deal.II/base/function.h>
 
@@ -65,7 +66,7 @@ test(const unsigned int n_refinements)
   deallog << "n_dofs = " << dof_handler.n_dofs() << std::endl;
 
   op.evaluate_residual_and_linearize(residual, u);
-  op.compute_linearized_diagonal(diagonal);
+  op.compute_linearized_diagonal(diagonal, u);
 
   // reference: entry i of A e_i
   LinearAlgebra::ReadWriteVector<Number> rw_diagonal(locally_owned_dofs);
@@ -98,6 +99,17 @@ test(const unsigned int n_refinements)
   diagonal_ref.import_elements(rw_diagonal, VectorOperation::insert);
 
   report("compute_linearized_diagonal", relative_l2_difference(diagonal, diagonal_ref), 1e-12);
+
+  const Portable::ElasticityOperator<dim,
+                                     fe_degree,
+                                     Number,
+                                     Portable::RecomputedLinearization<dim, Number, Material>,
+                                     n_q_points_1d>
+    op_recomputed(dof_handler, constraints, material, false);
+  op_recomputed.compute_linearized_diagonal(diagonal, u);
+  report("compute_linearized_diagonal, nothing stored",
+         relative_l2_difference(diagonal, diagonal_ref),
+         1e-12);
 }
 
 
