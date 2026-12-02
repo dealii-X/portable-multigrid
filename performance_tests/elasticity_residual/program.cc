@@ -42,7 +42,8 @@
 //   material: linear, svk, ogden (stores grad u) or ogden2 .. ogden5, the
 //   further levels of Portable::OgdenLinearization (eigenvectors, stretches,
 //   stress_coefficients, folded), or svk0, ogden0: nothing stored, grad u
-//   recomputed (Portable::RecomputedLinearization)
+//   recomputed (Portable::RecomputedLinearization); ogdenj: ogden with the
+//   Jacobi eigensolver
 //   mesh.msh: a Gmsh hex mesh in place of the box, not refined (n_dofs
 //   ignored), u = 0 on the faces at x_min only (the walls of an alveolar
 //   geometry stay free); the field of ogden vanishes on the bounding box
@@ -91,6 +92,9 @@ using namespace dealii;
 #endif
 #ifndef ELASTICITY_RESIDUAL_OGDEN5
 #  define ELASTICITY_RESIDUAL_OGDEN5 1
+#endif
+#ifndef ELASTICITY_RESIDUAL_OGDENJ
+#  define ELASTICITY_RESIDUAL_OGDENJ 1
 #endif
 #ifndef ELASTICITY_RESIDUAL_DEGREE_1
 #  define ELASTICITY_RESIDUAL_DEGREE_1 1
@@ -155,7 +159,7 @@ main(int argc, char *argv[])
       std::cerr << "usage: " << argv[0]
                 << " degree [n_dofs (default 1e7)] [n_repetitions (default 20)]"
                 << " [cells_per_batch (default 0)]"
-                << " [material linear|svk|svk0|ogden|ogden0|ogden2..5 (default svk)]"
+                << " [material linear|svk|svk0|ogden|ogden0|ogden2..5|ogdenj (default svk)]"
                 << " [mesh.msh]" << std::endl;
       return 1;
     }
@@ -167,10 +171,10 @@ main(int argc, char *argv[])
   const std::string  material        = (argc > 5) ? argv[5] : "svk";
   const std::string  mesh_file       = (argc > 6) ? argv[6] : "";
   const std::vector<std::string> materials = {
-    "linear", "svk", "svk0", "ogden", "ogden0", "ogden2", "ogden3", "ogden4", "ogden5"};
+    "linear", "svk", "svk0", "ogden", "ogden0", "ogden2", "ogden3", "ogden4", "ogden5", "ogdenj"};
   if (std::find(materials.begin(), materials.end(), material) == materials.end())
     {
-      std::cerr << "material must be linear, svk, svk0, ogden, ogden0 or ogden2 .. ogden5"
+      std::cerr << "material must be linear, svk, svk0, ogden, ogden0, ogden2 .. ogden5 or ogdenj"
                 << std::endl;
       return 1;
     }
@@ -210,6 +214,11 @@ main(int argc, char *argv[])
 #if ELASTICITY_RESIDUAL_OGDEN5
   if (material == "ogden5")
     return run_degree<MaterialOgden5>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+#endif
+#if ELASTICITY_RESIDUAL_OGDENJ
+  if (material == "ogdenj")
+    return run_degree<MaterialOgdenJacobi>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
 #endif
   std::cerr << "material " << material << " not compiled (ELASTICITY_RESIDUAL_MATERIALS)"
             << std::endl;

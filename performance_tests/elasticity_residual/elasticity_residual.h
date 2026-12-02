@@ -33,6 +33,10 @@ using MaterialOgden5 = MaterialOgdenLevel<dealii::Portable::OgdenLinearization::
 using MaterialSvk0   = dealii::Portable::RecomputedLinearization<3, Number, MaterialSvk>;
 using MaterialOgden0 = dealii::Portable::RecomputedLinearization<3, Number, MaterialOgden>;
 
+// ogden with the Jacobi eigensolver in place of the closed form
+using MaterialOgdenJacobi =
+  dealii::Portable::OgdenMaterial<3, Number, dealii::Portable::EigenSolver::jacobi>;
+
 // mesh_file: a Gmsh mesh in place of the box, or empty
 template <int degree, typename Material>
 int

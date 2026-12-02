@@ -158,6 +158,10 @@ material_name()
     {
       return "linear";
     }
+  else if constexpr (std::is_same_v<Material, MaterialOgdenJacobi>)
+    {
+      return "ogdenj";
+    }
   else if constexpr (OgdenLevel<Material>::value == 1)
     {
       return "ogden";
