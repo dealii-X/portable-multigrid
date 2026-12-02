@@ -20,6 +20,7 @@
 #include <deal.II/fe/mapping_q1.h>
 
 #include <deal.II/grid/grid_generator.h>
+#include <deal.II/grid/grid_in.h>
 #include <deal.II/grid/grid_tools.h>
 
 #include <deal.II/lac/affine_constraints.h>
@@ -35,6 +36,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <iomanip>
 #include <iostream>
@@ -65,26 +67,28 @@ device_memory_used()
 
 
 
-// u_c = 0.05 sin(2 x_(c+1) + x_(c+2)) prod_d sin^4(pi x_d / L_d): the bubble
-// keeps the jump to the zero boundary values small, |grad u| < 0.2, J > 0
+// u_c = 0.05 sin(2 x_(c+1) + x_(c+2)) prod_d sin^4(pi x_d / L_d), x relative
+// to the lower corner of the box: the bubble keeps the jump to the zero
+// boundary values small, |grad u| < 0.2, J > 0
 template <int dim>
 struct SmoothDisplacement : public Function<dim>
 {
-  SmoothDisplacement(const Point<dim> &extent)
+  SmoothDisplacement(const BoundingBox<dim> &box)
     : Function<dim>(dim)
-    , extent(extent)
+    , box(box)
   {}
 
   double
-  value(const Point<dim> &p, const unsigned int c) const override
+  value(const Point<dim> &p_global, const unsigned int c) const override
   {
-    double bubble = 1.;
+    const Point<dim> p(p_global - box.get_boundary_points().first);
+    double           bubble = 1.;
     for (unsigned int d = 0; d < dim; ++d)
-      bubble *= Utilities::fixed_power<4>(std::sin(numbers::PI * p[d] / extent[d]));
+      bubble *= Utilities::fixed_power<4>(std::sin(numbers::PI * p[d] / box.side_length(d)));
     return 0.05 * bubble * std::sin(2. * p[(c + 1) % dim] + p[(c + 2) % dim]);
   }
 
-  const Point<dim> extent;
+  const BoundingBox<dim> box;
 };
 
 
@@ -172,7 +176,10 @@ material_name()
 
 template <int degree, typename Material>
 int
-run(const double target_n_dofs, const int n_repetitions, const unsigned int cells_per_batch)
+run(const double       target_n_dofs,
+    const int          n_repetitions,
+    const unsigned int cells_per_batch,
+    const std::string &mesh_file)
 {
   constexpr int  dim    = 3;
   constexpr bool linear = std::is_same_v<Material, Portable::LinearElasticMaterial<dim, Number>>;
@@ -193,19 +200,40 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
   Timer setup_timer;
 
   parallel::distributed::Triangulation<dim> tria(comm);
-  GridGenerator::subdivided_hyper_rectangle(
-    tria, repetitions, Point<dim>(), Point<dim>(repetitions[0], repetitions[1], repetitions[2]));
-  tria.refine_global(n_refinements);
-  GridTools::transform(
-    [](const Point<dim> &p)
+  BoundingBox<dim> box({Point<dim>(), Point<dim>(repetitions[0], repetitions[1], repetitions[2])});
+  if (mesh_file.empty())
     {
-      Point<dim> result = p;
-      result[0] += 0.05 * std::sin(2. * p[1]) * p[2];
-      result[1] += 0.05 * std::sin(3. * p[2]) * p[0];
-      result[2] += 0.05 * std::sin(2. * p[0]) * p[1];
-      return result;
-    },
-    tria);
+      GridGenerator::subdivided_hyper_rectangle(tria,
+                                                repetitions,
+                                                box.get_boundary_points().first,
+                                                box.get_boundary_points().second);
+      tria.refine_global(n_refinements);
+      GridTools::transform(
+        [](const Point<dim> &p)
+        {
+          Point<dim> result = p;
+          result[0] += 0.05 * std::sin(2. * p[1]) * p[2];
+          result[1] += 0.05 * std::sin(3. * p[2]) * p[0];
+          result[2] += 0.05 * std::sin(2. * p[0]) * p[1];
+          return result;
+        },
+        tria);
+    }
+  else
+    {
+      GridIn<dim>   grid_in(tria);
+      std::ifstream in(mesh_file);
+      AssertThrow(in, ExcMessage("cannot open " + mesh_file));
+      grid_in.read_msh(in);
+      box = GridTools::compute_bounding_box(tria);
+      // 0: the faces at x_min, 1: all other boundary faces
+      const double tolerance = 1e-8 * box.side_length(0);
+      for (const auto &cell : tria.active_cell_iterators())
+        for (const auto &face : cell->face_iterators())
+          if (face->at_boundary())
+            face->set_boundary_id(
+              std::abs(face->center()[0] - box.get_boundary_points().first[0]) < tolerance ? 0 : 1);
+    }
 
   const FESystem<dim> fe(FE_Q<dim>{degree}, dim);
   DoFHandler<dim>     dof_handler(tria);
@@ -228,11 +256,7 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
   {
     LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(src.get_partitioner());
     if (ogden)
-      VectorTools::interpolate(MappingQ1<dim>(),
-                               dof_handler,
-                               SmoothDisplacement<dim>(
-                                 Point<dim>(repetitions[0], repetitions[1], repetitions[2])),
-                               host);
+      VectorTools::interpolate(MappingQ1<dim>(), dof_handler, SmoothDisplacement<dim>(box), host);
     else
       for (unsigned int i = 0; i < host.locally_owned_size(); ++i)
         host.local_element(i) = std::sin(0.001 * (host.get_partitioner()->local_to_global(i)));
@@ -248,11 +272,15 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
   const double memory_max    = Utilities::MPI::max(memory_after, comm);
 
   const types::global_dof_index n_dofs = dof_handler.n_dofs();
+  std::string mesh_description = mesh_file;
+  if (mesh_file.empty())
+    mesh_description = std::to_string(repetitions[0]) + "x" + std::to_string(repetitions[1]) + "x" +
+                       std::to_string(repetitions[2]) + ", " + std::to_string(n_refinements) +
+                       " refinements";
   pcout << material_name<Material>() << " degree=" << degree << " n_q_points_1d=" << degree + 1
         << " ranks=" << Utilities::MPI::n_mpi_processes(comm)
-        << " cells=" << tria.n_global_active_cells() << " (" << repetitions[0] << "x"
-        << repetitions[1] << "x" << repetitions[2] << ", " << n_refinements
-        << " refinements) dofs=" << n_dofs << std::endl
+        << " cells=" << tria.n_global_active_cells() << " (" << mesh_description
+        << ") dofs=" << n_dofs << std::endl
         << "  setup " << std::setprecision(3) << setup_time << " s, device memory per rank: max "
         << memory_max << " GiB, of which operator + vectors " << memory_op_max << " GiB ("
         << memory_op_max * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
