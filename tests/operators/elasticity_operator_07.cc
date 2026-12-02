@@ -64,7 +64,7 @@ test(const unsigned int n_refinements)
 
   deallog << "n_dofs = " << dof_handler.n_dofs() << std::endl;
 
-  op.evaluate_residual(residual, u);
+  op.evaluate_residual_and_linearize(residual, u);
   op.compute_linearized_diagonal(diagonal);
 
   // reference: entry i of A e_i

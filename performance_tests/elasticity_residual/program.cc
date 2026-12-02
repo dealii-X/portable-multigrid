@@ -7,17 +7,20 @@
 //   vmult_fused      vmult_batched with the stress inside evaluate_and_apply()
 //   vmult_benchmark  the kernel of the dealii-X benchmarks
 //   vmult_bk3        the BK3-style counterpart of the benchmark kernel
-//   residual_store   vmult_batched storing grad u for the linearized operator
-//   residual_fused   the same as vmult_fused
+//   (vmult_batched and vmult_fused are evaluate_residual{,_fused}(), which
+//   store nothing)
+//   residual_linearize       evaluate_residual_and_linearize(): vmult_batched
+//                            storing the material's linearization data
+//                            (grad u: 9 doubles per quadrature point)
+//   residual_linearize_fused the same as vmult_fused
 //   linearized       the operator linearized at u = src, applied to src: as
-//                    vmult_batched, plus the stored grad u (9 doubles per
-//                    quadrature point) read
+//                    vmult_batched, plus the stored data read
 //   linearized_fused the same as vmult_fused
 //   recompute        linearized with grad u recomputed from u (a second
 //                    evaluation in a second set of team memory), not stored
 //   recompute_fused  the same as linearized_fused
-// For the linear material the linearized operator is the operator itself; it
-// ignores grad u, so the compiler drops its loads.
+// The linear material stores nothing (its linearized operator is the
+// operator itself), so only the vmult_* variants run for it.
 // The mesh is a box of 2^k cubes (k = 3 refinements + 0, 1 or 2 directions
 // split once more), deformed so that every cell is a general one and all
 // variants read the geometry per quadrature point; homogeneous Dirichlet

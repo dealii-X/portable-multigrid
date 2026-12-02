@@ -1,6 +1,7 @@
 // Portable::ElasticityOperator with the Saint Venant-Kirchhoff material: the
-// residual R(u) by evaluate_residual() and evaluate_residual_fused(), which
-// store grad u, and the operator linearized at u by vmult_linearized() and
+// residual R(u) by evaluate_residual{,_fused}() and
+// evaluate_residual_and_linearize{,_fused}(), which store grad u, and the
+// operator linearized at u by vmult_linearized() and
 // vmult_linearized_fused() (and, with grad u recomputed from u,
 // vmult_linearized_recompute{,_fused}()) on the curved, sheared mesh of deformed_mesh_util.h
 // against the CPU FEValues references. Further checks of the linearization:
@@ -129,16 +130,31 @@ test()
     "evaluate_residual",
     [&](VectorType &d, const VectorType &s) { op.evaluate_residual(d, s); },
     u);
+  check(
+    "evaluate_residual_and_linearize_fused",
+    [&](VectorType &d, const VectorType &s) { op.evaluate_residual_and_linearize_fused(d, s); },
+    u);
+  check(
+    "evaluate_residual_and_linearize",
+    [&](VectorType &d, const VectorType &s) { op.evaluate_residual_and_linearize(d, s); },
+    u);
 
   reference_linearized(u, du);
   check("vmult_linearized", linearized, du);
   check("vmult_linearized_fused", linearized_fused, du);
   {
     VectorType residual(u);
-    op.evaluate_residual_fused(residual, u);
+    op.evaluate_residual_and_linearize_fused(residual, u);
   }
-  check("vmult_linearized after evaluate_residual_fused", linearized, du);
-  check("vmult_linearized_fused after evaluate_residual_fused", linearized_fused, du);
+  check("vmult_linearized after evaluate_residual_and_linearize_fused", linearized, du);
+  check("vmult_linearized_fused after evaluate_residual_and_linearize_fused", linearized_fused, du);
+  // the tangent stays at u
+  {
+    VectorType residual(u);
+    op.evaluate_residual(residual, v);
+    op.evaluate_residual_fused(residual, v);
+  }
+  check("vmult_linearized after evaluate_residual at another point", linearized, du);
 
   op.set_linearization_point(u);
   check(
@@ -185,7 +201,7 @@ test()
   {
     VectorType zero(u), residual(u);
     zero = 0.;
-    op.evaluate_residual(residual, zero);
+    op.evaluate_residual_and_linearize(residual, zero);
     reference_elasticity<dim, Number>(mapping,
                                       dof_handler,
                                       constraints,

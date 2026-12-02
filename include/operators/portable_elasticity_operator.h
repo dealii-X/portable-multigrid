@@ -200,16 +200,30 @@ namespace Portable
     void
     vmult_fused(VectorType &dst, const VectorType &src) const;
 
-    // R(u) as vmult_batched() / vmult_fused(), storing grad u at all
-    // quadrature points for vmult_linearized()
+    // numbers per quadrature point the residual stores for the linearized
+    // operator (MaterialLinearization): dim^2 for grad u, 0 for the linear
+    // material, which stores nothing
+    static constexpr unsigned int n_linearization_components =
+      MaterialLinearization<dim, number, Material>::Data::n_components;
+
+    // R(u) as vmult_batched() / vmult_fused(); stores nothing, the
+    // linearization point stays (line search trials, frozen tangent)
     void
-    evaluate_residual(VectorType &residual, const VectorType &u);
+    evaluate_residual(VectorType &residual, const VectorType &u) const;
 
     void
-    evaluate_residual_fused(VectorType &residual, const VectorType &u);
+    evaluate_residual_fused(VectorType &residual, const VectorType &u) const;
 
-    // the operator linearized at the u of the last evaluate_residual*() call,
-    // as vmult_batched() / vmult_fused()
+    // R(u), storing the material's linearization data at all quadrature
+    // points: u becomes the linearization point of vmult_linearized*()
+    void
+    evaluate_residual_and_linearize(VectorType &residual, const VectorType &u);
+
+    void
+    evaluate_residual_and_linearize_fused(VectorType &residual, const VectorType &u);
+
+    // the operator linearized at the u of the last
+    // evaluate_residual_and_linearize*() call, as vmult_batched() / vmult_fused()
     void
     vmult_linearized(VectorType &dst, const VectorType &src) const;
 
@@ -217,11 +231,13 @@ namespace Portable
     vmult_linearized_fused(VectorType &dst, const VectorType &src) const;
 
     // the diagonal of the operator linearized at the u of the last
-    // evaluate_residual*() call, 1 on the constrained DoFs
+    // evaluate_residual_and_linearize*() call, 1 on the constrained DoFs
     void
     compute_linearized_diagonal(VectorType &diagonal) const;
 
-    // the linearization point for vmult_linearized_recompute*(), copied
+    // the linearization point of vmult_linearized_recompute*(), copied
+    // (kept apart from evaluate_residual_and_linearize*(), which then would
+    // pay the copy too)
     void
     set_linearization_point(const VectorType &u);
 
@@ -384,8 +400,8 @@ namespace Portable
     std::vector<BK3Kernel>                                                  bk3_kernels;
     std::vector<Kokkos::View<number *, MemorySpace::Default::kokkos_space>> benchmark_geometry;
 
-    // grad u of the last evaluate_residual*()
-    QuadraturePointGradients<dim, number> linearization_gradients;
+    // the linearization data of the last evaluate_residual_and_linearize*()
+    typename LinearizationLocalOperator<false, true>::StoredData linearization_data;
 
     // u of set_linearization_point()
     VectorType linearization_point;
@@ -630,9 +646,9 @@ namespace Portable
   void
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::evaluate_residual(
     VectorType       &residual,
-    const VectorType &u)
+    const VectorType &u) const
   {
-    residual_and_store<false>(residual, u);
+    vmult_batched(residual, u);
   }
 
 
@@ -641,7 +657,27 @@ namespace Portable
   void
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::evaluate_residual_fused(
     VectorType       &residual,
-    const VectorType &u)
+    const VectorType &u) const
+  {
+    vmult_fused(residual, u);
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::
+    evaluate_residual_and_linearize(VectorType &residual, const VectorType &u)
+  {
+    residual_and_store<false>(residual, u);
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::
+    evaluate_residual_and_linearize_fused(VectorType &residual, const VectorType &u)
   {
     residual_and_store<true>(residual, u);
   }
@@ -677,16 +713,16 @@ namespace Portable
     VectorType       &residual,
     const VectorType &u)
   {
-    if (linearization_gradients.values.extent(0) != n_q_points_total)
-      linearization_gradients.values =
-        typename QuadraturePointGradients<dim, number>::ViewType(
-          "ElasticityOperator linearization gradients", n_q_points_total);
+    if (n_linearization_components > 0 && linearization_data.values.extent(0) != n_q_points_total)
+      linearization_data.values =
+        typename decltype(linearization_data)::ViewType("ElasticityOperator linearization data",
+                                                        n_q_points_total);
 
     residual = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
       matrix_free,
-      LinearizationLocalOperator<fused, false>(material, linearization_gradients),
+      LinearizationLocalOperator<fused, false>(material, linearization_data),
       u,
       residual,
       requested_batch_size);
@@ -703,14 +739,15 @@ namespace Portable
     VectorType       &dst,
     const VectorType &src) const
   {
-    AssertThrow(linearization_gradients.values.extent(0) == n_q_points_total,
-                ExcMessage("vmult_linearized() needs evaluate_residual() first"));
+    AssertThrow(n_linearization_components == 0 ||
+                  linearization_data.values.extent(0) == n_q_points_total,
+                ExcMessage("vmult_linearized() needs evaluate_residual_and_linearize() first"));
 
     dst = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
       matrix_free,
-      LinearizationLocalOperator<fused, true>(material, linearization_gradients),
+      LinearizationLocalOperator<fused, true>(material, linearization_data),
       src,
       dst,
       requested_batch_size);
@@ -920,13 +957,15 @@ namespace Portable
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::compute_linearized_diagonal(
     VectorType &diagonal) const
   {
-    AssertThrow(linearization_gradients.values.extent(0) == n_q_points_total,
-                ExcMessage("compute_linearized_diagonal() needs evaluate_residual() first"));
+    AssertThrow(n_linearization_components == 0 ||
+                  linearization_data.values.extent(0) == n_q_points_total,
+                ExcMessage("compute_linearized_diagonal() needs "
+                           "evaluate_residual_and_linearize() first"));
 
     initialize_dof_vector(diagonal);
 
     const ElasticityLinearizedOperatorQuad<dim, fe_degree, n_q_points_1d, number, Material>
-      operator_quad(material, linearization_gradients);
+      operator_quad(material, linearization_data);
 
     MatrixFreeTools::compute_diagonal<dim, fe_degree, n_q_points_1d, dim, number>(
       matrix_free, diagonal, operator_quad, EvaluationFlags::gradients, EvaluationFlags::gradients);

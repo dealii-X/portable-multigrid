@@ -1,6 +1,7 @@
 // Portable::ElasticityOperator with the Ogden material linearized at u:
-// vmult_linearized() and vmult_linearized_fused(), after evaluate_residual()
-// or evaluate_residual_fused(), on the curved, sheared mesh of
+// vmult_linearized() and vmult_linearized_fused(), after
+// evaluate_residual_and_linearize{,_fused}() and unchanged by a later
+// evaluate_residual() at another point, on the curved, sheared mesh of
 // deformed_mesh_util.h. For (alpha1, alpha2) = (2, -2), Mooney-Rivlin,
 // against the CPU FEValues reference with the derivative of the closed form
 // in invariants (2D: plane strain, C_33 = 1):
@@ -146,7 +147,7 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &materi
 
   {
     VectorType residual(u);
-    op.evaluate_residual(residual, u);
+    op.evaluate_residual_and_linearize(residual, u);
   }
   if (is_mooney_rivlin)
     {
@@ -169,10 +170,19 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &materi
       check("vmult_linearized_fused", linearized_fused, du);
       {
         VectorType residual(u);
-        op.evaluate_residual_fused(residual, u);
+        op.evaluate_residual_and_linearize_fused(residual, u);
       }
-      check("vmult_linearized after evaluate_residual_fused", linearized, du);
-      check("vmult_linearized_fused after evaluate_residual_fused", linearized_fused, du);
+      check("vmult_linearized after evaluate_residual_and_linearize_fused", linearized, du);
+      check("vmult_linearized_fused after evaluate_residual_and_linearize_fused",
+            linearized_fused,
+            du);
+      // the tangent stays at u
+      {
+        VectorType residual(u);
+        op.evaluate_residual(residual, v);
+        op.evaluate_residual_fused(residual, v);
+      }
+      check("vmult_linearized after evaluate_residual at another point", linearized, du);
     }
 
   // central differences of R = vmult() against vmult_linearized()
@@ -212,7 +222,7 @@ test(const std::string &name, const Portable::OgdenMaterial<dim, double> &materi
     const double lambda = material.kappa - 2. / 3. * mu;
     VectorType   zero(u), residual(u);
     zero = 0.;
-    op.evaluate_residual(residual, zero);
+    op.evaluate_residual_and_linearize(residual, zero);
     reference_elasticity<dim, Number>(mapping,
                                       dof_handler,
                                       constraints,

@@ -213,19 +213,21 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
         << memory_op_max * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
         << " bytes/dof)" << std::endl;
 
-  // grad u, allocated by the first evaluate_residual()
-  {
-    const double memory_before_state = device_memory_used();
-    op.evaluate_residual(dst, src);
-    Kokkos::fence();
-    const double memory_state =
-      Utilities::MPI::max(device_memory_used() - memory_before_state, comm);
-    pcout << "  stored grad u per rank: max " << memory_state << " GiB ("
-          << memory_state * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
-          << " bytes/dof)" << std::endl;
-  }
-  // u for the recompute variants
-  op.set_linearization_point(src);
+  // the linearization data, allocated by the first evaluate_residual_and_linearize()
+  if constexpr (!linear)
+    {
+      const double memory_before_state = device_memory_used();
+      op.evaluate_residual_and_linearize(dst, src);
+      Kokkos::fence();
+      const double memory_state =
+        Utilities::MPI::max(device_memory_used() - memory_before_state, comm);
+      pcout << "  stored linearization data (" << Operator::n_linearization_components
+            << " numbers per point) per rank: max " << memory_state << " GiB ("
+            << memory_state * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
+            << " bytes/dof)" << std::endl;
+      // u for the recompute variants
+      op.set_linearization_point(src);
+    }
 
   // new_reference: compare this and the following variants with this one
   struct Variant
@@ -235,24 +237,31 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
     std::function<void()> vmult;
     bool                  new_reference = false;
   };
-  const std::vector<Variant> variants = {
+  std::vector<Variant> variants = {
     {"vmult_dealii", 1, [&]() { op.vmult_dealii(dst, src); }},
     {"vmult_batched", op.cells_per_batch_batched(), [&]() { op.vmult_batched(dst, src); }},
     {"vmult_fused", op.cells_per_batch_batched(), [&]() { op.vmult_fused(dst, src); }},
     {"vmult_benchmark", op.cells_per_batch_benchmark(), [&]() { op.vmult_benchmark(dst, src); }},
-    {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }},
-    {"residual_store", op.cells_per_batch_batched(), [&]() { op.evaluate_residual(dst, src); }},
-    {"residual_fused",
-     op.cells_per_batch_batched(),
-     [&]() { op.evaluate_residual_fused(dst, src); }},
-    {"linearized", op.cells_per_batch_batched(), [&]() { op.vmult_linearized(dst, src); }, true},
-    {"linearized_fused",
-     op.cells_per_batch_batched(),
-     [&]() { op.vmult_linearized_fused(dst, src); }},
-    {"recompute", op.cells_per_batch_batched(), [&]() { op.vmult_linearized_recompute(dst, src); }},
-    {"recompute_fused", op.cells_per_batch_batched(), [&]() {
-       op.vmult_linearized_recompute_fused(dst, src);
-     }}};
+    {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }}};
+  if constexpr (!linear)
+    variants.insert(
+      variants.end(),
+      {{"residual_linearize",
+        op.cells_per_batch_batched(),
+        [&]() { op.evaluate_residual_and_linearize(dst, src); }},
+       {"residual_linearize_fused",
+        op.cells_per_batch_batched(),
+        [&]() { op.evaluate_residual_and_linearize_fused(dst, src); }},
+       {"linearized", op.cells_per_batch_batched(), [&]() { op.vmult_linearized(dst, src); }, true},
+       {"linearized_fused",
+        op.cells_per_batch_batched(),
+        [&]() { op.vmult_linearized_fused(dst, src); }},
+       {"recompute",
+        op.cells_per_batch_batched(),
+        [&]() { op.vmult_linearized_recompute(dst, src); }},
+       {"recompute_fused",
+        op.cells_per_batch_batched(),
+        [&]() { op.vmult_linearized_recompute_fused(dst, src); }}});
 
   double reference_norm = 0.;
   for (const auto &[name, batch, vmult, new_reference] : variants)
@@ -292,7 +301,7 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
       dst -= dst_ref;
       const double difference = dst.l2_norm() / reference_norm;
 
-      pcout << "  " << std::left << std::setw(19) << name << std::right << " batch " << std::setw(2)
+      pcout << "  " << std::left << std::setw(24) << name << std::right << " batch " << std::setw(2)
             << batch << " median " << std::setw(9) << std::setprecision(4) << 1e3 * t_median
             << " ms, min " << std::setw(9) << 1e3 * t_min << " ms, " << std::setw(7)
             << std::setprecision(4) << 1e-9 * n_dofs / t_median
