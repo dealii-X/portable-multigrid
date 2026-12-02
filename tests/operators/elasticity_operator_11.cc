@@ -5,7 +5,8 @@
 // evaluate_residual_and_linearize(), on the curved, sheared mesh of
 // deformed_mesh_util.h. For (alpha1, alpha2) = (2, -2), Mooney-Rivlin,
 // against the CPU FEValues reference of elasticity_operator_09; for both
-// materials against the level that stores grad u.
+// materials against the level that stores grad u, whose diagonal is checked
+// once per mesh against that reference applied to the unit vectors.
 
 #include <deal.II/base/function.h>
 
@@ -78,7 +79,8 @@ template <int dim, int fe_degree, typename Material>
 void
 test(const std::string                          &name,
      const int                                   level,
-     const Portable::OgdenMaterial<dim, double> &parameters)
+     const Portable::OgdenMaterial<dim, double> &parameters,
+     const bool                                  reference_diagonal = false)
 {
   using Number     = double;
   using VectorType = DeviceVectorType<Number>;
@@ -187,6 +189,48 @@ test(const std::string                          &name,
   report("compute_linearized_diagonal against grad u",
          relative_l2_difference(diagonal, diagonal_ref),
          tolerance);
+
+  // the diagonal of the level that stores grad u: entry i of A e_i
+  if (is_mooney_rivlin && reference_diagonal)
+    {
+      VectorType unit, column;
+      op.initialize_dof_vector(unit);
+      op.initialize_dof_vector(column);
+      LinearAlgebra::ReadWriteVector<Number> rw_diagonal(locally_owned_dofs);
+      for (types::global_dof_index i = 0; i < dof_handler.n_dofs(); ++i)
+        {
+          LinearAlgebra::ReadWriteVector<Number> rw_unit(locally_owned_dofs);
+          for (const auto j : locally_owned_dofs)
+            rw_unit(j) = (j == i) ? 1. : 0.;
+          unit.import_elements(rw_unit, VectorOperation::insert);
+
+          reference_hyperelastic_linearized<dim, Number>(
+            mapping,
+            dof_handler,
+            constraints,
+            fe_degree + 1,
+            [&](const Tensor<2, dim> &grad_u, const Tensor<2, dim> &G) {
+              return mooney_rivlin_linearized<dim>(
+                material.mu1, material.mu2, material.kappa, grad_u, G);
+            },
+            locally_owned_dofs,
+            locally_relevant_dofs,
+            MPI_COMM_WORLD,
+            u,
+            unit,
+            column);
+
+          // collective
+          LinearAlgebra::ReadWriteVector<Number> rw_column(locally_owned_dofs);
+          rw_column.import_elements(column, VectorOperation::insert);
+          if (locally_owned_dofs.is_element(i))
+            rw_diagonal(i) = rw_column(i);
+        }
+      diagonal.import_elements(rw_diagonal, VectorOperation::insert);
+      report("compute_linearized_diagonal of grad u against FEValues",
+             relative_l2_difference(diagonal_ref, diagonal),
+             tolerance);
+    }
 }
 
 
@@ -208,7 +252,7 @@ test()
       test<dim,
            fe_degree,
            Portable::RecomputedLinearization<dim, double, Portable::OgdenMaterial<dim, double>>>(
-        name, 0, parameters);
+        name, 0, parameters, true);
       test<dim, fe_degree, Ogden<dim, L::eigenvectors>>(name, 2, parameters);
       test<dim, fe_degree, Ogden<dim, L::stretches>>(name, 3, parameters);
       test<dim, fe_degree, Ogden<dim, L::stress_coefficients>>(name, 4, parameters);
