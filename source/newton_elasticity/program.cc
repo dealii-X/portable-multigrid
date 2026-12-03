@@ -67,8 +67,9 @@
 // count. --amg-timers prints MueLu's own timers of the setup at the end.
 // --amg-deterministic asks MueLu for its deterministic aggregation.
 // --amg-eig-iterations=N sets the power iterations of MueLu's eigenvalue
-// estimates (its default: 10). --smoother-eigenvalues prints with each solve the largest eigenvalue
-// the Chebyshev smoothers estimated, finest level first.
+// estimates (default 30; with MueLu's own 10, N = 0, some hierarchies come
+// out clearly worse on the GPU). --smoother-eigenvalues prints with each solve the largest
+// eigenvalue the Chebyshev smoothers estimated, finest level first.
 //
 // At the end the driver prints the wall time and the number of calls of the
 // parts of the solver on rank 0 (solver_timings.h).
@@ -156,20 +157,20 @@ struct Options
   bool           predictor = true;
   std::string    material  = "svk";
   std::string    ogden_parameters;
-  bool           pmg              = false;
-  bool           flexible_cg      = true;
-  double         coarse_tolerance = 1e-3;
-  CoarseSolver   coarse_solver    = CoarseSolver::cg;
-  unsigned int   amg_every        = 1;
-  double         first_step       = 1.;
-  bool           extrapolate      = false;
-  double         amg_adaptive      = 0.;
-  bool           amg_timers        = false;
-  bool           amg_deterministic = false;
+  bool           pmg                  = false;
+  bool           flexible_cg          = true;
+  double         coarse_tolerance     = 1e-3;
+  CoarseSolver   coarse_solver        = CoarseSolver::cg;
+  unsigned int   amg_every            = 1;
+  double         first_step           = 1.;
+  bool           extrapolate          = false;
+  double         amg_adaptive         = 0.;
+  bool           amg_timers           = false;
+  bool           amg_deterministic    = false;
   bool           smoother_eigenvalues = false;
-  unsigned int   amg_eig_iterations   = 0;
-  bool           macroscopic      = false;
-  unsigned int   smoothing_degree = 5;
+  unsigned int   amg_eig_iterations   = 30;
+  bool           macroscopic          = false;
+  unsigned int   smoothing_degree     = 5;
 };
 
 
@@ -195,6 +196,10 @@ run(const Options &options, const Material &material, const std::string &materia
 
   const MPI_Comm     comm = MPI_COMM_WORLD;
   ConditionalOStream pcout(std::cout, Utilities::MPI::this_mpi_process(comm) == 0);
+
+  // the whole run; time_setup: up to the first load step
+  Timer  total_timer;
+  double time_setup = 0.;
 
   parallel::distributed::Triangulation<dim> tria(comm);
   BoundingBox<dim>                          box({Point<dim>(), Point<dim>(4., 1., 1.)});
@@ -527,9 +532,43 @@ run(const Options &options, const Material &material, const std::string &materia
   for (unsigned int step = 1; step <= n_load_steps; ++step)
     loads.push_back(static_cast<double>(step) / n_load_steps);
 
+  // per load step, for the table at the end: the counters and times at its
+  // start, closed at the start of the next step and after the last one
+  struct StepRecord
+  {
+    double       load;
+    unsigned int n_newton, n_cg, n_amg;
+    double       time_solve, time_total;
+  };
+  std::vector<StepRecord> step_records;
+  StepRecord              step_start{};
+  const auto              step_counters = [&](const double load)
+  {
+    return StepRecord{load,
+                      n_newton_total,
+                      n_cg_total,
+                      n_amg_rebuilds,
+                      time_residual + time_cg,
+                      total_timer.wall_time()};
+  };
+  const auto close_step = [&]()
+  {
+    const StepRecord now = step_counters(step_start.load);
+    step_records.push_back({step_start.load,
+                            now.n_newton - step_start.n_newton,
+                            now.n_cg - step_start.n_cg,
+                            now.n_amg - step_start.n_amg,
+                            now.time_solve - step_start.time_solve,
+                            now.time_total - step_start.time_total});
+  };
+
+  time_setup = total_timer.wall_time();
   for (unsigned int step = 1; step <= loads.size(); ++step)
     {
       const double load = loads[step - 1];
+      if (step > 1)
+        close_step();
+      step_start = step_counters(load);
       pcout << "load step " << step << ", lambda = " << load << std::endl;
 
       // initial guess: the homogeneous deformation of the load increment, or
@@ -702,6 +741,8 @@ run(const Options &options, const Material &material, const std::string &materia
       if (output)
         write_solution(step, load);
     }
+  if (!loads.empty())
+    close_step();
 
   pcout << "max |u| = " << u.linfty_norm() << ", Newton iterations " << n_newton_total
         << ", CG iterations " << n_cg_total;
@@ -714,7 +755,31 @@ run(const Options &options, const Material &material, const std::string &materia
         << "time: residual " << time_residual << " s, CG " << time_cg << " s ("
         << (n_cg_total > 0 ? 1e3 * time_cg / n_cg_total : 0.) << " ms per CG iteration)"
         << std::endl;
+  {
+    // solve: the Newton iterations, i.e. the residuals and the linear solves
+    // with the update of the preconditioner (the AMG setup included); other:
+    // what the load steps do besides (macroscopic stress, output)
+    const double time_total = total_timer.wall_time();
+    const double time_solve = time_residual + time_cg;
+    pcout << std::setprecision(4) << "time: total " << time_total << " s = setup " << time_setup
+          << " s + solve " << time_solve << " s + other " << time_total - time_setup - time_solve
+          << " s" << std::setprecision(6) << std::endl;
+  }
   SolverTimings::print(pcout);
+
+  // per load step; solve: residuals and linear solves with the update of the
+  // preconditioner, other: the rest of the step (macroscopic stress, output)
+  pcout << "load steps:" << std::endl
+        << "  step    lambda  Newton      CG  AMG built   solve [s]   other [s]" << std::endl;
+  for (unsigned int i = 0; i < step_records.size(); ++i)
+    {
+      const StepRecord &r = step_records[i];
+      pcout << std::setw(6) << i + 1 << std::setw(10) << std::setprecision(4) << r.load
+            << std::setw(8) << r.n_newton << std::setw(8) << r.n_cg << std::setw(11) << r.n_amg
+            << std::setw(12) << r.time_solve << std::setw(12) << r.time_total - r.time_solve
+            << std::endl;
+    }
+  pcout << std::setprecision(6);
   if (pmg && options.coarse_solver != CoarseSolver::cg)
     {
       pcout << "AMG hierarchies built: " << n_amg_rebuilds << std::endl;
