@@ -69,6 +69,18 @@ public:
   void
   update(const VectorType &u_fine, const bool rebuild_coarse_amg = true);
 
+  // MueLu's own timers of the AMG setup, for print_coarse_timers()
+  void
+  set_coarse_timers(const bool timers);
+
+  // on all ranks of MPI_COMM_WORLD, written by rank 0
+  static void
+  print_coarse_timers(std::ostream &out);
+
+  // MueLu's deterministic aggregation
+  void
+  set_coarse_deterministic(const bool deterministic);
+
   void
   vmult(VectorType &dst, const VectorType &src) const;
 
@@ -213,6 +225,47 @@ TangentPMG<dim, Number, Material>::TangentPMG(
       AssertThrow(false, ExcMessage("The AMG coarse solver needs deal.II with Tpetra + MueLu."));
 #endif
     }
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentPMG<dim, Number, Material>::set_coarse_timers(const bool timers)
+{
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  if (coarse_amg)
+    coarse_amg->timers = timers;
+#else
+  (void)timers;
+#endif
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentPMG<dim, Number, Material>::set_coarse_deterministic(const bool deterministic)
+{
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  if (coarse_amg)
+    coarse_amg->deterministic = deterministic;
+#else
+  (void)deterministic;
+#endif
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentPMG<dim, Number, Material>::print_coarse_timers(std::ostream &out)
+{
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  Teuchos::TimeMonitor::summarize(out);
+#else
+  (void)out;
+#endif
 }
 
 
