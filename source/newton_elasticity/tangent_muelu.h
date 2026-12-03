@@ -59,6 +59,10 @@ public:
   // MueLu's aggregation with a result that does not depend on the run
   bool deterministic = false;
 
+  // power iterations of MueLu's eigenvalue estimates, for its Chebyshev
+  // smoothers and the prolongator smoothing (0: MueLu's default, 10)
+  unsigned int eigenvalue_iterations = 0;
+
   // assemble the tangent at u and set up the hierarchy
   void
   rebuild(const VectorType &u);
@@ -210,6 +214,12 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
   list.set("number of equations", dim);
   if (deterministic)
     list.set("aggregation: deterministic", true);
+  if (eigenvalue_iterations > 0)
+    {
+      const int n = eigenvalue_iterations;
+      list.sublist("smoother: params").set("chebyshev: eigenvalue max iterations", n);
+      list.set("sa: eigenvalue estimate num iterations", n);
+    }
 
   Teuchos::RCP<MultiVector> nullspace =
     Teuchos::rcp(new MultiVector(matrix.trilinos_rcp()->getDomainMap(), modes.size()));

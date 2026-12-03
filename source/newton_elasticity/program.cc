@@ -66,6 +66,9 @@
 // after the last rebuild (e.g. 1.3); solves over less than 3 digits do not
 // count. --amg-timers prints MueLu's own timers of the setup at the end.
 // --amg-deterministic asks MueLu for its deterministic aggregation.
+// --amg-eig-iterations=N sets the power iterations of MueLu's eigenvalue
+// estimates (its default: 10). --smoother-eigenvalues prints with each solve the largest eigenvalue
+// the Chebyshev smoothers estimated, finest level first.
 //
 // At the end the driver prints the wall time and the number of calls of the
 // parts of the solver on rank 0 (solver_timings.h).
@@ -163,6 +166,8 @@ struct Options
   double         amg_adaptive      = 0.;
   bool           amg_timers        = false;
   bool           amg_deterministic = false;
+  bool           smoother_eigenvalues = false;
+  unsigned int   amg_eig_iterations   = 0;
   bool           macroscopic      = false;
   unsigned int   smoothing_degree = 5;
 };
@@ -299,6 +304,8 @@ run(const Options &options, const Material &material, const std::string &materia
                                                                 options.coarse_solver);
       pmg->set_coarse_timers(options.amg_timers);
       pmg->set_coarse_deterministic(options.amg_deterministic);
+      pmg->set_coarse_eigenvalue_iterations(options.amg_eig_iterations);
+      pmg->report_smoother_eigenvalues = options.smoother_eigenvalues;
       pcout << "p-multigrid: degrees";
       for (unsigned int l = pmg->n_levels(); l-- > 0;)
         pcout << " " << pmg->degree(l);
@@ -659,6 +666,13 @@ run(const Options &options, const Material &material, const std::string &materia
           if (pmg)
             {
               pcout << " (coarse CG " << pmg->n_coarse_iterations << ")";
+              if (options.smoother_eigenvalues)
+                {
+                  pcout << " (smoother lambda_max";
+                  for (unsigned int l = pmg->smoother_max_eigenvalue.size(); l-- > 1;)
+                    pcout << " " << std::setprecision(8) << pmg->smoother_max_eigenvalue[l];
+                  pcout << ")" << std::setprecision(6);
+                }
               n_coarse_total += pmg->n_coarse_iterations;
             }
           pcout << std::endl;
@@ -779,6 +793,10 @@ main(int argc, char *argv[])
         options.amg_timers = true;
       else if (a == "--amg-deterministic")
         options.amg_deterministic = true;
+      else if (a.rfind("--amg-eig-iterations=", 0) == 0)
+        options.amg_eig_iterations = std::stoi(a.substr(21));
+      else if (a == "--smoother-eigenvalues")
+        options.smoother_eigenvalues = true;
       else if (a.rfind("--coarse-tol=", 0) == 0)
         options.coarse_tolerance = std::stod(a.substr(13));
       else if (a.rfind("--smoothing-degree=", 0) == 0)
@@ -812,8 +830,8 @@ main(int argc, char *argv[])
                 << " [--cg-monitor=N] [--material=svk|ogden]"
                 << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
-                << " [--amg-deterministic] [--coarse-tol=tol]"
-                << " [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
+                << " [--amg-deterministic] [--amg-eig-iterations=N] [--smoother-eigenvalues]"
+                << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
                 << " [--macroscopic]" << std::endl;
     return 1;

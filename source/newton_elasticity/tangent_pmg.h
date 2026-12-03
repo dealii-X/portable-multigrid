@@ -81,6 +81,16 @@ public:
   void
   set_coarse_deterministic(const bool deterministic);
 
+  // power iterations of MueLu's eigenvalue estimates (0: its default)
+  void
+  set_coarse_eigenvalue_iterations(const unsigned int n);
+
+  // estimate the eigenvalues of the smoothers in update() instead of in
+  // their first application, and keep the largest one per level (0: no
+  // smoother on that level)
+  bool                report_smoother_eigenvalues = false;
+  std::vector<double> smoother_max_eigenvalue;
+
   void
   vmult(VectorType &dst, const VectorType &src) const;
 
@@ -259,6 +269,20 @@ TangentPMG<dim, Number, Material>::set_coarse_deterministic(const bool determini
 
 template <int dim, typename Number, typename Material>
 void
+TangentPMG<dim, Number, Material>::set_coarse_eigenvalue_iterations(const unsigned int n)
+{
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  if (coarse_amg)
+    coarse_amg->eigenvalue_iterations = n;
+#else
+  (void)n;
+#endif
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
 TangentPMG<dim, Number, Material>::print_coarse_timers(std::ostream &out)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
@@ -367,6 +391,12 @@ TangentPMG<dim, Number, Material>::update(const VectorType &u_fine, const bool r
       data.preconditioner      = levels[l].matrix->get_matrix_diagonal_inverse();
       data.constraints.copy_from(*levels[l].transfer_constraints);
       smoothers[l].initialize(*levels[l].matrix, data);
+      if (report_smoother_eigenvalues)
+        {
+          smoother_max_eigenvalue.resize(n, 0.);
+          smoother_max_eigenvalue[l] =
+            smoothers[l].estimate_eigenvalues(defect[l]).max_eigenvalue_estimate;
+        }
     }
 }
 
