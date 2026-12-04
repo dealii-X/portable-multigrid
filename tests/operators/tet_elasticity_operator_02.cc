@@ -116,11 +116,11 @@ test(const std::string &name, const Material &material, const Quadrature<dim> &q
 
   const IndexSet            relevant = DoFTools::extract_locally_relevant_dofs(dof_handler);
   AffineConstraints<double> constraints(dof_handler.locally_owned_dofs(), relevant);
-  // by the support points: the faces of the ghost cells towards the cells
-  // of other ranks are boundary faces of this rank's triangulation
-  for (const auto &[index, point] : DoFTools::map_dofs_to_support_points(mapping, dof_handler))
-    if (relevant.is_element(index) && std::abs(point[0]) < 1e-12)
-      constraints.add_constraint(index, {}, 0.);
+  // On more than one rank this also constrains DoFs on the outer faces of
+  // the ghost cells, which are boundary faces of this rank's triangulation
+  // with boundary id 0: none of them is a DoF of a locally owned cell.
+  VectorTools::interpolate_boundary_values(
+    mapping, dof_handler, 0, Functions::ZeroFunction<dim>(dim), constraints);
   constraints.close();
 
   const Portable::TetElasticityOperator<degree, double, Material, nq, layout> op(dof_handler,

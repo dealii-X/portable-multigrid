@@ -127,6 +127,11 @@ namespace Portable
   // QGaussSimplex(fe_degree + 1).
   // The constraints may only fix DoFs (Dirichlet); the operator is the
   // identity on them and takes them as zero in u.
+  // Only the constraints on the DoFs of the locally owned cells are used:
+  // on a parallel::fullydistributed::Triangulation the outer faces of the
+  // ghost cells are boundary faces with boundary id 0, so
+  // VectorTools::interpolate_boundary_values() for that id also constrains
+  // their DoFs, none of which belongs to a locally owned cell.
   template <int fe_degree,
             typename number,
             typename Material,
