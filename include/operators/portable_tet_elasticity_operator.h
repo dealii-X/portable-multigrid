@@ -10,6 +10,7 @@
 #include <deal.II/base/mpi.h>
 #include <deal.II/base/partitioner.h>
 #include <deal.II/base/quadrature.h>
+#include <deal.II/base/quadrature_lib.h>
 
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_tools.h>
@@ -110,14 +111,24 @@ namespace Portable
 
 
 
-  // n_q_points: the size of the quadrature formula given to the constructor.
+  // the size of QGaussSimplex<3>(fe_degree + 1), the quadrature of ExaDG:
+  // 6, 14, 35 points for degree 1, 2, 3
+  template <int fe_degree>
+  constexpr unsigned int default_tet_n_q_points = (fe_degree == 1) ? 6u :
+                                                  (fe_degree == 2) ? 14u :
+                                                                     35u;
+
+
+
+  // n_q_points: the size of the quadrature formula, by default
+  // QGaussSimplex(fe_degree + 1).
   // The constraints may only fix DoFs (Dirichlet); the operator is the
   // identity on them and takes them as zero in u.
   template <int fe_degree,
             typename number,
             typename Material,
-            unsigned int         n_q_points,
-            Benchmark::TetLayout layout = default_tet_layout<fe_degree>>
+            unsigned int         n_q_points = default_tet_n_q_points<fe_degree>,
+            Benchmark::TetLayout layout     = default_tet_layout<fe_degree>>
   class TetElasticityOperator
   {
   public:
@@ -137,6 +148,13 @@ namespace Portable
                           const AffineConstraints<number> &constraints,
                           const Quadrature<dim>           &quadrature,
                           const Material                  &material);
+
+    // with QGaussSimplex(fe_degree + 1)
+    TetElasticityOperator(const DoFHandler<dim>           &dof_handler,
+                          const AffineConstraints<number> &constraints,
+                          const Material                  &material)
+      : TetElasticityOperator(dof_handler, constraints, QGaussSimplex<dim>(fe_degree + 1), material)
+    {}
 
     void
     initialize_dof_vector(VectorType &vec) const;

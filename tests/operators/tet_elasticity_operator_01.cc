@@ -108,10 +108,11 @@ test(const std::string &name, const Material &material, const Quadrature<dim> &q
       constraints.add_constraint(index, {}, 0.);
   constraints.close();
 
-  const Portable::TetElasticityOperator<degree, double, Material, nq, layout> op(dof_handler,
-                                                                                 constraints,
-                                                                                 quadrature,
-                                                                                 material);
+  // the default quadrature through the constructor without one
+  using Operator    = Portable::TetElasticityOperator<degree, double, Material, nq, layout>;
+  const Operator op = (nq == Portable::default_tet_n_q_points<degree>) ?
+                        Operator(dof_handler, constraints, material) :
+                        Operator(dof_handler, constraints, quadrature, material);
 
   // u with zero on the constrained DoFs
   HostVector u(dof_handler.locally_owned_dofs(), relevant, comm);
