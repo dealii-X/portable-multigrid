@@ -32,6 +32,10 @@
 
 #  include <Teuchos_ParameterList.hpp>
 
+#  include <memory>
+
+#  include "solver_timings.h"
+
 DEAL_II_NAMESPACE_OPEN
 
 template <int dim, typename Number, typename Material>
@@ -129,6 +133,7 @@ void
 TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
 {
   Timer timer;
+  auto  timing = std::make_unique<SolverTimings::Scope>("update: AMG assembly (host)");
 
   // 1. u with ghost values on the host
   LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
@@ -174,6 +179,8 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
       }
   matrix.compress(VectorOperation::add);
   t_assemble += timer.wall_time();
+  timing.reset();
+  timing = std::make_unique<SolverTimings::Scope>("update: AMG setup");
 
   // 3. hierarchy: dim DoFs per node, rigid body modes as near null space
   timer.restart();
@@ -223,7 +230,10 @@ TangentMueLu<dim, Number, Material>::vmult(VectorType &dst, const VectorType &sr
     Kokkos::deep_copy(Kokkos::subview(out, Kokkos::ALL(), 0), in);
   }
 
-  amg.vmult(dst_tpetra, src_tpetra);
+  {
+    const SolverTimings::Scope timing("CG: preconditioner: AMG V-cycle: MueLu apply");
+    amg.vmult(dst_tpetra, src_tpetra);
+  }
 
   {
     auto in = dst_tpetra.trilinos_vector().getLocalViewDevice(Tpetra::Access::ReadOnly);
