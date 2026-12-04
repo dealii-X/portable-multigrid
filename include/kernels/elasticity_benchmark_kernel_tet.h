@@ -18,7 +18,9 @@
 // nm shape functions and nq quadrature points per element, no tensor
 // product:
 //   G        [element][entry][q], entry 0 = quadrature weight * det J,
-//            entries 1 + 3 * d + e = d xi_d / d x_e
+//            entries 1 + 3 * d + e = d xi_d / d x_e; affine elements
+//            (affine = true): [element][entry] with entry 0 = det J, and
+//            the quadrature weights given to the constructor
 //   dbasis_d [i][q] = d phi_i / d xi_d (x_q)
 // A team of blockSize threads works on blockSize / max(nq, 3 nm) elements
 // at once: one thread per (component, element, shape function) for the load
@@ -82,7 +84,8 @@ namespace Benchmark
             const unsigned int nm,
             const unsigned int nq,
             typename Stress              = LinearElasticStress<T>,
-            const unsigned int blockSize = 256u>
+            const unsigned int blockSize = 256u,
+            const bool         affine    = false>
   class LinearElasticityTetKernel
   {
   public:
@@ -127,14 +130,25 @@ namespace Benchmark
                               const std::vector<T> &dbasis0,
                               const std::vector<T> &dbasis1,
                               const std::vector<T> &dbasis2,
-                              const Stress         &stress)
+                              const Stress         &stress,
+                              const std::vector<T> &weights = {})
       : nelmt(nelmt)
       , nbatches((nelmt + nelmtPerBatch - 1) / nelmtPerBatch)
       , d_db(Kokkos::view_alloc(Kokkos::WithoutInitializing, "d_db"), nDbPkts)
+      , d_weights(Kokkos::view_alloc(Kokkos::WithoutInitializing, "d_weights"), affine ? nq : 0u)
       , stress(stress)
     {
       if (dbasis0.size() != nm * nq || dbasis1.size() != nm * nq || dbasis2.size() != nm * nq)
         throw std::invalid_argument("LinearElasticityTetKernel: wrong size of the shape data");
+      if (affine)
+        {
+          if (weights.size() != nq)
+            throw std::invalid_argument("LinearElasticityTetKernel: nq quadrature weights needed");
+          const auto host = Kokkos::create_mirror_view(d_weights);
+          for (unsigned int q = 0u; q < nq; ++q)
+            host(q) = weights[q];
+          Kokkos::deep_copy(d_weights, host);
+        }
 
       // [d][q][packet], zero-padded to nmW * W shape functions
       const std::vector<T> *src[3] = {&dbasis0, &dbasis1, &dbasis2};
@@ -172,6 +186,13 @@ namespace Benchmark
       return (amortized > minBlocks) ? amortized : minBlocks;
     }
 
+    // geometry values per element
+    static constexpr unsigned int
+    geometry_size()
+    {
+      return affine ? 10u : 10u * nq;
+    }
+
     // number of threads per team the kernel requires
     static constexpr unsigned int
     team_size()
@@ -198,6 +219,8 @@ namespace Benchmark
 
       const Kokkos::View<const Packet *, Kokkos::MemoryTraits<Kokkos::RandomAccess>> d_db_ro(d_db);
       const Kokkos::View<const T *, Kokkos::MemoryTraits<Kokkos::RandomAccess>>      d_G_ro(d_G);
+      const Kokkos::View<const T *, Kokkos::MemoryTraits<Kokkos::RandomAccess>>      d_weights_ro(
+        d_weights);
 
       const unsigned int nShmemPkts =
         (useShmemDb ? nDbPkts : 0u) + nInPkts +
@@ -271,15 +294,22 @@ namespace Benchmark
                   const unsigned int q = tid % nq;
                   if (e < c_nelmt)
                     {
-                      const std::size_t g_base = (batchOffset + e) * 10u * nq + q;
-                      const T           wdetJ  = d_G_ro(g_base);
-                      T                 J[3][3];
+                      // entries of an element nq apart, affine: 1
+                      const unsigned int g_stride = affine ? 1u : nq;
+                      const std::size_t  g_base =
+                        affine ? (batchOffset + e) * 10u : (batchOffset + e) * 10u * nq + q;
+                      T wdetJ = d_G_ro(g_base);
+                      if (affine)
+                        {
+                          wdetJ *= d_weights_ro(q);
+                        }
+                      T J[3][3];
 #pragma unroll
                       for (unsigned int d = 0u; d < 3u; ++d)
                         {
 #pragma unroll
                           for (unsigned int a = 0u; a < 3u; ++a)
-                            J[d][a] = d_G_ro(g_base + (1u + 3u * d + a) * nq);
+                            J[d][a] = d_G_ro(g_base + (1u + 3u * d + a) * g_stride);
                         }
 
                       // du[d][c] = d u_c / d xi_d
@@ -455,6 +485,7 @@ namespace Benchmark
     const std::size_t nbatches;
 
     Kokkos::View<Packet *> d_db;
+    Kokkos::View<T *>      d_weights;
 
     const Stress stress;
   };
