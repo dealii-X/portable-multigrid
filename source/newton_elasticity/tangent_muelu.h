@@ -36,7 +36,10 @@
 #  include <Teuchos_TimeMonitor.hpp>
 #  include <Teuchos_oblackholestream.hpp>
 
+#  include <cstdlib>
 #  include <memory>
+#  include <string>
+#  include <vector>
 
 #  include "solver_timings.h"
 
@@ -62,6 +65,10 @@ public:
   // power iterations of MueLu's eigenvalue estimates, for its Chebyshev
   // smoothers and the prolongator smoothing (0: MueLu's default, 10)
   unsigned int eigenvalue_iterations = 0;
+
+  // further MueLu parameters, set after the others: "name=value" or
+  // "sublist>name=value"; value: true, false, an integer, a number or a string
+  std::vector<std::string> extra_parameters;
 
   // assemble the tangent at u and set up the hierarchy
   void
@@ -223,6 +230,35 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
       const int n = eigenvalue_iterations;
       list.sublist("smoother: params").set("chebyshev: eigenvalue max iterations", n);
       list.set("sa: eigenvalue estimate num iterations", n);
+    }
+  for (const std::string &parameter : extra_parameters)
+    {
+      const auto equals = parameter.rfind('=');
+      AssertThrow(equals != std::string::npos && equals + 1 < parameter.size(),
+                  ExcMessage("MueLu parameter not of the form name=value: " + parameter));
+      std::string             name   = parameter.substr(0, equals);
+      const std::string       value  = parameter.substr(equals + 1);
+      Teuchos::ParameterList *target = &list;
+      const auto              split  = name.find('>');
+      if (split != std::string::npos)
+        {
+          target = &list.sublist(name.substr(0, split));
+          name   = name.substr(split + 1);
+        }
+      char      *end     = nullptr;
+      const long integer = std::strtol(value.c_str(), &end, 10);
+      if (value == "true" || value == "false")
+        target->set(name, value == "true");
+      else if (*end == '\0')
+        target->set(name, static_cast<int>(integer));
+      else
+        {
+          const double number = std::strtod(value.c_str(), &end);
+          if (*end == '\0')
+            target->set(name, number);
+          else
+            target->set(name, value);
+        }
     }
 
   Teuchos::RCP<MultiVector> nullspace =

@@ -85,6 +85,15 @@ public:
   void
   set_coarse_eigenvalue_iterations(const unsigned int n);
 
+  // further MueLu parameters (TangentMueLu::extra_parameters)
+  void
+  set_coarse_parameters(const std::vector<std::string> &parameters);
+
+  // the Chebyshev smoothers: CG iterations of the eigenvalue estimate, and
+  // the range [max / range, max] of the eigenvalues they damp
+  unsigned int smoother_eigenvalue_iterations = 15;
+  double       smoothing_range                = 15.;
+
   // estimate the eigenvalues of the smoothers in update() instead of in
   // their first application, and keep the largest one per level (0: no
   // smoother on that level)
@@ -285,6 +294,20 @@ TangentPMG<dim, Number, Material>::set_coarse_eigenvalue_iterations(const unsign
 
 template <int dim, typename Number, typename Material>
 void
+TangentPMG<dim, Number, Material>::set_coarse_parameters(const std::vector<std::string> &parameters)
+{
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  if (coarse_amg)
+    coarse_amg->extra_parameters = parameters;
+#else
+  (void)parameters;
+#endif
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
 TangentPMG<dim, Number, Material>::print_coarse_timers(std::ostream &out)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
@@ -388,9 +411,9 @@ TangentPMG<dim, Number, Material>::update(const VectorType &u_fine, const bool r
         continue;
       const SolverTimings::Scope            timing("update: smoother initialize");
       typename SmootherType::AdditionalData data;
-      data.smoothing_range     = 15.;
+      data.smoothing_range     = smoothing_range;
       data.degree              = smoothing_degree;
-      data.eig_cg_n_iterations = 15;
+      data.eig_cg_n_iterations = smoother_eigenvalue_iterations;
       data.preconditioner      = levels[l].matrix->get_matrix_diagonal_inverse();
       data.constraints.copy_from(*levels[l].transfer_constraints);
       smoothers[l].initialize(*levels[l].matrix, data);
