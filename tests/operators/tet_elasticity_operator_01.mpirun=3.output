@@ -1,0 +1,21 @@
+
+DEAL::linear, degree = 1, n_q_points = 1, layout element, cells = 135, dofs = 192, constrained = 48
+DEAL::OK
+DEAL::linear, degree = 2, n_q_points = 6, layout element, cells = 135, dofs = 948, constrained = 147
+DEAL::OK
+DEAL::linear, degree = 3, n_q_points = 14, layout packed, cells = 135, dofs = 2676, constrained = 300
+DEAL::OK
+DEAL::svk, degree = 1, n_q_points = 6, layout element, cells = 135, dofs = 192, constrained = 48
+DEAL::OK
+DEAL::svk, degree = 2, n_q_points = 14, layout element, cells = 135, dofs = 948, constrained = 147
+DEAL::OK
+DEAL::svk, degree = 3, n_q_points = 35, layout packed, cells = 135, dofs = 2676, constrained = 300
+DEAL::OK
+DEAL::ogden, degree = 2, n_q_points = 14, layout element, cells = 135, dofs = 948, constrained = 147
+DEAL::OK
+DEAL::ogden, degree = 3, n_q_points = 14, layout packed, cells = 135, dofs = 2676, constrained = 300
+DEAL::OK
+DEAL::svk, degree = 2, n_q_points = 14, layout benchmark, cells = 135, dofs = 948, constrained = 147
+DEAL::OK
+DEAL::svk, degree = 2, n_q_points = 14, layout packed, cells = 135, dofs = 948, constrained = 147
+DEAL::OK
