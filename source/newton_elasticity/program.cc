@@ -16,9 +16,11 @@
 //             [--no-predictor] [--cg-monitor=N] [--material=svk|ogden]
 //             [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]
 //             [--coarse=cg|amg-cg|amg] [--amg-every=K] [--coarse-tol=tol]
-//             [--smoothing-degree=k]
+//             [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]
+//             [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]
+//             [--macroscopic]
 //
-// SVK: E = 1, nu = 0.3. Ogden (decoupled, Portable::OgdenMaterial) by default
+// SVK: E = 1 (--youngs), nu = 0.3. Ogden (decoupled, Portable::OgdenMaterial) by default
 // the alveolar wall of Singh et al. (2024), Table 2, as in ExaDG's
 // alveolar_hex application: mu1 = 6.24, alpha1 = 16.714, mu2 = 935,
 // alpha2 = 4.456 (Pa), kappa = 2.1e4. If an update gives J <= 0 somewhere
@@ -31,11 +33,23 @@
 // d_d = 0: the box [0, L]^3 under the macroscopic deformation gradient
 // F = I + diag(d / L), as BoundaryConditions = Symmetry of ExaDG's alveolar_hex.
 // In load steps, each added to all of u as the homogeneous deformation
-// (--no-predictor: to the prescribed DoFs only); Newton then stops at
-// |R| <= 1e-10 |R_0| of the step. --cg-monitor=N prints the CG residual every
-// N iterations.
+// (--no-predictor: to the prescribed DoFs only); Newton then stops relative
+// to |R_0| of the step. --cg-monitor=N prints the CG residual every N
+// iterations.
 //
-// CG solves to cg_tolerance |R|, but never beyond 0.1 of Newton's tolerance.
+// Newton stops at |R| <= --newton-rel (default 1e-10) times the reference
+// above, or at |R| <= --newton-abs (default 0). CG solves to cg_tolerance |R|
+// or to --cg-abs (default 0), but never beyond 0.1 of Newton's tolerance.
+//
+// --extrapolate takes the initial guess of a load step from the last
+// displacement increment, scaled by the ratio of the load increments, in
+// place of the homogeneous deformation; --first-step=f adds a first load
+// step f / n_load_steps, which gives a first increment to extrapolate.
+//
+// --macroscopic prints after each load step the macroscopic first
+// Piola-Kirchhoff stress (the integral over the solid divided by the volume
+// of the bounding box) and the reference and current solid volume, the
+// macroscopic quantities of ExaDG's alveolar_hex application.
 //
 // --pmg preconditions CG by polynomial multigrid (tangent_pmg.h): degrees
 // p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 5), CG to
@@ -65,6 +79,7 @@
 
 #include <deal.II/fe/fe_q.h>
 #include <deal.II/fe/fe_system.h>
+#include <deal.II/fe/fe_values.h>
 #include <deal.II/fe/mapping_q.h>
 
 #include <deal.II/grid/grid_generator.h>
@@ -109,19 +124,21 @@ using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Defau
 constexpr int dim = 3;
 
 // E = 1, nu = 0.3
-constexpr double E = 1., nu = 0.3;
-constexpr double lame_lambda = E * nu / ((1. + nu) * (1. - 2. * nu)),
-                 lame_mu     = E / (2. * (1. + nu));
+constexpr double nu = 0.3;
 
 
 
 struct Options
 {
-  unsigned int   n_refinements = 2;
-  unsigned int   n_load_steps  = 4;
-  double         g             = 3e-3;
-  double         cg_tolerance  = 1e-10;
-  bool           output        = true;
+  unsigned int   n_refinements   = 2;
+  unsigned int   n_load_steps    = 4;
+  double         g               = 3e-3;
+  double         cg_tolerance    = 1e-10;
+  double         cg_absolute     = 0.;
+  double         newton_relative = 1e-10;
+  double         newton_absolute = 0.;
+  double         youngs_modulus  = 1.;
+  bool           output          = true;
   std::string    mesh_file;
   unsigned int   cg_monitor = 0;
   Tensor<1, dim> stretch;
@@ -133,6 +150,9 @@ struct Options
   double         coarse_tolerance = 1e-3;
   CoarseSolver   coarse_solver    = CoarseSolver::cg;
   unsigned int   amg_every        = 1;
+  double         first_step       = 1.;
+  bool           extrapolate      = false;
+  bool           macroscopic      = false;
   unsigned int   smoothing_degree = 5;
 };
 
@@ -278,8 +298,9 @@ run(const Options &options, const Material &material, const std::string &materia
             << ", outer " << (options.flexible_cg ? "FCG" : "CG") << std::endl;
     }
 
-  VectorType u, residual, du, force, free_mask, stretch_direction;
-  for (VectorType *v : {&u, &residual, &du, &force, &free_mask, &stretch_direction})
+  VectorType u, residual, du, force, free_mask, stretch_direction, u_previous, du_step;
+  for (VectorType *v :
+       {&u, &residual, &du, &force, &free_mask, &stretch_direction, &u_previous, &du_step})
     op.initialize_dof_vector(*v);
 
   // stretch_direction: 1 on the DoFs of u_d at the upper bound in direction d;
@@ -298,8 +319,8 @@ run(const Options &options, const Material &material, const std::string &materia
     stretch_direction.import_elements(rw_stretch, VectorOperation::insert);
   }
 
-  // the load increment of the stretch, the homogeneous deformation
-  // u_d = d_d (x_d - x_min,d) / L_d per step: 0 on the symmetry faces, d_d on
+  // the stretch at load factor 1, the homogeneous deformation
+  // u_d = d_d (x_d - x_min,d) / L_d: 0 on the symmetry faces, d_d on
   // the stretched ones; prescribing it on the faces only puts the whole
   // increment into the first layer of cells (--no-predictor)
   VectorType stretch_increment;
@@ -327,7 +348,6 @@ run(const Options &options, const Material &material, const std::string &materia
       stretch_increment.import_elements(rw, VectorOperation::insert);
       if (!options.predictor)
         stretch_increment.scale(stretch_direction);
-      stretch_increment *= 1. / n_load_steps;
     }
 
   // F = (v, (0, 0, -g)), zero on the constrained DoFs
@@ -356,16 +376,18 @@ run(const Options &options, const Material &material, const std::string &materia
         << " cells=" << tria.n_global_active_cells() << " dofs=" << dof_handler.n_dofs()
         << " ranks=" << Utilities::MPI::n_mpi_processes(comm) << " g=" << g
         << " stretch=" << stretch << (options.predictor ? "" : " (no predictor)")
-        << " load_steps=" << n_load_steps << " cg_tolerance=" << cg_tolerance << std::endl;
+        << " load_steps=" << n_load_steps << " first_step=" << options.first_step
+        << (options.extrapolate ? " (extrapolated guess)" : "") << " cg_tolerance=" << cg_tolerance
+        << " cg_absolute=" << options.cg_absolute << " newton=" << options.newton_relative
+        << " (relative), " << options.newton_absolute << " (absolute)" << std::endl;
 
   const PreconditionIdentity identity;
 
   double       time_residual = 0., time_cg = 0.;
   unsigned int n_newton_total = 0, n_cg_total = 0, n_coarse_total = 0, n_step_cuts = 0;
 
-  constexpr unsigned int max_newton       = 30;
-  constexpr double       newton_tolerance = 1e-10;
-  constexpr unsigned int max_step_cuts    = 10;
+  constexpr unsigned int max_newton    = 30;
+  constexpr unsigned int max_step_cuts = 10;
 
   // R(u) - load F on the free DoFs; NaN where J <= 0 (Ogden)
   const auto compute_residual = [&](const double load)
@@ -415,19 +437,103 @@ run(const Options &options, const Material &material, const std::string &materia
   if (output)
     write_solution(0, 0.);
 
+  // --macroscopic: the first Piola-Kirchhoff stress integrated over the solid
+  // and divided by the volume of the bounding box, and the reference and
+  // current solid volume (as the macroscopic quantities of ExaDG's
+  // alveolar_hex application)
+  const auto print_macroscopic = [&](const double load)
+  {
+    LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+    rw.import_elements(u, VectorOperation::insert);
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> u_host(locally_owned_dofs,
+                                                                         locally_relevant_dofs,
+                                                                         comm);
+    u_host.import_elements(rw, VectorOperation::insert);
+    constraints.distribute(u_host);
+    u_host.update_ghost_values();
+
+    const QGauss<dim> quadrature(degree + 1);
+    FEValues<dim>     fe_values(mapping, fe, quadrature, update_gradients | update_JxW_values);
+    const FEValuesExtractors::Vector    displacement(0);
+    std::vector<Tensor<2, dim, Number>> grad_u(quadrature.size());
+
+    // P (row-major), reference volume, current volume
+    std::vector<double> sums(dim * dim + 2, 0.);
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned())
+        {
+          fe_values.reinit(cell);
+          fe_values[displacement].get_function_gradients(u_host, grad_u);
+          for (const unsigned int q : fe_values.quadrature_point_indices())
+            {
+              const Tensor<2, dim, Number> P = material.stress(grad_u[q]);
+              Tensor<2, dim, Number>       F = grad_u[q];
+              for (unsigned int d = 0; d < dim; ++d)
+                {
+                  F[d][d] += 1.;
+                  for (unsigned int e = 0; e < dim; ++e)
+                    sums[d * dim + e] += P[d][e] * fe_values.JxW(q);
+                }
+              sums[dim * dim] += fe_values.JxW(q);
+              sums[dim * dim + 1] += determinant(F) * fe_values.JxW(q);
+            }
+        }
+    Utilities::MPI::sum(sums, comm, sums);
+
+    double box_volume = 1.;
+    for (unsigned int d = 0; d < dim; ++d)
+      box_volume *= box.side_length(d);
+
+    const std::streamsize precision = pcout.get_stream().precision();
+    pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " P";
+    for (unsigned int i = 0; i < dim * dim; ++i)
+      pcout << " " << sums[i] / box_volume;
+    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1]
+          << std::defaultfloat << std::setprecision(precision) << std::endl;
+  };
+
+  // load factors 1/n, ..., 1; --first-step=f < 1 puts f/n in front (as the
+  // quasi-static driver of ExaDG with f = 0.01)
+  std::vector<double> loads;
+  if (options.first_step < 1.)
+    loads.push_back(options.first_step / n_load_steps);
   for (unsigned int step = 1; step <= n_load_steps; ++step)
+    loads.push_back(static_cast<double>(step) / n_load_steps);
+
+  for (unsigned int step = 1; step <= loads.size(); ++step)
     {
-      const double load = static_cast<double>(step) / n_load_steps;
+      const double load = loads[step - 1];
       pcout << "load step " << step << ", lambda = " << load << std::endl;
-      u += stretch_increment;
-      double reference_norm = load * force_norm;
+
+      // initial guess: the homogeneous deformation of the load increment, or
+      // (--extrapolate, from the second step on) the last displacement
+      // increment scaled by the ratio of the load increments; both give the
+      // prescribed DoFs their new values
+      const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
+      if (options.extrapolate && step > 1)
+        {
+          const double last_increment = loads[step - 2] - (step > 2 ? loads[step - 3] : 0.);
+          du_step.sadd(-1., 1., u); // u_n - u_{n-1}
+          u_previous = u;
+          u.add(load_increment / last_increment, du_step);
+        }
+      else
+        {
+          u_previous = u;
+          u.add(load_increment, stretch_increment);
+        }
+      du_step = u_previous;
+      // the tolerance of the small first step is that of a regular step: its
+      // own would be below round-off
+      const double step_scale     = (1. / n_load_steps) / load_increment;
+      double       reference_norm = step_scale * load * force_norm;
 
       double residual_norm = compute_residual(load);
       AssertThrow(std::isfinite(residual_norm),
                   ExcMessage("J <= 0 at the start of load step " + std::to_string(step) +
                              ": more load steps needed"));
       if (has_stretch)
-        reference_norm = std::max(reference_norm, residual_norm);
+        reference_norm = std::max(reference_norm, step_scale * residual_norm);
 
       double       previous_norm = 0.;
       bool         converged     = false;
@@ -440,7 +546,9 @@ run(const Options &options, const Material &material, const std::string &materia
             pcout << "  |R|/|R_prev|^2 = " << residual_norm / (previous_norm * previous_norm);
           pcout << std::defaultfloat;
 
-          if (residual_norm <= newton_tolerance * reference_norm)
+          const double newton_target =
+            std::max(options.newton_relative * reference_norm, options.newton_absolute);
+          if (residual_norm <= newton_target)
             {
               pcout << std::endl;
               converged = true;
@@ -449,9 +557,9 @@ run(const Options &options, const Material &material, const std::string &materia
 
           residual *= -1.;
           // no more accuracy than Newton's stopping criterion needs
-          SolverControl                control(100000,
-                                std::max(cg_tolerance * residual_norm,
-                                         0.1 * newton_tolerance * reference_norm));
+          SolverControl control(
+            100000,
+            std::max({cg_tolerance * residual_norm, options.cg_absolute, 0.1 * newton_target}));
           SolverCG<VectorType>         cg(control);
           SolverFlexibleCG<VectorType> fcg(control);
           SolverBase<VectorType>      &solver =
@@ -511,6 +619,8 @@ run(const Options &options, const Material &material, const std::string &materia
             }
         }
       AssertThrow(converged, ExcMessage("Newton did not converge"));
+      if (options.macroscopic)
+        print_macroscopic(load);
       if (output)
         write_solution(step, load);
     }
@@ -563,6 +673,20 @@ main(int argc, char *argv[])
         options.material = a.substr(11);
       else if (a.rfind("--ogden=", 0) == 0)
         options.ogden_parameters = a.substr(8);
+      else if (a.rfind("--youngs=", 0) == 0)
+        options.youngs_modulus = std::stod(a.substr(9));
+      else if (a.rfind("--newton-rel=", 0) == 0)
+        options.newton_relative = std::stod(a.substr(13));
+      else if (a.rfind("--newton-abs=", 0) == 0)
+        options.newton_absolute = std::stod(a.substr(13));
+      else if (a.rfind("--cg-abs=", 0) == 0)
+        options.cg_absolute = std::stod(a.substr(9));
+      else if (a.rfind("--first-step=", 0) == 0)
+        options.first_step = std::stod(a.substr(13));
+      else if (a == "--extrapolate")
+        options.extrapolate = true;
+      else if (a == "--macroscopic")
+        options.macroscopic = true;
       else if (a == "--pmg")
         options.pmg = true;
       else if (a == "--outer=cg")
@@ -610,7 +734,9 @@ main(int argc, char *argv[])
                 << " [--cg-monitor=N] [--material=svk|ogden]"
                 << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--coarse-tol=tol]"
-                << " [--smoothing-degree=k]" << std::endl;
+                << " [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
+                << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
+                << " [--macroscopic]" << std::endl;
     return 1;
   };
 
@@ -634,6 +760,9 @@ main(int argc, char *argv[])
 
   if (options.material == "svk")
     {
+      const double E           = options.youngs_modulus;
+      const double lame_lambda = E * nu / ((1. + nu) * (1. - 2. * nu)),
+                   lame_mu     = E / (2. * (1. + nu));
       const Portable::SaintVenantKirchhoffMaterial<dim, Number> material{lame_lambda, lame_mu};
       return run_degree(material,
                         "SVK lambda=" + std::to_string(lame_lambda) +
