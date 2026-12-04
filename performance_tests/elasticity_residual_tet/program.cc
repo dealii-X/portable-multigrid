@@ -24,7 +24,7 @@
 //
 // With geometry = affine also Portable::TetElasticityOperator::vmult() on
 // the same mesh: the same kernel on the vectors of the DoFHandler, with
-// gather/scatter, no constrained DoFs.
+// gather/scatter, no constrained DoFs, and vmult_linearized() at u.
 
 #include <deal.II/base/function.h>
 #include <deal.II/base/mpi.h>
@@ -352,6 +352,28 @@ run(const std::string &material_name, const std::size_t target_elements, const i
                 << "  operator: " << 1e-9 * n_mesh_dofs / o_min << " GDoFs/s (mesh), "
                 << o_min / t_min << " x the time of the kernel" << std::endl
                 << "  operator: norm " << std::scientific << std::setprecision(8)
+                << result.l2_norm() << std::defaultfloat << std::endl;
+
+      // the operator linearized at u, in the direction u
+      op.vmult_linearized(result, u, u);
+      Kokkos::fence();
+      std::vector<double> linearized_times;
+      for (int r = 0; r < n_repetitions; ++r)
+        {
+          Kokkos::Timer timer;
+          op.vmult_linearized(result, u, u);
+          Kokkos::fence();
+          linearized_times.push_back(timer.seconds());
+        }
+      std::sort(linearized_times.begin(), linearized_times.end());
+      const double l_min    = linearized_times.front();
+      const double l_median = linearized_times[linearized_times.size() / 2];
+
+      std::cout << "  linearized: time min " << std::setprecision(4) << 1e3 * l_min
+                << " ms, median " << 1e3 * l_median << " ms" << std::endl
+                << "  linearized: " << 1e-9 * n_mesh_dofs / l_min << " GDoFs/s (mesh), "
+                << l_min / o_min << " x the time of the operator" << std::endl
+                << "  linearized: norm " << std::scientific << std::setprecision(8)
                 << result.l2_norm() << std::defaultfloat << std::endl;
     }
   std::cout << std::endl;
