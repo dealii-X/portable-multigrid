@@ -289,11 +289,7 @@ TangentPMG<dim, Number, Material>::update(const VectorType &u_fine, const bool r
     {
       const SolverTimings::Scope timing("update: coarser levels, state + linearize");
       const VectorType &u_above = (l + 1 == n - 1) ? u_fine : levels[l + 1].state;
-      Portable::interpolate_state(levels[l + 1].matrix->get_dof_handler(),
-                                  u_above,
-                                  levels[l].matrix->get_dof_handler(),
-                                  *levels[l].constraints,
-                                  levels[l].state);
+      levels[l].transfer->interpolate(levels[l].state, u_above);
       levels[l].linearize(levels[l].state);
     }
 
