@@ -1108,6 +1108,70 @@ namespace Portable
 
 
 
+  // The integrals over each cell of P = material.stress(grad u) (row-major),
+  // of 1 and of det(F), added to sums(cell, .): for volume averages. Nothing
+  // is written to dst.
+  template <int dim,
+            int fe_degree,
+            int n_q_points_1d,
+            typename Number,
+            typename Material,
+            typename FEEvaluationType>
+  class LocalElasticityStressSumOperator
+  {
+  public:
+    static constexpr unsigned int n_local_dofs = dim * Utilities::pow(fe_degree + 1, dim);
+    static constexpr unsigned int n_q_points   = Utilities::pow(n_q_points_1d, dim);
+    static constexpr unsigned int n_sums       = dim * dim + 2;
+
+    using SumView = Kokkos::View<double *[n_sums], MemorySpace::Default::kokkos_space>;
+
+    LocalElasticityStressSumOperator(const Material &material, const SumView &sums)
+      : material(material)
+      , sums(sums)
+    {}
+
+    DEAL_II_HOST_DEVICE void
+    operator()(const typename FEEvaluationType::data_type *data,
+               const DeviceVector<Number>                 &src,
+               DeviceVector<Number> &) const
+    {
+      FEEvaluationType fe_eval(data);
+
+      fe_eval.read_dof_values(src);
+      fe_eval.evaluate(EvaluationFlags::gradients);
+
+      const auto &precomputed = data->precomputed_data[0];
+      data->for_each_quad_point(
+        [&](const int &q_point)
+        {
+          const int cell_in_color = data->cell_range.first + q_point / static_cast<int>(n_q_points);
+          const int q             = q_point % static_cast<int>(n_q_points);
+          const double JxW        = precomputed.JxW_value(cell_in_color, q);
+
+          const Tensor<2, dim, Number> grad_u = fe_eval.get_gradient(q_point);
+          const Tensor<2, dim, Number> P      = material.stress(grad_u);
+          Tensor<2, dim, Number>       F      = grad_u;
+          for (unsigned int d = 0; d < dim; ++d)
+            F[d][d] += Number(1.);
+
+          // the points of a cell are handled by several threads
+          const unsigned int cell = fe_eval.get_current_cell_index(q_point);
+          for (unsigned int d = 0; d < dim; ++d)
+            for (unsigned int e = 0; e < dim; ++e)
+              Kokkos::atomic_add(&sums(cell, d * dim + e), static_cast<double>(P[d][e]) * JxW);
+          Kokkos::atomic_add(&sums(cell, dim * dim), JxW);
+          Kokkos::atomic_add(&sums(cell, dim * dim + 1), static_cast<double>(determinant(F)) * JxW);
+        });
+    }
+
+  private:
+    Material material;
+    SumView  sums;
+  };
+
+
+
   // linearize = false: the residual (grad v, material.stress(grad u)), storing
   // the material's linearization data (MaterialLinearization) in stored; true:
   // the linearized operator (grad v, dP(grad du)) at the data read from
