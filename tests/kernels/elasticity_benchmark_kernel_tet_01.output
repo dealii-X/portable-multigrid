@@ -1,0 +1,33 @@
+
+DEAL::degree = 1, n_q_points = 14, block size = 256, elements per batch = 18, teams = 1
+DEAL::OK
+DEAL::degree = 2, n_q_points = 35, block size = 256, elements per batch = 7, teams = 1
+DEAL::OK
+DEAL::degree = 3, n_q_points = 59, block size = 256, elements per batch = 4, teams = 1
+DEAL::OK
+DEAL::degree = 1, n_q_points = 6, block size = 256, elements per batch = 21, teams = 1
+DEAL::OK
+DEAL::degree = 2, n_q_points = 14, block size = 256, elements per batch = 8, teams = 1
+DEAL::OK
+DEAL::degree = 1, n_q_points = 14, block size = 64, elements per batch = 4, teams = 1
+DEAL::OK
+DEAL::degree = 2, n_q_points = 35, block size = 64, elements per batch = 1, teams = 1
+DEAL::OK
+DEAL::degree = 3, n_q_points = 59, block size = 64, elements per batch = 1, teams = 1
+DEAL::OK
+DEAL::degree = 1, n_q_points = 14, block size = 256, elements per batch = 18, teams = 2
+DEAL::OK
+DEAL::degree = 2, n_q_points = 35, block size = 256, elements per batch = 7, teams = 2
+DEAL::OK
+DEAL::degree = 3, n_q_points = 59, block size = 256, elements per batch = 4, teams = 2
+DEAL::OK
+DEAL::degree = 1, n_q_points = 6, block size = 256, elements per batch = 21, teams = 2
+DEAL::OK
+DEAL::degree = 2, n_q_points = 14, block size = 256, elements per batch = 8, teams = 2
+DEAL::OK
+DEAL::degree = 1, n_q_points = 14, block size = 64, elements per batch = 4, teams = 2
+DEAL::OK
+DEAL::degree = 2, n_q_points = 35, block size = 64, elements per batch = 1, teams = 2
+DEAL::OK
+DEAL::degree = 3, n_q_points = 59, block size = 64, elements per batch = 1, teams = 2
+DEAL::OK

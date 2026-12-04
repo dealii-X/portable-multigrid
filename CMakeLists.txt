@@ -52,6 +52,7 @@ set(_benchmarks
   bp_35
   comm_microbench
   elasticity_benchmark_kernel
+  elasticity_benchmark_kernel_tet
   elasticity_operator
   elasticity_residual
   hanging_nodes_comparison

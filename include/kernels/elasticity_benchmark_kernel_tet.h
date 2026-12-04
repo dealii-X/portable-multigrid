@@ -1,0 +1,463 @@
+// The Kokkos linear elasticity kernel for tetrahedra of the dealii-X
+// benchmarks (elasticity_kernels/include/kokkos_kernels/
+// tetrahedron_linear_elasticity.hpp, commit 40fc1db,
+// LinearElasticity::Parallel::Kokkos_LinearElasticityOperator), as a baseline
+// for tetrahedral operators of this repository. The device buffers, the
+// timing loop and the norm of the result moved to the caller. Changes to the
+// kernel body: the material law is the functor Stress of
+// kernels/elasticity_benchmark_kernel.h, the load of the input and the store
+// of the result go through an Access object, read(c, element, i) and
+// write(c, element, i, value), the shared memory is one block indexed by
+// hand, and the thread-indexed blocks are loops over
+// tid = team_rank, team_rank + team_size, ..., which run once per thread on
+// the device. On a host backend (DefaultExecutionSpace ==
+// DefaultHostExecutionSpace) a team has one thread; the partial sums of the
+// integration, kept in registers over a barrier on the device, then go
+// directly to their own part of the shared memory.
+//
+// nm shape functions and nq quadrature points per element, no tensor
+// product:
+//   G        [element][entry][q], entry 0 = quadrature weight * det J,
+//            entries 1 + 3 * d + e = d xi_d / d x_e
+//   dbasis_d [i][q] = d phi_i / d xi_d (x_q)
+// A team of blockSize threads works on blockSize / max(nq, 3 nm) elements
+// at once: one thread per (component, element, shape function) for the load
+// and the store, per (element, quadrature point) for the stress, and per
+// (slice of the quadrature points, element, packet of shape functions) for
+// the integration.
+// Stress: stress(grad, P) with grad[i][j] = d u_i / d x_j and P the (first
+// Piola-Kirchhoff) stress tested with grad v, not necessarily symmetric.
+
+#ifndef kernels_elasticity_benchmark_kernel_tet_h
+#define kernels_elasticity_benchmark_kernel_tet_h
+
+#include <Kokkos_Core.hpp>
+
+#include <stdexcept>
+#include <type_traits>
+#include <vector>
+
+#include "kernels/elasticity_benchmark_kernel.h"
+
+namespace Benchmark
+{
+  // the element-local arrays of the benchmark, [component][element][i] with
+  // component stride n_elements * nm
+  template <typename T, unsigned int nm>
+  struct TetElementAccess
+  {
+    Kokkos::View<const T *> in;
+    Kokkos::View<T *>       out;
+    std::size_t             n_elements;
+
+    KOKKOS_INLINE_FUNCTION T
+    read(const unsigned int c, const std::size_t element, const unsigned int i) const
+    {
+      return in[(c * n_elements + element) * nm + i];
+    }
+
+    KOKKOS_INLINE_FUNCTION void
+    write(const unsigned int c,
+          const std::size_t  element,
+          const unsigned int i,
+          const T            value) const
+    {
+      out[(c * n_elements + element) * nm + i] = value;
+    }
+  };
+
+
+
+  // 128 bits: 4 floats or 2 doubles
+  template <typename T>
+  struct alignas(16) TetPacket
+  {
+    static constexpr unsigned int width = 16u / sizeof(T);
+    T                             v[width];
+  };
+
+
+
+  template <typename T,
+            const unsigned int nm,
+            const unsigned int nq,
+            typename Stress              = LinearElasticStress<T>,
+            const unsigned int blockSize = 256u>
+  class LinearElasticityTetKernel
+  {
+  public:
+    using View   = Kokkos::View<T *>;
+    using Packet = TetPacket<T>;
+
+    static constexpr unsigned int ncomp = 3;
+
+    // teams of one thread on a host backend
+    static constexpr bool one_thread_per_team =
+      std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+
+    static constexpr unsigned int W             = Packet::width;
+    static constexpr unsigned int nmW           = (nm + W - 1u) / W;
+    static constexpr unsigned int nDbPkts       = 3u * nq * nmW;
+    static constexpr unsigned int nelmtPerBatch = blockSize / ((nq > 3u * nm) ? nq : (3u * nm));
+    static constexpr unsigned int inStride      = nelmtPerBatch * nm;
+    static constexpr unsigned int inPktStride   = nelmtPerBatch * nmW;
+    static constexpr unsigned int fluxStride    = nelmtPerBatch * nq;
+    static constexpr unsigned int nFluxPkts     = 9u / W;
+    // slices of the quadrature points in the integration
+    static constexpr unsigned int sqSplit = blockSize / (inPktStride > 0u ? inPktStride : 1u);
+
+    static_assert(sizeof(T) == 4u || sizeof(T) == 8u, "float or double");
+    static_assert(blockSize >= 64u && blockSize >= nq && blockSize >= 3u * nm,
+                  "blockSize must be at least max(64, nq, 3 * nm).");
+    static_assert(sqSplit >= 1u, "more packets per batch than threads");
+
+    // shared memory in packets: the remaining flux as T after the packets of
+    // the fluxes; the partial sums overlay the fluxes on the device
+    static constexpr unsigned int nInPkts    = ncomp * inPktStride;
+    static constexpr unsigned int nFluxPPkts = nFluxPkts * fluxStride;
+    static constexpr unsigned int nFluxRPkts = (fluxStride + W - 1u) / W;
+    static constexpr unsigned int nRedPkts   = ncomp * sqSplit * inPktStride;
+    static constexpr unsigned int nStagePkts =
+      (nFluxPPkts + nFluxRPkts > nRedPkts) ? (nFluxPPkts + nFluxRPkts) : nRedPkts;
+    // the derivatives of the shape functions in shared memory if all of it
+    // stays below 32 kB, as in the benchmark
+    static constexpr bool useShmemDb = (nDbPkts + nInPkts + nStagePkts) * sizeof(Packet) <= 32768u;
+
+    LinearElasticityTetKernel(const std::size_t     nelmt,
+                              const std::vector<T> &dbasis0,
+                              const std::vector<T> &dbasis1,
+                              const std::vector<T> &dbasis2,
+                              const Stress         &stress)
+      : nelmt(nelmt)
+      , nbatches((nelmt + nelmtPerBatch - 1) / nelmtPerBatch)
+      , d_db(Kokkos::view_alloc(Kokkos::WithoutInitializing, "d_db"), nDbPkts)
+      , stress(stress)
+    {
+      if (dbasis0.size() != nm * nq || dbasis1.size() != nm * nq || dbasis2.size() != nm * nq)
+        throw std::invalid_argument("LinearElasticityTetKernel: wrong size of the shape data");
+
+      // [d][q][packet], zero-padded to nmW * W shape functions
+      const std::vector<T> *src[3] = {&dbasis0, &dbasis1, &dbasis2};
+      const auto            host   = Kokkos::create_mirror_view(d_db);
+      for (unsigned int d = 0u; d < 3u; ++d)
+        for (unsigned int q = 0u; q < nq; ++q)
+          for (unsigned int k = 0u; k < nmW; ++k)
+            {
+              Packet pkt{};
+              for (unsigned int j = 0u; j < W; ++j)
+                {
+                  const unsigned int i = k * W + j;
+                  pkt.v[j]             = (i < nm) ? (*src[d])[i * nq + q] : T(0);
+                }
+              host((d * nq + q) * nmW + k) = pkt;
+            }
+      Kokkos::deep_copy(d_db, host);
+    }
+
+    std::size_t
+    n_batches() const
+    {
+      return nbatches;
+    }
+
+    // the benchmark's number of teams: one per batch up to 512 batches, then
+    // a team for 16 batches
+    unsigned int
+    default_n_teams() const
+    {
+      constexpr std::size_t minBlocks = 512u;
+      if (nbatches <= minBlocks)
+        return nbatches;
+      const std::size_t amortized = (nbatches + 15u) / 16u;
+      return (amortized > minBlocks) ? amortized : minBlocks;
+    }
+
+    // number of threads per team the kernel requires
+    static constexpr unsigned int
+    team_size()
+    {
+      return one_thread_per_team ? 1u : blockSize;
+    }
+
+    // out = A in on the element-local arrays of TetElementAccess
+    void
+    apply(const View &d_G, const View &d_in, const View &d_out, const unsigned int numBlocks) const
+    {
+      apply(d_G, TetElementAccess<T, nm>{d_in, d_out, nelmt}, numBlocks);
+    }
+
+    // numBlocks teams, each one going through every numBlocks-th batch. Not
+    // fenced.
+    template <typename Access>
+    void
+    apply(const View &d_G, const Access &access, const unsigned int numBlocks) const
+    {
+      const std::size_t nelmt    = this->nelmt;
+      const std::size_t nbatches = this->nbatches;
+      const Stress      stress   = this->stress;
+
+      const Kokkos::View<const Packet *, Kokkos::MemoryTraits<Kokkos::RandomAccess>> d_db_ro(d_db);
+      const Kokkos::View<const T *, Kokkos::MemoryTraits<Kokkos::RandomAccess>>      d_G_ro(d_G);
+
+      const unsigned int nShmemPkts =
+        (useShmemDb ? nDbPkts : 0u) + nInPkts +
+        (one_thread_per_team ? nFluxPPkts + nFluxRPkts + nRedPkts : nStagePkts);
+      const unsigned int shmem_size = nShmemPkts * sizeof(Packet);
+
+      typedef Kokkos::TeamPolicy<>::member_type member_type;
+      Kokkos::TeamPolicy<>                      policy(numBlocks, team_size());
+      // level 0: shared memory on the GPU. The host backends limit it to
+      // 32 KB, there level 1 beyond that
+      const bool on_host =
+        std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+      const int scratch_level =
+        on_host && static_cast<int>(shmem_size + alignof(Packet)) >
+                     Kokkos::TeamPolicy<>::scratch_size_max(0) ?
+          1 :
+          0;
+      policy.set_scratch_size(scratch_level, Kokkos::PerTeam(shmem_size + alignof(Packet)));
+
+      Kokkos::parallel_for(
+        "Benchmark::LinearElasticityTetKernel", policy, KOKKOS_LAMBDA(member_type team) {
+          Packet *s_db = (Packet *)team.team_scratch(scratch_level)
+                           .get_shmem_aligned(shmem_size, alignof(Packet));
+          Packet *s_in = s_db + (useShmemDb ? nDbPkts : 0u);
+          Packet *s_fluxP = s_in + nInPkts;
+          T      *s_fluxR = (T *)(s_fluxP + nFluxPPkts);
+          Packet *s_red   = one_thread_per_team ? s_fluxP + nFluxPPkts + nFluxRPkts : s_fluxP;
+
+          const unsigned int threadIdx  = team.team_rank();
+          const unsigned int teamSize   = team.team_size();
+          const unsigned int leagueSize = team.league_size();
+
+          if (useShmemDb)
+            {
+              for (unsigned int idx = threadIdx; idx < nDbPkts; idx += teamSize)
+                s_db[idx] = d_db_ro(idx);
+            }
+          // the padding of the last packet stays zero
+          if (nm % W != 0u)
+            {
+              const Packet zero{};
+              for (unsigned int idx = threadIdx; idx < nInPkts; idx += teamSize)
+                s_in[idx] = zero;
+            }
+          team.team_barrier();
+
+          for (std::size_t eb = team.league_rank(); eb < nbatches; eb += leagueSize)
+            {
+              const std::size_t  batchOffset = eb * nelmtPerBatch;
+              const std::size_t  remaining   = nelmt - batchOffset;
+              const unsigned int c_nelmt =
+                (nelmtPerBatch < remaining) ? nelmtPerBatch : static_cast<unsigned int>(remaining);
+
+              // Step 1: load, s_in[c][e][k].v[j]
+              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+                {
+                  const unsigned int c   = tid / inStride;
+                  const unsigned int rem = tid % inStride;
+                  const unsigned int e   = rem / nm;
+                  const unsigned int i   = rem % nm;
+                  if (c < ncomp && e < c_nelmt)
+                    s_in[(c * nelmtPerBatch + e) * nmW + i / W].v[i % W] =
+                      access.read(c, batchOffset + e, i);
+                }
+              team.team_barrier();
+
+              // Step 2 & 3: derivatives, chain rule, material law, fluxes
+              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+                {
+                  const unsigned int e = tid / nq;
+                  const unsigned int q = tid % nq;
+                  if (e < c_nelmt)
+                    {
+                      const std::size_t g_base = (batchOffset + e) * 10u * nq + q;
+                      const T           wdetJ  = d_G_ro(g_base);
+                      T                 J[3][3];
+#pragma unroll
+                      for (unsigned int d = 0u; d < 3u; ++d)
+                        {
+#pragma unroll
+                          for (unsigned int a = 0u; a < 3u; ++a)
+                            J[d][a] = d_G_ro(g_base + (1u + 3u * d + a) * nq);
+                        }
+
+                      // du[d][c] = d u_c / d xi_d
+                      T du[3][3] = {};
+#pragma unroll 1
+                      for (unsigned int k = 0u; k < nmW; ++k)
+                        {
+                          const Packet u0 = s_in[(0u * nelmtPerBatch + e) * nmW + k];
+                          const Packet u1 = s_in[(1u * nelmtPerBatch + e) * nmW + k];
+                          const Packet u2 = s_in[(2u * nelmtPerBatch + e) * nmW + k];
+
+#pragma unroll
+                          for (unsigned int d = 0u; d < 3u; ++d)
+                            {
+                              Packet b;
+                              if (useShmemDb)
+                                {
+                                  b = s_db[(d * nq + q) * nmW + k];
+                                }
+                              else
+                                {
+                                  b = d_db_ro((d * nq + q) * nmW + k);
+                                }
+#pragma unroll
+                              for (unsigned int j = 0u; j < W; ++j)
+                                {
+                                  du[d][0] += b.v[j] * u0.v[j];
+                                  du[d][1] += b.v[j] * u1.v[j];
+                                  du[d][2] += b.v[j] * u2.v[j];
+                                }
+                            }
+                        }
+
+                      T grad[3][3];
+#pragma unroll
+                      for (unsigned int c = 0u; c < 3u; ++c)
+                        {
+#pragma unroll
+                          for (unsigned int a = 0u; a < 3u; ++a)
+                            grad[c][a] =
+                              du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                        }
+
+                      T P[3][3];
+                      stress(grad, P);
+
+                      // f[3 c + d] = w det J sum_a P[c][a] d xi_d / d x_a
+                      T f[9];
+#pragma unroll
+                      for (unsigned int c = 0u; c < 3u; ++c)
+                        {
+#pragma unroll
+                          for (unsigned int d = 0u; d < 3u; ++d)
+                            f[3u * c + d] =
+                              wdetJ * (P[c][0] * J[d][0] + P[c][1] * J[d][1] + P[c][2] * J[d][2]);
+                        }
+
+#pragma unroll
+                      for (unsigned int p = 0u; p < nFluxPkts; ++p)
+                        {
+                          Packet pkt;
+#pragma unroll
+                          for (unsigned int j = 0u; j < W; ++j)
+                            pkt.v[j] = f[p * W + j];
+                          s_fluxP[p * fluxStride + tid] = pkt;
+                        }
+                      s_fluxR[tid] = f[8];
+                    }
+                }
+              team.team_barrier();
+
+              // Step 4: integration, the quadrature points split in sqSplit
+              // slices; partial sums acc
+              Packet acc[3];
+              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+                {
+                  const unsigned int qs  = tid / inPktStride;
+                  const unsigned int rem = tid % inPktStride;
+                  const unsigned int e   = rem / nmW;
+                  const unsigned int k   = rem % nmW;
+#pragma unroll
+                  for (unsigned int c = 0u; c < ncomp; ++c)
+                    acc[c] = Packet{};
+
+                  if (qs < sqSplit && e < c_nelmt)
+                    {
+#pragma unroll 1
+                      for (unsigned int q = qs; q < nq; q += sqSplit)
+                        {
+                          const unsigned int fIdx = e * nq + q;
+                          T                  f[9];
+#pragma unroll
+                          for (unsigned int p = 0u; p < nFluxPkts; ++p)
+                            {
+                              const Packet pkt = s_fluxP[p * fluxStride + fIdx];
+#pragma unroll
+                              for (unsigned int j = 0u; j < W; ++j)
+                                f[p * W + j] = pkt.v[j];
+                            }
+                          f[8] = s_fluxR[fIdx];
+
+#pragma unroll
+                          for (unsigned int d = 0u; d < 3u; ++d)
+                            {
+                              Packet b;
+                              if (useShmemDb)
+                                {
+                                  b = s_db[(d * nq + q) * nmW + k];
+                                }
+                              else
+                                {
+                                  b = d_db_ro((d * nq + q) * nmW + k);
+                                }
+#pragma unroll
+                              for (unsigned int j = 0u; j < W; ++j)
+                                {
+                                  acc[0].v[j] += b.v[j] * f[0u + d];
+                                  acc[1].v[j] += b.v[j] * f[3u + d];
+                                  acc[2].v[j] += b.v[j] * f[6u + d];
+                                }
+                            }
+                        }
+
+                      // one thread: s_red has its own memory
+                      if (one_thread_per_team)
+                        {
+                          for (unsigned int c = 0u; c < ncomp; ++c)
+                            s_red[((c * sqSplit + qs) * nelmtPerBatch + e) * nmW + k] = acc[c];
+                        }
+                    }
+                }
+              team.team_barrier();
+
+              // the partial sums overlay the fluxes
+              if (!one_thread_per_team)
+                {
+                  const unsigned int qs  = threadIdx / inPktStride;
+                  const unsigned int rem = threadIdx % inPktStride;
+                  const unsigned int e   = rem / nmW;
+                  const unsigned int k   = rem % nmW;
+                  if (qs < sqSplit && e < c_nelmt)
+                    {
+#pragma unroll
+                      for (unsigned int c = 0u; c < ncomp; ++c)
+                        s_red[((c * sqSplit + qs) * nelmtPerBatch + e) * nmW + k] = acc[c];
+                    }
+                }
+              team.team_barrier();
+
+              // Step 5: sum of the slices, store
+              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+                {
+                  const unsigned int c   = tid / inStride;
+                  const unsigned int rem = tid % inStride;
+                  const unsigned int e   = rem / nm;
+                  const unsigned int i   = rem % nm;
+                  if (c < ncomp && e < c_nelmt)
+                    {
+                      T val = T(0);
+#pragma unroll
+                      for (unsigned int s = 0u; s < sqSplit; ++s)
+                        val +=
+                          s_red[((c * sqSplit + s) * nelmtPerBatch + e) * nmW + i / W].v[i % W];
+                      access.write(c, batchOffset + e, i, val);
+                    }
+                }
+            }
+        });
+    }
+
+  private:
+    const std::size_t nelmt;
+    const std::size_t nbatches;
+
+    Kokkos::View<Packet *> d_db;
+
+    const Stress stress;
+  };
+} // namespace Benchmark
+
+#endif
