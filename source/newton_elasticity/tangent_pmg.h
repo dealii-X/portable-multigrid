@@ -24,6 +24,7 @@
 
 #include "multigrid/portable_polynomial_transfer.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
+#include "solver_timings.h"
 #include "tangent_muelu.h"
 
 DEAL_II_NAMESPACE_OPEN
@@ -286,6 +287,7 @@ TangentPMG<dim, Number, Material>::update(const VectorType &u_fine, const bool r
   const unsigned int n = levels.size();
   for (unsigned int l = n - 1; l-- > 0;)
     {
+      const SolverTimings::Scope timing("update: coarser levels, state + linearize");
       const VectorType &u_above = (l + 1 == n - 1) ? u_fine : levels[l + 1].state;
       Portable::interpolate_state(levels[l + 1].matrix->get_dof_handler(),
                                   u_above,
@@ -302,9 +304,13 @@ TangentPMG<dim, Number, Material>::update(const VectorType &u_fine, const bool r
 
   for (unsigned int l = 0; l < n; ++l)
     {
-      levels[l].matrix->compute_diagonal();
+      {
+        const SolverTimings::Scope timing("update: diagonals");
+        levels[l].matrix->compute_diagonal();
+      }
       if (l == 0)
         continue;
+      const SolverTimings::Scope            timing("update: smoother initialize");
       typename SmootherType::AdditionalData data;
       data.smoothing_range     = 15.;
       data.degree              = smoothing_degree;
@@ -321,6 +327,7 @@ template <int dim, typename Number, typename Material>
 void
 TangentPMG<dim, Number, Material>::vmult(VectorType &dst, const VectorType &src) const
 {
+  const SolverTimings::Scope timing("CG: preconditioner");
   const unsigned int top = levels.size() - 1;
   defect[top]            = src;
   v_cycle(top);
@@ -339,10 +346,12 @@ TangentPMG<dim, Number, Material>::v_cycle(const unsigned int level) const
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
       if (coarse_solver == CoarseSolver::amg_vcycle)
         {
+          const SolverTimings::Scope timing("CG: preconditioner: AMG V-cycle");
           coarse_amg->vmult(solution[0], defect[0]);
           return;
         }
 #endif
+      const SolverTimings::Scope timing("CG: preconditioner: coarse CG");
       SolverControl        control(100000, coarse_tolerance * defect[0].l2_norm());
       SolverCG<VectorType> cg(control);
       solution[0] = 0.;
@@ -359,19 +368,31 @@ TangentPMG<dim, Number, Material>::v_cycle(const unsigned int level) const
       return;
     }
 
-  smoothers[level].vmult(solution[level], defect[level]);
-
-  levels[level].matrix->vmult(t[level], solution[level]);
-  t[level].sadd(-1., 1., defect[level]);
-
-  defect[level - 1] = 0.;
-  levels[level - 1].transfer->restrict_and_add(defect[level - 1], t[level]);
+  {
+    const SolverTimings::Scope timing("CG: preconditioner: smoother");
+    smoothers[level].vmult(solution[level], defect[level]);
+  }
+  {
+    const SolverTimings::Scope timing("CG: preconditioner: level residual");
+    levels[level].matrix->vmult(t[level], solution[level]);
+    t[level].sadd(-1., 1., defect[level]);
+  }
+  {
+    const SolverTimings::Scope timing("CG: preconditioner: transfer");
+    defect[level - 1] = 0.;
+    levels[level - 1].transfer->restrict_and_add(defect[level - 1], t[level]);
+  }
 
   v_cycle(level - 1);
 
-  levels[level - 1].transfer->prolongate_and_add(solution[level], solution[level - 1]);
-
-  smoothers[level].step(solution[level], defect[level]);
+  {
+    const SolverTimings::Scope timing("CG: preconditioner: transfer");
+    levels[level - 1].transfer->prolongate_and_add(solution[level], solution[level - 1]);
+  }
+  {
+    const SolverTimings::Scope timing("CG: preconditioner: smoother");
+    smoothers[level].step(solution[level], defect[level]);
+  }
 }
 
 DEAL_II_NAMESPACE_CLOSE

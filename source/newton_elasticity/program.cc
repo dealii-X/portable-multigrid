@@ -62,6 +62,9 @@
 // rebuilds the MueLu hierarchy in every K-th Newton iteration of a load step
 // (default 1; large K: once per load step).
 //
+// At the end the driver prints the wall time and the number of calls of the
+// parts of the solver on rank 0 (solver_timings.h).
+//
 // E.g. with alveolar_hex_small.msh (not in this repository), 55200 hexes of
 // an idealized alveolar (Kelvin foam) geometry in [0, 1]^3:
 //   mpirun -n 8 ./program 1 0 10 0 1e-8 1 --mesh=alveolar_hex_small.msh --stretch=0.1,0,0
@@ -392,7 +395,8 @@ run(const Options &options, const Material &material, const std::string &materia
   // R(u) - load F on the free DoFs; NaN where J <= 0 (Ogden)
   const auto compute_residual = [&](const double load)
   {
-    Timer timer;
+    const SolverTimings::Scope timing("residual + linearize");
+    Timer                      timer;
     fine_level.linearize(residual, u);
     residual.add(-load, force);
     residual.scale(free_mask);
@@ -577,17 +581,37 @@ run(const Options &options, const Material &material, const std::string &materia
               });
           du = 0.;
           Timer timer;
+          // the fine tangent as CG applies it, timed
+          struct TimedTangent
+          {
+            const FineLevel &tangent;
+
+            void
+            vmult(VectorType &dst, const VectorType &src) const
+            {
+              const SolverTimings::Scope timing("CG: tangent, fine level");
+              tangent.vmult(dst, src);
+            }
+          };
+          const TimedTangent timed_tangent{fine_level};
           if (pmg)
             {
-              pmg->update(u, it % options.amg_every == 0);
+              {
+                const SolverTimings::Scope timing("update");
+                pmg->update(u, it % options.amg_every == 0);
+              }
               pmg->n_coarse_iterations = 0;
+              const SolverTimings::Scope timing("CG");
               if (options.flexible_cg)
-                fcg.solve(fine_level, du, residual, *pmg);
+                fcg.solve(timed_tangent, du, residual, *pmg);
               else
-                cg.solve(fine_level, du, residual, *pmg);
+                cg.solve(timed_tangent, du, residual, *pmg);
             }
           else
-            cg.solve(fine_level, du, residual, identity);
+            {
+              const SolverTimings::Scope timing("CG");
+              cg.solve(timed_tangent, du, residual, identity);
+            }
           Kokkos::fence();
           time_cg += timer.wall_time();
 
@@ -636,6 +660,7 @@ run(const Options &options, const Material &material, const std::string &materia
         << "time: residual " << time_residual << " s, CG " << time_cg << " s ("
         << (n_cg_total > 0 ? 1e3 * time_cg / n_cg_total : 0.) << " ms per CG iteration)"
         << std::endl;
+  SolverTimings::print(pcout);
 
   return 0;
 }
