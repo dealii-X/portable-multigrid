@@ -65,6 +65,7 @@
 // needed more than f times the CG iterations per digit of the first solve
 // after the last rebuild (e.g. 1.3); solves over less than 3 digits do not
 // count. --amg-timers prints MueLu's own timers of the setup at the end.
+// --device-memory prints the GPU memory in use after the parts of the setup.
 // --amg-deterministic asks MueLu for its deterministic aggregation.
 // --amg-eig-iterations=N sets the power iterations of MueLu's eigenvalue
 // estimates (default 30; with MueLu's own 10, N = 0, some hierarchies come
@@ -118,6 +119,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -166,6 +168,7 @@ struct Options
   bool           extrapolate          = false;
   double         amg_adaptive         = 0.;
   bool           amg_timers           = false;
+  bool           device_memory        = false;
   bool           amg_deterministic    = false;
   bool           smoother_eigenvalues = false;
   unsigned int   amg_eig_iterations   = 30;
@@ -201,6 +204,9 @@ run(const Options &options, const Material &material, const std::string &materia
   Timer  total_timer;
   double time_setup = 0.;
 
+  // the parts of the setup, one after the other
+  std::optional<SolverTimings::Scope> setup_timing(std::in_place, "setup"), setup_part;
+
   parallel::distributed::Triangulation<dim> tria(comm);
   BoundingBox<dim>                          box({Point<dim>(), Point<dim>(4., 1., 1.)});
   if (mesh_file.empty())
@@ -208,6 +214,7 @@ run(const Options &options, const Material &material, const std::string &materia
       tria, {4, 1, 1}, Point<dim>(), Point<dim>(4., 1., 1.), /*colorize*/ true);
   else
     {
+      setup_part.emplace("setup: mesh file");
       Triangulation<dim> serial;
       GridIn<dim>        grid_in(serial);
       std::ifstream      in(mesh_file);
@@ -230,10 +237,12 @@ run(const Options &options, const Material &material, const std::string &materia
                     face->set_boundary_id(2 * d + 1);
                 }
             }
+      setup_part.emplace("setup: distributed triangulation");
       tria.copy_triangulation(serial);
     }
   tria.refine_global(n_refinements);
 
+  setup_part.emplace("setup: DoFs and constraints");
   const FESystem<dim> fe(FE_Q<dim>{degree}, dim);
   const MappingQ<dim> mapping(degree);
   DoFHandler<dim>     dof_handler(tria);
@@ -293,9 +302,14 @@ run(const Options &options, const Material &material, const std::string &materia
   IndexSet                  prescribed;
   level_setup(dof_handler, constraints, prescribed);
 
+  SolverTimings::report_memory = options.device_memory;
+  SolverTimings::memory("start");
+  setup_part.emplace("setup: fine level operator");
   FineLevel fine_level(dof_handler, constraints, material, prescribed);
+  SolverTimings::memory("after the fine level operator");
   Operator &op = fine_level.get_operator();
 
+  setup_part.emplace("setup: p-multigrid");
   std::unique_ptr<TangentPMG<dim, Number, Material>> pmg;
   if (options.pmg)
     {
@@ -323,6 +337,8 @@ run(const Options &options, const Material &material, const std::string &materia
             << ", outer " << (options.flexible_cg ? "FCG" : "CG") << std::endl;
     }
 
+  SolverTimings::memory("after the p-multigrid setup");
+  setup_part.emplace("setup: vectors and masks");
   VectorType u, residual, du, force, free_mask, stretch_direction, u_previous, du_step;
   for (VectorType *v :
        {&u, &residual, &du, &force, &free_mask, &stretch_direction, &u_previous, &du_step})
@@ -348,6 +364,7 @@ run(const Options &options, const Material &material, const std::string &materia
   // u_d = d_d (x_d - x_min,d) / L_d: 0 on the symmetry faces, d_d on
   // the stretched ones; prescribing it on the faces only puts the whole
   // increment into the first layer of cells (--no-predictor)
+  setup_part.emplace("setup: stretch field");
   VectorType stretch_increment;
   op.initialize_dof_vector(stretch_increment);
   if (has_stretch)
@@ -376,6 +393,7 @@ run(const Options &options, const Material &material, const std::string &materia
     }
 
   // F = (v, (0, 0, -g)), zero on the constrained DoFs
+  setup_part.emplace("setup: body force");
   {
     LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> force_host(locally_owned_dofs,
                                                                              locally_relevant_dofs,
@@ -562,6 +580,9 @@ run(const Options &options, const Material &material, const std::string &materia
                             now.time_total - step_start.time_total});
   };
 
+  setup_part.reset();
+  setup_timing.reset();
+  SolverTimings::memory("end of the setup");
   time_setup = total_timer.wall_time();
   for (unsigned int step = 1; step <= loads.size(); ++step)
     {
@@ -665,6 +686,8 @@ run(const Options &options, const Material &material, const std::string &materia
                 const SolverTimings::Scope timing("update");
                 pmg->update(u, rebuild_amg);
               }
+              if (n_cg_total == 0)
+                SolverTimings::memory("after the first update of the preconditioner");
               if (rebuild_amg)
                 {
                   amg_reference_rate = 0.;
@@ -715,6 +738,8 @@ run(const Options &options, const Material &material, const std::string &materia
               n_coarse_total += pmg->n_coarse_iterations;
             }
           pcout << std::endl;
+          if (n_cg_total == 0)
+            SolverTimings::memory("after the first linear solve");
           n_cg_total += control.last_step();
           ++n_newton_total;
           previous_norm = residual_norm;
@@ -856,6 +881,8 @@ main(int argc, char *argv[])
         options.amg_adaptive = std::stod(a.substr(15));
       else if (a == "--amg-timers")
         options.amg_timers = true;
+      else if (a == "--device-memory")
+        options.device_memory = true;
       else if (a == "--amg-deterministic")
         options.amg_deterministic = true;
       else if (a.rfind("--amg-eig-iterations=", 0) == 0)
@@ -895,6 +922,7 @@ main(int argc, char *argv[])
                 << " [--cg-monitor=N] [--material=svk|ogden]"
                 << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
+                << " [--device-memory]"
                 << " [--amg-deterministic] [--amg-eig-iterations=N] [--smoother-eigenvalues]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"

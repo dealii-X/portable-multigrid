@@ -2,11 +2,16 @@
 #define newton_elasticity_solver_timings_h
 
 #include <deal.II/base/conditional_ostream.h>
+#include <deal.II/base/mpi.h>
 #include <deal.II/base/timer.h>
 
 #include <Kokkos_Core.hpp>
+#ifdef KOKKOS_ENABLE_CUDA
+#  include <cuda_runtime.h>
+#endif
 
 #include <iomanip>
+#include <iostream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,6 +51,28 @@ public:
     const unsigned int entry;
     dealii::Timer      timer;
   };
+
+  // --device-memory: memory in use on the GPU of this rank, at this point
+  static inline bool report_memory = false;
+
+  static void
+  memory(const char *label)
+  {
+    if (!report_memory)
+      return;
+#ifdef KOKKOS_ENABLE_CUDA
+    Kokkos::fence();
+    size_t free_bytes = 0, total_bytes = 0;
+    cudaMemGetInfo(&free_bytes, &total_bytes);
+    std::cout << "  device memory, rank "
+              << dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) << ": "
+              << std::setprecision(4) << (total_bytes - free_bytes) / 1073741824. << " of "
+              << total_bytes / 1073741824. << " GiB used, " << label << std::setprecision(6)
+              << std::endl;
+#else
+    (void)label;
+#endif
+  }
 
   static void
   print(dealii::ConditionalOStream &out)
