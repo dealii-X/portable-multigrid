@@ -43,6 +43,8 @@ namespace Portable
       Kokkos::View<const unsigned int *, MemorySpace::Default::kokkos_space> dof_indices;
       const number                                                          *src;
       number                                                                *dst;
+      // linearized kernels: the state
+      const number *state = nullptr;
 
       KOKKOS_INLINE_FUNCTION number
       read(const unsigned int c, const std::size_t cell, const unsigned int i) const
@@ -60,6 +62,41 @@ namespace Portable
         const unsigned int dof = dof_indices((3 * cell + c) * nm + i);
         if (dof != numbers::invalid_unsigned_int)
           Kokkos::atomic_add(&dst[dof], value);
+      }
+
+      KOKKOS_INLINE_FUNCTION number
+      read_state(const unsigned int c, const std::size_t cell, const unsigned int i) const
+      {
+        const unsigned int dof = dof_indices((3 * cell + c) * nm + i);
+        return (dof == numbers::invalid_unsigned_int) ? number(0) : state[dof];
+      }
+    };
+
+
+
+    // Material::linearized_stress(grad_u, grad_du) on the arrays of the
+    // kernels for tetrahedra
+    template <typename number, typename Material>
+    struct TetLinearizedStress
+    {
+      Material material;
+
+      DEAL_II_HOST_DEVICE void
+      operator()(const number (&grad_state)[3][3],
+                 const number (&grad)[3][3],
+                 number (&P)[3][3]) const
+      {
+        Tensor<2, 3, number> grad_u, grad_du;
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            {
+              grad_u[i][j]  = grad_state[i][j];
+              grad_du[i][j] = grad[i][j];
+            }
+        const Tensor<2, 3, number> stress = material.linearized_stress(grad_u, grad_du);
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            P[i][j] = stress[i][j];
       }
     };
   } // namespace internal
@@ -92,6 +129,9 @@ namespace Portable
     using Stress     = internal::BenchmarkStress<number, Material>;
     using Kernel =
       Benchmark::TetKernel<layout, number, n_shape_functions, n_q_points, Stress, true>;
+    using LinearizedStress = internal::TetLinearizedStress<number, Material>;
+    using LinearizedKernel = Benchmark::
+      TetKernel<layout, number, n_shape_functions, n_q_points, LinearizedStress, true, true>;
 
     TetElasticityOperator(const DoFHandler<dim>           &dof_handler,
                           const AffineConstraints<number> &constraints,
@@ -104,6 +144,22 @@ namespace Portable
     // dst = (grad v, material.stress(grad u)), dst = u on the constrained DoFs
     void
     vmult(VectorType &dst, const VectorType &u) const;
+
+    // R(u) = vmult(); nothing is stored for the linearized operator
+    void
+    evaluate_residual(VectorType &residual, const VectorType &u) const
+    {
+      vmult(residual, u);
+    }
+
+    // the operator linearized at u: dst = (grad v, P'(grad u) grad src),
+    // grad u recomputed from u, dst = src on the constrained DoFs
+    void
+    vmult_linearized(VectorType &dst, const VectorType &src, const VectorType &u) const;
+
+    // dst = src on the constrained DoFs (public for nvcc: it has a kernel)
+    void
+    copy_constrained_values(VectorType &dst, const VectorType &src) const;
 
     std::size_t
     n_cells() const
@@ -130,7 +186,8 @@ namespace Portable
     // [cell][10]: det J, then d xi_d / d x_e
     Kokkos::View<number *, DeviceSpace> geometry;
 
-    std::unique_ptr<Kernel> kernel;
+    std::unique_ptr<Kernel>           kernel;
+    std::unique_ptr<LinearizedKernel> linearized_kernel;
   };
 
 
@@ -261,6 +318,8 @@ namespace Portable
                                       quadrature.get_weights().end());
     kernel = std::make_unique<Kernel>(
       n_owned_cells, dbasis[0], dbasis[1], dbasis[2], Stress{material}, weights);
+    linearized_kernel = std::make_unique<LinearizedKernel>(
+      n_owned_cells, dbasis[0], dbasis[1], dbasis[2], LinearizedStress{material}, weights);
   }
 
 
@@ -303,14 +362,63 @@ namespace Portable
     dst.compress(VectorOperation::add);
     u.zero_out_ghost_values();
 
+    copy_constrained_values(dst, u);
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::vmult_linearized(
+    VectorType       &dst,
+    const VectorType &src,
+    const VectorType &u) const
+  {
+    dst = 0.;
+    src.update_ghost_values();
+    const bool u_has_ghosts = u.has_ghost_elements();
+    if (!u_has_ghosts)
+      u.update_ghost_values();
+
+    if (n_owned_cells > 0)
+      linearized_kernel->apply(geometry,
+                               internal::TetGlobalAccess<number, n_shape_functions>{
+                                 dof_indices, src.get_values(), dst.get_values(), u.get_values()},
+                               linearized_kernel->default_n_teams());
+    Kokkos::fence();
+
+    dst.compress(VectorOperation::add);
+    src.zero_out_ghost_values();
+    if (!u_has_ghosts)
+      u.zero_out_ghost_values();
+
+    copy_constrained_values(dst, src);
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::copy_constrained_values(
+    VectorType       &dst,
+    const VectorType &src) const
+  {
     const auto    constrained = constrained_dofs;
-    const number *u_values    = u.get_values();
+    const number *src_values  = src.get_values();
     number       *dst_values  = dst.get_values();
     Kokkos::parallel_for(
       "TetElasticityOperator constrained DoFs",
       Kokkos::RangePolicy<DeviceSpace::execution_space>(0, constrained.extent(0)),
       KOKKOS_LAMBDA(const unsigned int i) {
-        dst_values[constrained(i)] = u_values[constrained(i)];
+        dst_values[constrained(i)] = src_values[constrained(i)];
       });
   }
 } // namespace Portable
