@@ -1,0 +1,21 @@
+
+DEAL:0::dim = 2, fe_degree = 1
+DEAL:0::n_dofs = 98
+DEAL:0::interpolate_linear_field: OK
+DEAL:0::dim = 2, fe_degree = 2
+DEAL:0::n_dofs = 338
+DEAL:0::interpolate_linear_field: OK
+DEAL:0::dim = 2, fe_degree = 3
+DEAL:0::n_dofs = 722
+DEAL:0::interpolate_linear_field: OK
+DEAL:0::dim = 3, fe_degree = 1
+DEAL:0::n_dofs = 1029
+DEAL:0::interpolate_linear_field: OK
+DEAL:0::dim = 3, fe_degree = 2
+DEAL:0::n_dofs = 6591
+DEAL:0::interpolate_linear_field: OK
+DEAL:0::dim = 3, fe_degree = 3
+DEAL:0::n_dofs = 20577
+DEAL:0::interpolate_linear_field: OK
+DEAL:0::mesh with manifold: exception thrown
+DEAL:0::mesh with hanging nodes: exception thrown
