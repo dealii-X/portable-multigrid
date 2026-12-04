@@ -66,6 +66,9 @@
 // after the last rebuild (e.g. 1.3); solves over less than 3 digits do not
 // count. --amg-timers prints MueLu's own timers of the setup at the end.
 // --device-memory prints the GPU memory in use after the parts of the setup.
+// --stretch-field=device|host|check: the homogeneous deformation by a kernel
+// on the device (default, for a mesh of multilinear cells), by
+// VectorTools::interpolate() on the host, or both with their difference.
 // --amg-deterministic asks MueLu for its deterministic aggregation.
 // --amg-eig-iterations=N sets the power iterations of MueLu's eigenvalue
 // estimates (default 30; with MueLu's own 10, N = 0, some hierarchies come
@@ -185,6 +188,9 @@ struct Options
   unsigned int             smoother_eig_iterations = 15;
   double                   smoothing_range         = 15.;
   std::vector<std::string> amg_parameters;
+
+  // --stretch-field: device, host or check
+  std::string stretch_field = "device";
 };
 
 
@@ -383,49 +389,68 @@ run(const Options &options, const Material &material, const std::string &materia
   op.initialize_dof_vector(stretch_increment);
   if (has_stretch)
     {
-      LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(locally_owned_dofs,
-                                                                         locally_relevant_dofs,
-                                                                         comm);
-      VectorTools::interpolate(mapping,
-                               dof_handler,
-                               VectorFunctionFromTensorFunctionObject<dim, Number>(
-                                 [&](const Point<dim> &x)
-                                 {
-                                   Tensor<1, dim, Number> value;
-                                   for (unsigned int d = 0; d < dim; ++d)
-                                     value[d] = stretch[d] * (x[d] - box.lower_bound(d)) /
-                                                box.side_length(d);
-                                   return value;
-                                 }),
-                               host);
-      constraints.set_zero(host);
-      LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
-      rw.import_elements(host, VectorOperation::insert);
-      stretch_increment.import_elements(rw, VectorOperation::insert);
+      Tensor<1, dim> slope;
+      for (unsigned int d = 0; d < dim; ++d)
+        slope[d] = stretch[d] / box.side_length(d);
+
+      // --stretch-field=host|check: by VectorTools::interpolate() on the host
+      VectorType from_host;
+      if (options.stretch_field != "device")
+        {
+          LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(locally_owned_dofs,
+                                                                             locally_relevant_dofs,
+                                                                             comm);
+          VectorTools::interpolate(mapping,
+                                   dof_handler,
+                                   VectorFunctionFromTensorFunctionObject<dim, Number>(
+                                     [&](const Point<dim> &x)
+                                     {
+                                       Tensor<1, dim, Number> value;
+                                       for (unsigned int d = 0; d < dim; ++d)
+                                         value[d] = slope[d] * (x[d] - box.lower_bound(d));
+                                       return value;
+                                     }),
+                                   host);
+          constraints.set_zero(host);
+          LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+          rw.import_elements(host, VectorOperation::insert);
+          op.initialize_dof_vector(from_host);
+          from_host.import_elements(rw, VectorOperation::insert);
+        }
+      if (options.stretch_field == "host")
+        stretch_increment = from_host;
+      else
+        op.interpolate_linear_field(stretch_increment, box.get_boundary_points().first, slope);
+      if (options.stretch_field == "check")
+        {
+          from_host.add(-1., stretch_increment);
+          pcout << "stretch field: device - host, max " << from_host.linfty_norm() << " of "
+                << stretch_increment.linfty_norm() << std::endl;
+        }
       if (!options.predictor)
         stretch_increment.scale(stretch_direction);
     }
 
   // F = (v, (0, 0, -g)), zero on the constrained DoFs
   setup_part.emplace("setup: body force");
-  {
-    LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> force_host(locally_owned_dofs,
-                                                                             locally_relevant_dofs,
-                                                                             comm);
-    Vector<Number>                                                body_force(dim);
-    body_force[dim - 1] = -g;
-    VectorTools::create_right_hand_side(mapping,
-                                        dof_handler,
-                                        QGauss<dim>(degree + 1),
-                                        Functions::ConstantFunction<dim, Number>(body_force),
-                                        force_host,
-                                        constraints);
-    force_host.compress(VectorOperation::add);
-    constraints.set_zero(force_host);
-    LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
-    rw.import_elements(force_host, VectorOperation::insert);
-    force.import_elements(rw, VectorOperation::insert);
-  }
+  if (g != 0.)
+    {
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> force_host(
+        locally_owned_dofs, locally_relevant_dofs, comm);
+      Vector<Number> body_force(dim);
+      body_force[dim - 1] = -g;
+      VectorTools::create_right_hand_side(mapping,
+                                          dof_handler,
+                                          QGauss<dim>(degree + 1),
+                                          Functions::ConstantFunction<dim, Number>(body_force),
+                                          force_host,
+                                          constraints);
+      force_host.compress(VectorOperation::add);
+      constraints.set_zero(force_host);
+      LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+      rw.import_elements(force_host, VectorOperation::insert);
+      force.import_elements(rw, VectorOperation::insert);
+    }
   const double force_norm = force.l2_norm();
 
   pcout << "Newton: " << material_description
@@ -863,6 +888,13 @@ main(int argc, char *argv[])
         options.amg_timers = true;
       else if (a == "--device-memory")
         options.device_memory = true;
+      else if (a.rfind("--stretch-field=", 0) == 0)
+        {
+          options.stretch_field = a.substr(16);
+          AssertThrow(options.stretch_field == "device" || options.stretch_field == "host" ||
+                        options.stretch_field == "check",
+                      ExcMessage("--stretch-field: device, host or check"));
+        }
       else if (a == "--amg-deterministic")
         options.amg_deterministic = true;
       else if (a.rfind("--amg-eig-iterations=", 0) == 0)
@@ -908,7 +940,7 @@ main(int argc, char *argv[])
                 << " [--cg-monitor=N] [--material=svk|ogden]"
                 << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
-                << " [--device-memory]"
+                << " [--device-memory] [--stretch-field=device|host|check]"
                 << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
