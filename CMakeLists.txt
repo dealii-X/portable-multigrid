@@ -55,6 +55,7 @@ set(_benchmarks
   elasticity_benchmark_kernel_tet
   elasticity_operator
   elasticity_residual
+  elasticity_residual_tet
   hanging_nodes_comparison
   hanging_nodes_operator
   mg_transfer_comparison
