@@ -32,6 +32,16 @@ namespace Portable
       LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
       const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const = 0;
 
+    // dst = the fine function src interpolated at the nodes of the coarse
+    // space, also on its constrained DoFs: for a state (a linearization
+    // point), where restrict_and_add() is for residuals
+    virtual void
+    interpolate(LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &,
+                const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &) const
+    {
+      AssertThrow(false, ExcNotImplemented());
+    }
+
     // Set up from the two level operators (any LaplaceOperatorBase or
     // SubdomainLaplaceOperatorBase); the transfer loops over the operators'
     // colored cell graphs and indexes vectors with their partitioners.
