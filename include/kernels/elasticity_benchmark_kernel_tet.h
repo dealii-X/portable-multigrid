@@ -32,6 +32,10 @@
 // number of elements for which the stress uses all threads.
 // Stress: stress(grad, P) with grad[i][j] = d u_i / d x_j and P the (first
 // Piola-Kirchhoff) stress tested with grad v, not necessarily symmetric.
+// With linearized = true the kernel applies the derivative of the stress:
+// Access has read_state(c, element, i) for the state u in addition to
+// read() for the direction, the team keeps both in shared memory, and
+// Stress is stress(grad_state, grad, P).
 
 #ifndef kernels_elasticity_benchmark_kernel_tet_h
 #define kernels_elasticity_benchmark_kernel_tet_h
@@ -54,6 +58,8 @@ namespace Benchmark
     Kokkos::View<const T *> in;
     Kokkos::View<T *>       out;
     std::size_t             n_elements;
+    // linearized kernels: the state
+    Kokkos::View<const T *> state = {};
 
     KOKKOS_INLINE_FUNCTION T
     read(const unsigned int c, const std::size_t element, const unsigned int i) const
@@ -68,6 +74,50 @@ namespace Benchmark
           const T            value) const
     {
       out[(c * n_elements + element) * nm + i] = value;
+    }
+
+    KOKKOS_INLINE_FUNCTION T
+    read_state(const unsigned int c, const std::size_t element, const unsigned int i) const
+    {
+      return state[(c * n_elements + element) * nm + i];
+    }
+  };
+
+
+
+  // the calls of the kernels that differ with linearized
+  template <bool linearized>
+  struct TetLinearization
+  {
+    template <typename Stress, typename T>
+    KOKKOS_INLINE_FUNCTION static void
+    stress(const Stress &stress, const T (&grad_state)[3][3], const T (&grad)[3][3], T (&P)[3][3])
+    {
+      if constexpr (linearized)
+        {
+          stress(grad_state, grad, P);
+        }
+      else
+        {
+          stress(grad, P);
+        }
+    }
+
+    template <typename T, typename Access>
+    KOKKOS_INLINE_FUNCTION static T
+    read_state(const Access      &access,
+               const unsigned int c,
+               const std::size_t  element,
+               const unsigned int i)
+    {
+      if constexpr (linearized)
+        {
+          return access.read_state(c, element, i);
+        }
+      else
+        {
+          return T(0);
+        }
     }
   };
 
@@ -85,12 +135,13 @@ namespace Benchmark
 
   // elementsPerBatch of LinearElasticityTetKernel with a thread per
   // (element, quadrature point) for all threads of a team, as far as 32 kB of
-  // shared memory allow
+  // shared memory allow; n_fields = 2 for the linearized kernel
   template <typename T>
   constexpr unsigned int
   tet_packed_elements(const unsigned int nm,
                       const unsigned int nq,
-                      const unsigned int blockSize = 256u)
+                      const unsigned int blockSize = 256u,
+                      const unsigned int n_fields  = 1u)
   {
     const unsigned int W   = TetPacket<T>::width;
     const unsigned int nmW = (nm + W - 1u) / W;
@@ -98,7 +149,7 @@ namespace Benchmark
     for (; n > 1u; --n)
       {
         const unsigned int split   = (n * nmW < blockSize) ? blockSize / (n * nmW) : 1u;
-        const unsigned int packets = 3u * nq * nmW + 3u * n * nmW + (9u / W) * n * nq +
+        const unsigned int packets = 3u * nq * nmW + 3u * n_fields * n * nmW + (9u / W) * n * nq +
                                      (n * nq + W - 1u) / W + 3u * split * n * nmW;
         if (packets * sizeof(TetPacket<T>) <= 32768u)
           break;
@@ -116,7 +167,8 @@ namespace Benchmark
             typename Stress                     = LinearElasticStress<T>,
             const unsigned int blockSize        = 256u,
             const bool         affine           = false,
-            const unsigned int elementsPerBatch = 0u>
+            const unsigned int elementsPerBatch = 0u,
+            const bool         linearized       = false>
   class LinearElasticityTetKernel
   {
   public:
@@ -152,7 +204,8 @@ namespace Benchmark
 
     // shared memory in packets: the remaining flux as T after the packets of
     // the fluxes; the partial sums overlay the fluxes on the device
-    static constexpr unsigned int nInPkts    = ncomp * inPktStride;
+    static constexpr unsigned int nFieldPkts = ncomp * inPktStride;
+    static constexpr unsigned int nInPkts    = (linearized ? 2u : 1u) * nFieldPkts;
     static constexpr unsigned int nFluxPPkts = nFluxPkts * fluxStride;
     static constexpr unsigned int nFluxRPkts = (fluxStride + W - 1u) / W;
     static constexpr unsigned int nRedPkts   = ncomp * sqSplit * inPktStride;
@@ -243,6 +296,17 @@ namespace Benchmark
       apply(d_G, TetElementAccess<T, nm>{d_in, d_out, nelmt}, numBlocks);
     }
 
+    // linearized: out = A'(state) in
+    void
+    apply(const View        &d_G,
+          const View        &d_in,
+          const View        &d_out,
+          const View        &d_state,
+          const unsigned int numBlocks) const
+    {
+      apply(d_G, TetElementAccess<T, nm>{d_in, d_out, nelmt, d_state}, numBlocks);
+    }
+
     // numBlocks teams, each one going through every numBlocks-th batch. Not
     // fenced.
     template <typename Access>
@@ -281,6 +345,7 @@ namespace Benchmark
           Packet *s_db = (Packet *)team.team_scratch(scratch_level)
                            .get_shmem_aligned(shmem_size, alignof(Packet));
           Packet *s_in = s_db + (useShmemDb ? nDbPkts : 0u);
+          Packet *s_state = s_in + nFieldPkts;
           Packet *s_fluxP = s_in + nInPkts;
           T      *s_fluxR = (T *)(s_fluxP + nFluxPPkts);
           Packet *s_red   = separateRed ? s_fluxP + nFluxPPkts + nFluxRPkts : s_fluxP;
@@ -318,8 +383,18 @@ namespace Benchmark
                   const unsigned int e   = rem / nm;
                   const unsigned int i   = rem % nm;
                   if (c < ncomp && e < c_nelmt)
-                    s_in[(c * nelmtPerBatch + e) * nmW + i / W].v[i % W] =
-                      access.read(c, batchOffset + e, i);
+                    {
+                      s_in[(c * nelmtPerBatch + e) * nmW + i / W].v[i % W] =
+                        access.read(c, batchOffset + e, i);
+                      if (linearized)
+                        {
+                          s_state[(c * nelmtPerBatch + e) * nmW + i / W].v[i % W] =
+                            TetLinearization<linearized>::template read_state<T>(access,
+                                                                                 c,
+                                                                                 batchOffset + e,
+                                                                                 i);
+                        }
+                    }
                 }
               team.team_barrier();
 
@@ -348,8 +423,9 @@ namespace Benchmark
                             J[d][a] = d_G_ro(g_base + (1u + 3u * d + a) * g_stride);
                         }
 
-                      // du[d][c] = d u_c / d xi_d
-                      T du[3][3] = {};
+                      // du[d][c] = d u_c / d xi_d, of the state as well
+                      T du[3][3]       = {};
+                      T du_state[3][3] = {};
 #pragma unroll 1
                       for (unsigned int k = 0u; k < nmW; ++k)
                         {
@@ -376,21 +452,40 @@ namespace Benchmark
                                   du[d][1] += b.v[j] * u1.v[j];
                                   du[d][2] += b.v[j] * u2.v[j];
                                 }
+                              if (linearized)
+                                {
+                                  const Packet s0 = s_state[(0u * nelmtPerBatch + e) * nmW + k];
+                                  const Packet s1 = s_state[(1u * nelmtPerBatch + e) * nmW + k];
+                                  const Packet s2 = s_state[(2u * nelmtPerBatch + e) * nmW + k];
+#pragma unroll
+                                  for (unsigned int j = 0u; j < W; ++j)
+                                    {
+                                      du_state[d][0] += b.v[j] * s0.v[j];
+                                      du_state[d][1] += b.v[j] * s1.v[j];
+                                      du_state[d][2] += b.v[j] * s2.v[j];
+                                    }
+                                }
                             }
                         }
 
                       T grad[3][3];
+                      T grad_state[3][3];
 #pragma unroll
                       for (unsigned int c = 0u; c < 3u; ++c)
                         {
 #pragma unroll
                           for (unsigned int a = 0u; a < 3u; ++a)
-                            grad[c][a] =
-                              du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                            {
+                              grad[c][a] =
+                                du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                              grad_state[c][a] = du_state[0][c] * J[0][a] +
+                                                 du_state[1][c] * J[1][a] +
+                                                 du_state[2][c] * J[2][a];
+                            }
                         }
 
                       T P[3][3];
-                      stress(grad, P);
+                      TetLinearization<linearized>::stress(stress, grad_state, grad, P);
 
                       // f[3 c + d] = w det J sum_a P[c][a] d xi_d / d x_a
                       T f[9];
