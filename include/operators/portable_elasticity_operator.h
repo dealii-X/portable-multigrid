@@ -17,6 +17,7 @@
 #include <deal.II/matrix_free/shape_info.h>
 #include <deal.II/matrix_free/tools.h>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -216,6 +217,12 @@ namespace Portable
     // linearization point stays (line search trials, frozen tangent)
     void
     evaluate_residual(VectorType &residual, const VectorType &u) const;
+
+    // the integrals over the domain of P = material.stress(grad u)
+    // (row-major, dim * dim numbers), of 1 and of det(F), summed over the
+    // ranks: for volume averages such as the macroscopic stress
+    std::array<double, dim * dim + 2>
+    integrate_stress(const VectorType &u) const;
 
     void
     evaluate_residual_fused(VectorType &residual, const VectorType &u) const;
@@ -544,6 +551,47 @@ namespace Portable
                                                                 n_dof_handler,
                                                                 colored_data),
                          apply_kernel);
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  std::array<double, dim * dim + 2>
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::integrate_stress(
+    const VectorType &u) const
+  {
+    using LocalOperator           = LocalElasticityStressSumOperator<dim,
+                                                           fe_degree,
+                                                           n_q_points_1d,
+                                                           number,
+                                                           Material,
+                                                           BatchedFEEvaluation>;
+    constexpr unsigned int n_sums = LocalOperator::n_sums;
+
+    const std::size_t                     n_cells = n_q_points_total / LocalOperator::n_q_points;
+    const typename LocalOperator::SumView sums("ElasticityOperator stress sums", n_cells);
+
+    // the cell loop wants a destination
+    VectorType unused;
+    initialize_dof_vector(unused);
+    Copy::Portable::internal::batched::cell_loop(
+      matrix_free, LocalOperator(material, sums), u, unused, requested_batch_size);
+    Kokkos::fence();
+
+    std::array<double, n_sums> result;
+    for (unsigned int k = 0; k < n_sums; ++k)
+      {
+        double sum = 0.;
+        Kokkos::parallel_reduce(
+          "ElasticityOperator stress sum",
+          Kokkos::RangePolicy<MemorySpace::Default::kokkos_space::execution_space>(0, n_cells),
+          KOKKOS_LAMBDA(const std::size_t cell, double &local) { local += sums(cell, k); },
+          sum);
+        result[k] = sum;
+      }
+    for (double &value : result)
+      value = Utilities::MPI::sum(value, matrix_free.get_dof_handler().get_mpi_communicator());
+    return result;
   }
 
 

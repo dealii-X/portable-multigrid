@@ -507,42 +507,8 @@ run(const Options &options, const Material &material, const std::string &materia
   // alveolar_hex application)
   const auto print_macroscopic = [&](const double load)
   {
-    LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
-    rw.import_elements(u, VectorOperation::insert);
-    LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> u_host(locally_owned_dofs,
-                                                                         locally_relevant_dofs,
-                                                                         comm);
-    u_host.import_elements(rw, VectorOperation::insert);
-    constraints.distribute(u_host);
-    u_host.update_ghost_values();
-
-    const QGauss<dim> quadrature(degree + 1);
-    FEValues<dim>     fe_values(mapping, fe, quadrature, update_gradients | update_JxW_values);
-    const FEValuesExtractors::Vector    displacement(0);
-    std::vector<Tensor<2, dim, Number>> grad_u(quadrature.size());
-
     // P (row-major), reference volume, current volume
-    std::vector<double> sums(dim * dim + 2, 0.);
-    for (const auto &cell : dof_handler.active_cell_iterators())
-      if (cell->is_locally_owned())
-        {
-          fe_values.reinit(cell);
-          fe_values[displacement].get_function_gradients(u_host, grad_u);
-          for (const unsigned int q : fe_values.quadrature_point_indices())
-            {
-              const Tensor<2, dim, Number> P = material.stress(grad_u[q]);
-              Tensor<2, dim, Number>       F = grad_u[q];
-              for (unsigned int d = 0; d < dim; ++d)
-                {
-                  F[d][d] += 1.;
-                  for (unsigned int e = 0; e < dim; ++e)
-                    sums[d * dim + e] += P[d][e] * fe_values.JxW(q);
-                }
-              sums[dim * dim] += fe_values.JxW(q);
-              sums[dim * dim + 1] += determinant(F) * fe_values.JxW(q);
-            }
-        }
-    Utilities::MPI::sum(sums, comm, sums);
+    const auto sums = op.integrate_stress(u);
 
     double box_volume = 1.;
     for (unsigned int d = 0; d < dim; ++d)
