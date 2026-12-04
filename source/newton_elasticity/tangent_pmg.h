@@ -179,6 +179,7 @@ TangentPMG<dim, Number, Material>::TangentPMG(
 {
   add_coarser_levels<fe_degree>(fine.get_dof_handler().get_triangulation());
 
+  auto  timing = std::make_unique<SolverTimings::Scope>("setup: p-multigrid: transfers");
   Level fine_level;
   fine_level.degree      = fe_degree;
   fine_level.constraints = std::make_unique<AffineConstraints<Number>>();
@@ -222,6 +223,7 @@ TangentPMG<dim, Number, Material>::TangentPMG(
         levels[l].matrix->initialize_dof_vector(levels[l].state);
     }
 
+  timing.reset();
   if (coarse_solver != CoarseSolver::cg)
     {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
@@ -333,7 +335,8 @@ TangentPMG<dim, Number, Material>::add_coarser_levels(const Triangulation<dim> &
       using CoarseOperator =
         Portable::ElasticityTangentLevelOperator<dim, coarse_degree, Number, Material>;
 
-      Level level;
+      const SolverTimings::Scope timing("setup: p-multigrid: coarser level operators");
+      Level                      level;
       level.degree      = coarse_degree;
       level.fe          = std::make_unique<FESystem<dim>>(FE_Q<dim>(coarse_degree), dim);
       level.dof_handler = std::make_unique<DoFHandler<dim>>(triangulation);

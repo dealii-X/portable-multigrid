@@ -118,6 +118,7 @@ TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>         
   , locally_owned_dofs(dof_handler.locally_owned_dofs())
   , locally_relevant_dofs(DoFTools::extract_locally_relevant_dofs(dof_handler))
 {
+  auto timing = std::make_unique<SolverTimings::Scope>("setup: p-multigrid: AMG matrix pattern");
   DynamicSparsityPattern dsp(locally_relevant_dofs);
   DoFTools::make_sparsity_pattern(dof_handler, dsp, constraints, false);
   SparsityTools::distribute_sparsity_pattern(dsp, locally_owned_dofs, comm, locally_relevant_dofs);
@@ -137,6 +138,8 @@ TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>         
 
   // not zeroed on constrained DoFs: with a single constrained component per
   // node (symmetry), an aggregate could get a zero null space column
+  timing = nullptr;
+  timing = std::make_unique<SolverTimings::Scope>("setup: p-multigrid: rigid body modes");
   modes = DoFTools::extract_rigid_body_modes(mapping, dof_handler);
 }
 
@@ -194,6 +197,7 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
   matrix.compress(VectorOperation::add);
   t_assemble += timer.wall_time();
   timing.reset();
+  SolverTimings::memory("before the AMG setup");
   timing = std::make_unique<SolverTimings::Scope>("update: AMG setup");
 
   // 3. hierarchy: dim DoFs per node, rigid body modes as near null space
