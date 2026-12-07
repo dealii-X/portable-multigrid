@@ -251,7 +251,8 @@ namespace Portable
     vmult_linearized(VectorType &dst, const VectorType &src, const VectorType &u) const;
 
     // the diagonal of the operator linearized at u (as vmult_linearized()), 1
-    // on the constrained DoFs. One thread per element; with g_j = J^{-T} e_j and
+    // on the constrained DoFs. One thread per element, or per (element,
+    // quadrature point) for data stored in that order; with g_j = J^{-T} e_j and
     // C^c[j][l] = JxW (P'(grad u)(e_c x g_j) g_l)_c at a quadrature point,
     // D_(i,c) = sum_q sum_{j,l} d_j phi_i d_l phi_i C^c[j][l]: 9 evaluations
     // of the tangent per point, as kernels/portable_elasticity_diagonal_kernel.h.
@@ -662,83 +663,206 @@ namespace Portable
     const Kokkos::View<const number *, DeviceSpace> db(shape_gradients);
     const Kokkos::View<const number *, DeviceSpace> weights(quadrature_weights);
 
-    Kokkos::parallel_for(
-      "TetElasticityOperator diagonal",
-      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
-      KOKKOS_LAMBDA(const std::size_t cell) {
-        number r[3][nm];
-        for (unsigned int c = 0; c < 3; ++c)
-          for (unsigned int i = 0; i < nm; ++i)
-            r[c][i] = 0.;
+    // the stored data of the kernels with a thread per (cell, quadrature
+    // point) is ordered [cell][q]
+    constexpr bool per_cell = from_solution || layout == Benchmark::TetLayout::element;
 
-        // J[d][a] = d xi_d / d x_a
-        const number det = G(10 * cell);
-        number       J[3][3];
-        for (unsigned int d = 0; d < 3; ++d)
-          for (unsigned int a = 0; a < 3; ++a)
-            J[d][a] = G(10 * cell + 1 + 3 * d + a);
+    if constexpr (per_cell)
+      {
+          Kokkos::parallel_for(
+            "TetElasticityOperator diagonal",
+            Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
+            KOKKOS_LAMBDA(const std::size_t cell) {
+              number r[3][nm];
+              for (unsigned int c = 0; c < 3; ++c)
+                for (unsigned int i = 0; i < nm; ++i)
+                  r[c][i] = 0.;
 
-        for (unsigned int q = 0; q < nq; ++q)
-          {
-            Tensor<2, dim, number> grad_u;
-            if (from_solution)
-              {
-                // du[d][c] = d u_c / d xi_d
-                number du[3][3] = {};
-                for (unsigned int c = 0; c < 3; ++c)
+              // J[d][a] = d xi_d / d x_a
+              const number det = G(10 * cell);
+              number       J[3][3];
+              for (unsigned int d = 0; d < 3; ++d)
+                for (unsigned int a = 0; a < 3; ++a)
+                  J[d][a] = G(10 * cell + 1 + 3 * d + a);
+
+              for (unsigned int q = 0; q < nq; ++q)
+                {
+                  Tensor<2, dim, number> grad_u;
+                  if (from_solution)
+                    {
+                      // du[d][c] = d u_c / d xi_d
+                      number du[3][3] = {};
+                      for (unsigned int c = 0; c < 3; ++c)
+                        for (unsigned int i = 0; i < nm; ++i)
+                          {
+                            const number u_i = access.read_state(c, cell, i);
+                            for (unsigned int d = 0; d < 3; ++d)
+                              du[d][c] += db((d * nq + q) * nm + i) * u_i;
+                          }
+                      for (unsigned int c = 0; c < 3; ++c)
+                        for (unsigned int a = 0; a < 3; ++a)
+                          grad_u[c][a] = du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                    }
+
+                  // level 0: no component, nothing read
+                  const auto prepared =
+                    PointLinearization::prepare(point_material,
+                                                grad_u,
+                                                stored.get(StoredKernel::point_index(cell, q, n_elements)));
+
+                  // C[c][j][l]
+                  const number JxW = det * weights(q);
+                  number       C[3][3][3];
+                  for (unsigned int c = 0; c < 3; ++c)
+                    for (unsigned int j = 0; j < 3; ++j)
+                      {
+                        Tensor<2, dim, number> direction;
+                        for (unsigned int a = 0; a < 3; ++a)
+                          direction[c][a] = J[j][a];
+                        const Tensor<2, dim, number> dP =
+                          PointLinearization::linearized_stress(point_material, prepared, direction);
+                        for (unsigned int l = 0; l < 3; ++l)
+                          C[c][j][l] =
+                            JxW * (dP[c][0] * J[l][0] + dP[c][1] * J[l][1] + dP[c][2] * J[l][2]);
+                      }
+
                   for (unsigned int i = 0; i < nm; ++i)
                     {
-                      const number u_i = access.read_state(c, cell, i);
+                      number b[3];
                       for (unsigned int d = 0; d < 3; ++d)
-                        du[d][c] += db((d * nq + q) * nm + i) * u_i;
+                        b[d] = db((d * nq + q) * nm + i);
+                      for (unsigned int c = 0; c < 3; ++c)
+                        {
+                          number sum = 0.;
+                          for (unsigned int j = 0; j < 3; ++j)
+                            for (unsigned int l = 0; l < 3; ++l)
+                              sum += b[j] * b[l] * C[c][j][l];
+                          r[c][i] += sum;
+                        }
                     }
-                for (unsigned int c = 0; c < 3; ++c)
-                  for (unsigned int a = 0; a < 3; ++a)
-                    grad_u[c][a] = du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
-              }
-
-            // level 0: no component, nothing read
-            const auto prepared =
-              PointLinearization::prepare(point_material,
-                                          grad_u,
-                                          stored.get(StoredKernel::point_index(cell, q, n_elements)));
-
-            // C[c][j][l]
-            const number JxW = det * weights(q);
-            number       C[3][3][3];
-            for (unsigned int c = 0; c < 3; ++c)
-              for (unsigned int j = 0; j < 3; ++j)
-                {
-                  Tensor<2, dim, number> direction;
-                  for (unsigned int a = 0; a < 3; ++a)
-                    direction[c][a] = J[j][a];
-                  const Tensor<2, dim, number> dP =
-                    PointLinearization::linearized_stress(point_material, prepared, direction);
-                  for (unsigned int l = 0; l < 3; ++l)
-                    C[c][j][l] =
-                      JxW * (dP[c][0] * J[l][0] + dP[c][1] * J[l][1] + dP[c][2] * J[l][2]);
                 }
 
-            for (unsigned int i = 0; i < nm; ++i)
-              {
-                number b[3];
-                for (unsigned int d = 0; d < 3; ++d)
-                  b[d] = db((d * nq + q) * nm + i);
-                for (unsigned int c = 0; c < 3; ++c)
-                  {
-                    number sum = 0.;
-                    for (unsigned int j = 0; j < 3; ++j)
-                      for (unsigned int l = 0; l < 3; ++l)
-                        sum += b[j] * b[l] * C[c][j][l];
-                    r[c][i] += sum;
-                  }
-              }
-          }
+              for (unsigned int c = 0; c < 3; ++c)
+                for (unsigned int i = 0; i < nm; ++i)
+                  access.write(c, cell, i, r[c][i]);
+            });
+      }
+    else if (n_owned_cells > 0)
+      {
+        // A team works on a batch of cells: one thread per (cell, quadrature
+        // point) reads the data and leaves the symmetric part of C^c in
+        // shared memory, 18 numbers per point; then one thread per (cell,
+        // shape function) sums over the points.
+        constexpr unsigned int n_sym      = 18;
+        constexpr unsigned int block_size = 256;
+        static_assert(nq <= block_size && nm <= block_size, "more threads per team needed");
+        constexpr unsigned int by_threads = block_size / (nq > nm ? nq : nm);
+        constexpr unsigned int by_memory  = 32768u / (n_sym * nq * sizeof(number));
+        constexpr unsigned int batch =
+          (by_threads < by_memory) ? by_threads : (by_memory > 0u ? by_memory : 1u);
+        constexpr bool one_thread_per_team =
+          std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
 
-        for (unsigned int c = 0; c < 3; ++c)
-          for (unsigned int i = 0; i < nm; ++i)
-            access.write(c, cell, i, r[c][i]);
-      });
+        const std::size_t  n_batches  = (n_owned_cells + batch - 1) / batch;
+        const std::size_t  amortized  = (n_batches + 15) / 16;
+        const unsigned int n_teams    = (n_batches <= 512) ? n_batches :
+                                                             (amortized > 512 ? amortized : 512);
+        const unsigned int shmem_size = batch * nq * n_sym * sizeof(number);
+
+        using member_type = Kokkos::TeamPolicy<DeviceSpace::execution_space>::member_type;
+        Kokkos::TeamPolicy<DeviceSpace::execution_space> policy(n_teams,
+                                                                one_thread_per_team ? 1 :
+                                                                                      block_size);
+        policy.set_scratch_size(0, Kokkos::PerTeam(shmem_size));
+
+        Kokkos::parallel_for(
+          "TetElasticityOperator diagonal, per point", policy, KOKKOS_LAMBDA(member_type team) {
+            number *S = (number *)team.team_shmem().get_shmem(shmem_size);
+
+            const unsigned int rank        = team.team_rank();
+            const unsigned int team_size   = team.team_size();
+            const unsigned int league_size = team.league_size();
+
+            for (std::size_t b = team.league_rank(); b < n_batches; b += league_size)
+              {
+                const std::size_t  first     = b * batch;
+                const std::size_t  remaining = n_elements - first;
+                const unsigned int n = (batch < remaining) ? batch : (unsigned int)remaining;
+
+                for (unsigned int tid = rank; tid < batch * nq; tid += team_size)
+                  {
+                    const unsigned int e = tid / nq;
+                    const unsigned int q = tid % nq;
+                    if (e < n)
+                      {
+                        const std::size_t cell = first + e;
+
+                        // J[d][a] = d xi_d / d x_a
+                        const number JxW = G(10 * cell) * weights(q);
+                        number       J[3][3];
+                        for (unsigned int d = 0; d < 3; ++d)
+                          for (unsigned int a = 0; a < 3; ++a)
+                            J[d][a] = G(10 * cell + 1 + 3 * d + a);
+
+                        const auto prepared = PointLinearization::prepare(
+                          point_material,
+                          Tensor<2, dim, number>(),
+                          stored.get(StoredKernel::point_index(cell, q, n_elements)));
+
+                        for (unsigned int c = 0; c < 3; ++c)
+                          {
+                            number C[3][3];
+                            for (unsigned int j = 0; j < 3; ++j)
+                              {
+                                Tensor<2, dim, number> direction;
+                                for (unsigned int a = 0; a < 3; ++a)
+                                  direction[c][a] = J[j][a];
+                                const Tensor<2, dim, number> dP =
+                                  PointLinearization::linearized_stress(point_material,
+                                                                        prepared,
+                                                                        direction);
+                                for (unsigned int l = 0; l < 3; ++l)
+                                  C[j][l] = JxW * (dP[c][0] * J[l][0] + dP[c][1] * J[l][1] +
+                                                   dP[c][2] * J[l][2]);
+                              }
+                            number *s = S + (tid * 3 + c) * 6;
+                            s[0]      = C[0][0];
+                            s[1]      = C[1][1];
+                            s[2]      = C[2][2];
+                            s[3]      = C[0][1] + C[1][0];
+                            s[4]      = C[0][2] + C[2][0];
+                            s[5]      = C[1][2] + C[2][1];
+                          }
+                      }
+                  }
+                team.team_barrier();
+
+                for (unsigned int tid = rank; tid < batch * nm; tid += team_size)
+                  {
+                    const unsigned int e = tid / nm;
+                    const unsigned int i = tid % nm;
+                    if (e < n)
+                      {
+                        number r[3] = {0., 0., 0.};
+                        for (unsigned int q = 0; q < nq; ++q)
+                          {
+                            const number b0 = db((0 * nq + q) * nm + i);
+                            const number b1 = db((1 * nq + q) * nm + i);
+                            const number b2 = db((2 * nq + q) * nm + i);
+                            const number w[6] = {b0 * b0, b1 * b1, b2 * b2, b0 * b1, b0 * b2, b1 * b2};
+                            const number *s   = S + (e * nq + q) * 18;
+                            for (unsigned int c = 0; c < 3; ++c)
+                              for (unsigned int k = 0; k < 6; ++k)
+                                r[c] += w[k] * s[6 * c + k];
+                          }
+                        for (unsigned int c = 0; c < 3; ++c)
+                          access.write(c, first + e, i, r[c]);
+                      }
+                  }
+                team.team_barrier();
+              }
+          });
+      }
     Kokkos::fence();
 
     diagonal.compress(VectorOperation::add);

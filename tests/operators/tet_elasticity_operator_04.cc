@@ -290,5 +290,6 @@ main(int argc, char *argv[])
   test<2, 14, MaterialSvk, TetLayout::packed>("svk", svk, q14);
   test<2, 14, decltype(ogden5), TetLayout::packed>("ogden folded", ogden5, q14);
   test<2, 14, decltype(ogden4), TetLayout::benchmark>("ogden stress coefficients", ogden4, q14);
+  test<1, 6, decltype(ogden5), TetLayout::packed>("ogden folded", ogden5, q6);
   test<3, 35, decltype(ogden5), TetLayout::element>("ogden folded", ogden5, q35);
 }

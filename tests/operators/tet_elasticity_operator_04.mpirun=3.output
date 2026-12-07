@@ -59,6 +59,10 @@ DEAL::ogden stress coefficients, 25 numbers per point, degree = 2, n_q_points = 
 DEAL::residual OK
 DEAL::linearized OK
 DEAL::diagonal OK
+DEAL::ogden folded, 27 numbers per point, degree = 1, n_q_points = 6, layout packed, cells = 135, dofs = 192, constrained = 48
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::diagonal OK
 DEAL::ogden folded, 27 numbers per point, degree = 3, n_q_points = 35, layout element, cells = 135, dofs = 2676, constrained = 300
 DEAL::residual OK
 DEAL::linearized OK
