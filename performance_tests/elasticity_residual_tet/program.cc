@@ -316,7 +316,9 @@ run(const std::string &material_name, const std::size_t target_elements, const i
       dof_handler.distribute_dofs(fe_system);
       AffineConstraints<Number> constraints;
       constraints.close();
-      const Portable::TetElasticityOperator<static_cast<int>(degree), Number, Material, nq, layout>
+      // level 0: nothing stored, grad u recomputed from u
+      using Level0 = Portable::RecomputedLinearization<dim, Number, Material>;
+      const Portable::TetElasticityOperator<static_cast<int>(degree), Number, Level0, nq, layout>
         op(dof_handler, constraints, quadrature, make_material<Material>());
 
       VectorType u, result;
