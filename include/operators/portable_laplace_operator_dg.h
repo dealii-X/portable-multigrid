@@ -46,16 +46,6 @@ namespace Portable
                       const AdditionalData            &additional_data = AdditionalData());
 
     void
-    vmult_new(
-      LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
-      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const
-    {
-      (void)dst;
-      (void)src;
-      DEAL_II_NOT_IMPLEMENTED();
-    }
-
-    void
     reinit(const Mapping<dim>              &mapping,
            const DoFHandler<dim>           &dof_handler,
            const AffineConstraints<Number> &constraints,
