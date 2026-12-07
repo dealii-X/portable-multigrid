@@ -103,6 +103,47 @@ namespace Portable
             P[i][j] = stress[i][j];
       }
     };
+
+
+
+    // The stress with the data of MaterialLinearization per quadrature
+    // point, point = cell * n_q_points + q. linearize = false: the stress at
+    // grad, storing the data; true: the stress linearized at the stored data
+    // in the direction grad.
+    template <typename number, typename Material, bool linearize>
+    struct TetPointStress
+    {
+      using Linearization = MaterialLinearization<3, number, Material>;
+      using StoredData    = QuadraturePointData<number, typename Linearization::Data>;
+
+      Material   material;
+      StoredData stored;
+
+      DEAL_II_HOST_DEVICE void
+      operator()(const std::size_t point, const number (&grad)[3][3], number (&P)[3][3]) const
+      {
+        Tensor<2, 3, number> g;
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            g[i][j] = grad[i][j];
+
+        Tensor<2, 3, number> stress;
+        if constexpr (linearize)
+          {
+            stress = Linearization::linearized_stress(material, stored.get(point), g);
+          }
+        else
+          {
+            typename Linearization::Data data;
+            stress = Linearization::stress(material, g, data);
+            stored.set(point, data);
+          }
+
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            P[i][j] = stress[i][j];
+      }
+    };
   } // namespace internal
 
 

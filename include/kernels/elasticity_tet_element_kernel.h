@@ -286,7 +286,8 @@ namespace Benchmark
                           }
 
                         T P[3][3];
-                        TetLinearization<linearized>::stress(stress, grad_state, grad, P);
+                        TetLinearization<linearized>::stress(
+                          stress, element * nq + q, grad_state, grad, P);
 
                         // f[c][d] = w det J sum_a P[c][a] d xi_d / d x_a
                         T f[3][3];

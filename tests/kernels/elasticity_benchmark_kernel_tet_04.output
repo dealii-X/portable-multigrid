@@ -1,0 +1,109 @@
+
+DEAL::linear, 0 numbers per point, degree = 2, n_q_points = 14, affine, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::linear, 0 numbers per point, degree = 2, n_q_points = 14, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::linear, 0 numbers per point, degree = 2, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::svk, 9 numbers per point, degree = 2, n_q_points = 14, affine, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::svk, 9 numbers per point, degree = 2, n_q_points = 14, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::svk, 9 numbers per point, degree = 2, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden gradient, 9 numbers per point, degree = 2, n_q_points = 14, affine, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden gradient, 9 numbers per point, degree = 2, n_q_points = 14, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden gradient, 9 numbers per point, degree = 2, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden eigenvectors, 15 numbers per point, degree = 2, n_q_points = 14, affine, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden eigenvectors, 15 numbers per point, degree = 2, n_q_points = 14, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden eigenvectors, 15 numbers per point, degree = 2, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stretches, 18 numbers per point, degree = 2, n_q_points = 14, affine, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stretches, 18 numbers per point, degree = 2, n_q_points = 14, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stretches, 18 numbers per point, degree = 2, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stress coefficients, 25 numbers per point, degree = 2, n_q_points = 14, affine, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stress coefficients, 25 numbers per point, degree = 2, n_q_points = 14, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stress coefficients, 25 numbers per point, degree = 2, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden folded, 27 numbers per point, degree = 2, n_q_points = 14, affine, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden folded, 27 numbers per point, degree = 2, n_q_points = 14, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden folded, 27 numbers per point, degree = 2, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stress coefficients, 25 numbers per point, degree = 1, n_q_points = 6, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden folded, 27 numbers per point, degree = 3, n_q_points = 35, affine, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden eigenvectors, 15 numbers per point, degree = 3, n_q_points = 14, affine, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::svk, 9 numbers per point, degree = 2, n_q_points = 14, curved, element
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden folded, 27 numbers per point, degree = 2, n_q_points = 14, curved, packed
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
+DEAL::ogden stretches, 18 numbers per point, degree = 2, n_q_points = 14, curved, benchmark
+DEAL::residual OK
+DEAL::linearized OK
+DEAL::linearized OK
