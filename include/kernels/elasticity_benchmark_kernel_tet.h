@@ -37,8 +37,9 @@
 // read() for the direction, the team keeps both in shared memory, and
 // Stress is stress(grad_state, grad, P).
 // A Stress callable as stress(point, grad, P) gets the index of the
-// quadrature point, point = element * nq + q, for data per point: stored by
-// the residual, read by the operator linearized at it (linearized = false).
+// quadrature point, point_index(element, q, n_elements) = element * nq + q,
+// for data per point: stored by the residual, read by the operator
+// linearized at it (linearized = false).
 
 #ifndef kernels_elasticity_benchmark_kernel_tet_h
 #define kernels_elasticity_benchmark_kernel_tet_h
@@ -303,6 +304,14 @@ namespace Benchmark
       return one_thread_per_team ? 1u : blockSize;
     }
 
+    // the index passed to Stress: consecutive for the threads of the stress,
+    // one per (element, quadrature point)
+    KOKKOS_INLINE_FUNCTION static constexpr std::size_t
+    point_index(const std::size_t element, const unsigned int q, const std::size_t)
+    {
+      return element * nq + q;
+    }
+
     // out = A in on the element-local arrays of TetElementAccess
     void
     apply(const View &d_G, const View &d_in, const View &d_out, const unsigned int numBlocks) const
@@ -500,7 +509,7 @@ namespace Benchmark
 
                       T P[3][3];
                       TetLinearization<linearized>::stress(
-                        stress, (batchOffset + e) * nq + q, grad_state, grad, P);
+                        stress, point_index(batchOffset + e, q, nelmt), grad_state, grad, P);
 
                       // f[3 c + d] = w det J sum_a P[c][a] d xi_d / d x_a
                       T f[9];

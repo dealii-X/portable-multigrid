@@ -107,9 +107,9 @@ namespace Portable
 
 
     // The stress with the data of MaterialLinearization per quadrature
-    // point, point = cell * n_q_points + q. linearize = false: the stress at
-    // grad, storing the data; true: the stress linearized at the stored data
-    // in the direction grad.
+    // point, numbered by the kernel (point_index()). linearize = false: the
+    // stress at grad, storing the data; true: the stress linearized at the
+    // stored data in the direction grad.
     template <typename number, typename Material, bool linearize>
     struct TetPointStress
     {
@@ -657,6 +657,7 @@ namespace Portable
                                                        u.get_values()};
     const Material                                  point_material = material;
     const StoredData                                stored         = linearization_data;
+    const std::size_t                               n_elements     = n_owned_cells;
     const Kokkos::View<const number *, DeviceSpace> G(geometry);
     const Kokkos::View<const number *, DeviceSpace> db(shape_gradients);
     const Kokkos::View<const number *, DeviceSpace> weights(quadrature_weights);
@@ -698,7 +699,9 @@ namespace Portable
 
             // level 0: no component, nothing read
             const auto prepared =
-              PointLinearization::prepare(point_material, grad_u, stored.get(cell * nq + q));
+              PointLinearization::prepare(point_material,
+                                          grad_u,
+                                          stored.get(StoredKernel::point_index(cell, q, n_elements)));
 
             // C[c][j][l]
             const number JxW = det * weights(q);

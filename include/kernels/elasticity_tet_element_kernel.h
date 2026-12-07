@@ -9,7 +9,10 @@
 // elements. On a host backend a team has one thread. With linearized =
 // true (the derivative of the stress at a state, see the benchmark kernel)
 // the values of the state are in shared memory, [value][thread];
-// tet_element_block_size() is the team size for which they fit.
+// tet_element_block_size() is the team size for which they fit. The index
+// of a quadrature point passed to Stress is point_index(element, q,
+// n_elements) = q * n_elements + element, consecutive for the threads of a
+// team at one q.
 
 #ifndef kernels_elasticity_tet_element_kernel_h
 #define kernels_elasticity_tet_element_kernel_h
@@ -127,6 +130,13 @@ namespace Benchmark
     team_size()
     {
       return one_thread_per_team ? 1u : blockSize;
+    }
+
+    // the index passed to Stress
+    KOKKOS_INLINE_FUNCTION static constexpr std::size_t
+    point_index(const std::size_t element, const unsigned int q, const std::size_t n_elements)
+    {
+      return q * n_elements + element;
     }
 
     // out = A in on the element-local arrays of TetElementAccess
@@ -287,7 +297,7 @@ namespace Benchmark
 
                         T P[3][3];
                         TetLinearization<linearized>::stress(
-                          stress, element * nq + q, grad_state, grad, P);
+                          stress, point_index(element, q, nelmt), grad_state, grad, P);
 
                         // f[c][d] = w det J sum_a P[c][a] d xi_d / d x_a
                         T f[3][3];
