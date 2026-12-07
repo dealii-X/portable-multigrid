@@ -5,7 +5,8 @@
 // u the interpolation of a smooth displacement. One rank.
 //
 //   ./program degree [n_elements (default 2^20)] [n_repetitions (default 10)]
-//             [material linear|svk|ogden (default svk)]
+//             [material linear|svk|svk0|ogden|ogden0|ogden2|ogden3|ogden4|ogden5
+//              (default svk)]
 //             [n_q_points (default: the second of the list)]
 //             [geometry affine|points (default affine)]
 //             [layout benchmark|packed|element (default benchmark)]
@@ -22,9 +23,22 @@
 // Timings after one warm-up run. Throughput in element DoFs
 // (3 n_shape_functions per element) and in the DoFs of the mesh.
 //
-// With geometry = affine also Portable::TetElasticityOperator::vmult() on
-// the same mesh: the same kernel on the vectors of the DoFHandler, with
-// gather/scatter, no constrained DoFs, and vmult_linearized() at u.
+//   material:   as performance_tests/elasticity_residual, the name selects
+//               what is stored per quadrature point for the linearized
+//               operator: linear nothing (it never needs it), svk grad u,
+//               ogden grad u, ogden2 .. ogden5 the levels of
+//               Portable::OgdenLinearization (eigenvectors, stretches, stress
+//               coefficients, folded); svk0, ogden0 nothing, grad u
+//               recomputed from u in every application. The kernel alone
+//               does not depend on it.
+//
+// With geometry = affine also Portable::TetElasticityOperator on the same
+// mesh, the kernels on the vectors of the DoFHandler with gather/scatter, no
+// constrained DoFs: vmult() (operator), evaluate_residual_and_linearize()
+// (store), vmult_linearized() at u (linearized) and
+// compute_linearized_diagonal() (diagonal). The materials that store data:
+// only with QGaussSimplex(degree + 1), the default of the operator; geometry
+// = points: only linear, svk, ogden.
 
 #include <deal.II/base/function.h>
 #include <deal.II/base/mpi.h>
@@ -70,12 +84,45 @@ using MaterialLinear = Portable::LinearElasticMaterial<3, Number>;
 using MaterialSvk    = Portable::SaintVenantKirchhoffMaterial<3, Number>;
 using MaterialOgden  = Portable::OgdenMaterial<3, Number>;
 
+template <Portable::OgdenLinearization level>
+using MaterialOgdenLevel =
+  Portable::OgdenMaterial<3, Number, Portable::EigenSolver::closed_form, level>;
+
+// nothing stored
+template <typename Material>
+using Level0 = Portable::RecomputedLinearization<3, Number, Material>;
+
+// the material without its storage level, for the kernel alone
+template <typename Material>
+struct BaseMaterial
+{
+  using type                           = Material;
+  static constexpr bool is_level_0     = false;
+};
+
+template <typename Material>
+struct BaseMaterial<Level0<Material>>
+{
+  using type                       = Material;
+  static constexpr bool is_level_0 = true;
+};
+
+template <Portable::OgdenLinearization level>
+struct BaseMaterial<MaterialOgdenLevel<level>>
+{
+  using type                       = MaterialOgden;
+  static constexpr bool is_level_0 = false;
+};
+
 // as in performance_tests/elasticity_residual
 template <typename Material>
 Material
 make_material()
 {
-  if constexpr (std::is_same_v<Material, MaterialOgden>)
+  using Base = typename BaseMaterial<Material>::type;
+  if constexpr (BaseMaterial<Material>::is_level_0)
+    return Material(make_material<Base>());
+  else if constexpr (std::is_same_v<Base, MaterialOgden>)
     return Material{6.24, 16.714, 935., 4.456, 2.1e4};
   else
     return Material{1.7, 0.6};
@@ -140,7 +187,8 @@ run(const std::string &material_name, const std::size_t target_elements, const i
 {
   constexpr unsigned int dim = 3;
   constexpr unsigned int nm  = (degree + 1) * (degree + 2) * (degree + 3) / 6;
-  using Stress               = Portable::internal::BenchmarkStress<Number, Material>;
+  using KernelMaterial       = typename BaseMaterial<Material>::type;
+  using Stress               = Portable::internal::BenchmarkStress<Number, KernelMaterial>;
   using Kernel               = Benchmark::TetKernel<layout, Number, nm, nq, Stress, affine>;
 
   Timer setup_timer;
@@ -194,7 +242,7 @@ run(const std::string &material_name, const std::size_t target_elements, const i
                       dbasis[0],
                       dbasis[1],
                       dbasis[2],
-                      Stress{make_material<Material>()},
+                      Stress{make_material<KernelMaterial>()},
                       affine ? weights : std::vector<Number>());
   const unsigned int        n_teams = kernel.default_n_teams();
 
@@ -306,7 +354,14 @@ run(const std::string &material_name, const std::size_t target_elements, const i
             << "  check " << std::scientific << std::setprecision(8) << std::sqrt(sum)
             << std::defaultfloat << std::endl;
 
-  if constexpr (affine)
+  using Operator =
+    Portable::TetElasticityOperator<static_cast<int>(degree), Number, Material, nq, layout>;
+  // the materials with stored data only with the default quadrature
+  constexpr bool with_operator =
+    affine && (Operator::n_linearization_components == 0 ||
+               nq == Portable::default_tet_n_q_points<static_cast<int>(degree)>);
+
+  if constexpr (with_operator)
     {
       using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
 
@@ -316,10 +371,7 @@ run(const std::string &material_name, const std::size_t target_elements, const i
       dof_handler.distribute_dofs(fe_system);
       AffineConstraints<Number> constraints;
       constraints.close();
-      // level 0: nothing stored, grad u recomputed from u
-      using Level0 = Portable::RecomputedLinearization<dim, Number, Material>;
-      const Portable::TetElasticityOperator<static_cast<int>(degree), Number, Level0, nq, layout>
-        op(dof_handler, constraints, quadrature, make_material<Material>());
+      Operator op(dof_handler, constraints, quadrature, make_material<Material>());
 
       VectorType u, result;
       op.initialize_dof_vector(u);
@@ -334,50 +386,62 @@ run(const std::string &material_name, const std::size_t target_elements, const i
       }
       const double operator_setup_time = operator_timer.wall_time();
 
-      op.vmult(result, u);
-      Kokkos::fence();
-      std::vector<double> operator_times;
-      for (int r = 0; r < n_repetitions; ++r)
-        {
-          Kokkos::Timer timer;
-          op.vmult(result, u);
-          Kokkos::fence();
-          operator_times.push_back(timer.seconds());
-        }
-      std::sort(operator_times.begin(), operator_times.end());
-      const double o_min    = operator_times.front();
-      const double o_median = operator_times[operator_times.size() / 2];
+      // min and median after one warm-up call
+      const auto time = [&](const auto &function)
+      {
+        function();
+        Kokkos::fence();
+        std::vector<double> t;
+        for (int r = 0; r < n_repetitions; ++r)
+          {
+            Kokkos::Timer timer;
+            function();
+            Kokkos::fence();
+            t.push_back(timer.seconds());
+          }
+        std::sort(t.begin(), t.end());
+        return std::make_pair(t.front(), t[t.size() / 2]);
+      };
+      const auto print = [&](const std::string &name,
+                             const std::pair<double, double> &t,
+                             const double       reference,
+                             const std::string &reference_name)
+      {
+        std::cout << "  " << name << ": time min " << std::setprecision(4) << 1e3 * t.first
+                  << " ms, median " << 1e3 * t.second << " ms" << std::endl
+                  << "  " << name << ": " << 1e-9 * n_mesh_dofs / t.first << " GDoFs/s (mesh), "
+                  << t.first / reference << " x the time of the " << reference_name << std::endl
+                  << "  " << name << ": norm " << std::scientific << std::setprecision(8)
+                  << result.l2_norm() << std::defaultfloat << std::endl;
+      };
 
-      std::cout << "  operator: setup " << std::setprecision(3) << operator_setup_time
-                << " s, time min " << std::setprecision(4) << 1e3 * o_min << " ms, median "
-                << 1e3 * o_median << " ms" << std::endl
-                << "  operator: " << 1e-9 * n_mesh_dofs / o_min << " GDoFs/s (mesh), "
-                << o_min / t_min << " x the time of the kernel" << std::endl
-                << "  operator: norm " << std::scientific << std::setprecision(8)
-                << result.l2_norm() << std::defaultfloat << std::endl;
+      const auto o = time([&]() { op.vmult(result, u); });
+      std::cout << "  operator: setup " << std::setprecision(3) << operator_setup_time << " s"
+                << std::endl;
+      print("operator", o, t_min, "kernel");
+
+      // the residual storing the data; level 0: the residual
+      const auto s = time([&]() { op.evaluate_residual_and_linearize(result, u); });
+      const double stored_bytes = static_cast<double>(Operator::n_linearization_components) *
+                                  sizeof(Number) * nq * nelmt;
+      std::cout << "  store: " << Operator::n_linearization_components
+                << " numbers per point, " << std::setprecision(4) << stored_bytes / n_mesh_dofs
+                << " bytes per mesh DoF, " << 1e-9 * stored_bytes << " GB" << std::endl;
+      print("store", s, o.first, "operator");
 
       // the operator linearized at u, in the direction u
-      op.vmult_linearized(result, u, u);
-      Kokkos::fence();
-      std::vector<double> linearized_times;
-      for (int r = 0; r < n_repetitions; ++r)
-        {
-          Kokkos::Timer timer;
-          op.vmult_linearized(result, u, u);
-          Kokkos::fence();
-          linearized_times.push_back(timer.seconds());
-        }
-      std::sort(linearized_times.begin(), linearized_times.end());
-      const double l_min    = linearized_times.front();
-      const double l_median = linearized_times[linearized_times.size() / 2];
+      const auto l = time([&]() { op.vmult_linearized(result, u, u); });
+      print("linearized", l, o.first, "operator");
 
-      std::cout << "  linearized: time min " << std::setprecision(4) << 1e3 * l_min
-                << " ms, median " << 1e3 * l_median << " ms" << std::endl
-                << "  linearized: " << 1e-9 * n_mesh_dofs / l_min << " GDoFs/s (mesh), "
-                << l_min / o_min << " x the time of the operator" << std::endl
-                << "  linearized: norm " << std::scientific << std::setprecision(8)
-                << result.l2_norm() << std::defaultfloat << std::endl;
+      if constexpr (nq == Portable::default_tet_n_q_points<static_cast<int>(degree)>)
+        {
+          const auto d = time([&]() { op.compute_linearized_diagonal(result, u); });
+          print("diagonal", d, l.first, "linearized operator");
+        }
     }
+  else if (affine)
+    std::cout << "  operator: stored data only with n_q_points = "
+              << Portable::default_tet_n_q_points<static_cast<int>(degree)> << std::endl;
   std::cout << std::endl;
   return 0;
 }
@@ -474,7 +538,7 @@ run_layout(const std::string &material_name,
 
 
 
-template <typename Material>
+template <typename Material, bool with_points = false>
 int
 run_geometry(const std::string &material_name,
              const std::string &geometry,
@@ -486,10 +550,13 @@ run_geometry(const std::string &material_name,
 {
   if (geometry == "affine")
     return run_layout<Material, true>(material_name, layout, degree, nq, n_elements, n_repetitions);
-  if (geometry == "points")
-    return run_layout<Material, false>(
-      material_name, layout, degree, nq, n_elements, n_repetitions);
-  std::cerr << "geometry must be affine or points" << std::endl;
+  if constexpr (with_points)
+    {
+      if (geometry == "points")
+        return run_layout<Material, false>(
+          material_name, layout, degree, nq, n_elements, n_repetitions);
+    }
+  std::cerr << "geometry must be affine or (linear, svk, ogden) points" << std::endl;
   return 1;
 }
 
@@ -505,7 +572,8 @@ main(int argc, char *argv[])
     {
       std::cerr << "usage: " << argv[0]
                 << " degree [n_elements (default 2^20)] [n_repetitions (default 10)]"
-                   " [material linear|svk|ogden (default svk)] [n_q_points]"
+                   " [material linear|svk|svk0|ogden|ogden0|ogden2..ogden5 (default svk)]"
+                   " [n_q_points]"
                    " [geometry affine|points (default affine)]"
                    " [layout benchmark|packed|element (default benchmark)]"
                 << std::endl;
@@ -520,15 +588,35 @@ main(int argc, char *argv[])
   const std::string  geometry      = (argc > 6) ? argv[6] : "affine";
   const std::string  layout        = (argc > 7) ? argv[7] : "benchmark";
 
+  using Level = Portable::OgdenLinearization;
+  const auto run = [&](const auto &type, const bool with_points)
+  {
+    using Material = std::decay_t<decltype(*type)>;
+    if (with_points)
+      return run_geometry<Material, true>(
+        material, geometry, layout, degree, nq, n_elements, n_repetitions);
+    return run_geometry<Material, false>(
+      material, geometry, layout, degree, nq, n_elements, n_repetitions);
+  };
   if (material == "linear")
-    return run_geometry<MaterialLinear>(
-      material, geometry, layout, degree, nq, n_elements, n_repetitions);
+    return run(static_cast<MaterialLinear *>(nullptr), true);
   if (material == "svk")
-    return run_geometry<MaterialSvk>(
-      material, geometry, layout, degree, nq, n_elements, n_repetitions);
+    return run(static_cast<MaterialSvk *>(nullptr), true);
+  if (material == "svk0")
+    return run(static_cast<Level0<MaterialSvk> *>(nullptr), false);
   if (material == "ogden")
-    return run_geometry<MaterialOgden>(
-      material, geometry, layout, degree, nq, n_elements, n_repetitions);
-  std::cerr << "material must be linear, svk or ogden" << std::endl;
+    return run(static_cast<MaterialOgden *>(nullptr), true);
+  if (material == "ogden0")
+    return run(static_cast<Level0<MaterialOgden> *>(nullptr), false);
+  if (material == "ogden2")
+    return run(static_cast<MaterialOgdenLevel<Level::eigenvectors> *>(nullptr), false);
+  if (material == "ogden3")
+    return run(static_cast<MaterialOgdenLevel<Level::stretches> *>(nullptr), false);
+  if (material == "ogden4")
+    return run(static_cast<MaterialOgdenLevel<Level::stress_coefficients> *>(nullptr), false);
+  if (material == "ogden5")
+    return run(static_cast<MaterialOgdenLevel<Level::folded> *>(nullptr), false);
+  std::cerr << "material must be linear, svk, svk0, ogden, ogden0 or ogden2 .. ogden5"
+            << std::endl;
   return 1;
 }
