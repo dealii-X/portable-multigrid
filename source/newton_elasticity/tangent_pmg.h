@@ -8,6 +8,8 @@
 // diagonal, and on degree 1 CG with the inverse diagonal to a relative
 // tolerance or MueLu AMG (tangent_muelu.h). The prescribed DoFs are
 // homogeneous constraints of the transfers and the smoothers.
+// Levels selects the element: HexTangentLevels here, TetTangentLevels
+// (tangent_pmg_tet.h) with the degrees p, p - 1, ..., 1.
 
 #include <deal.II/base/mg_level_object.h>
 
@@ -20,6 +22,7 @@
 
 #include <functional>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "multigrid/portable_polynomial_transfer.h"
@@ -40,7 +43,42 @@ enum class CoarseSolver
 
 
 
+// The levels on hexahedra: FE_Q, degree p -> p / 2
 template <int dim, typename Number, typename Material>
+struct HexTangentLevels
+{
+  template <int fe_degree>
+  using Operator = Portable::ElasticityTangentLevelOperator<dim, fe_degree, Number, Material>;
+
+  template <int p_coarse, int p_fine>
+  using Transfer = Portable::PolynomialTransfer<dim, p_coarse, p_fine, Number>;
+
+  // the degree of a level operator, as a type
+  template <int fe_degree>
+  static std::integral_constant<int, fe_degree>
+  degree_of(const Operator<fe_degree> &);
+
+  static constexpr int
+  coarse_degree(const int fe_degree)
+  {
+    return fe_degree / 2;
+  }
+
+  static std::unique_ptr<FESystem<dim>>
+  make_fe(const unsigned int fe_degree)
+  {
+    return std::make_unique<FESystem<dim>>(FE_Q<dim>(fe_degree), dim);
+  }
+
+  static constexpr bool has_amg = true;
+};
+
+
+
+template <int dim,
+          typename Number,
+          typename Material,
+          typename Levels = HexTangentLevels<dim, Number, Material>>
 class TangentPMG
 {
 public:
@@ -53,8 +91,9 @@ public:
   using LevelSetup =
     std::function<void(const DoFHandler<dim> &, AffineConstraints<Number> &, IndexSet &)>;
 
-  template <int fe_degree>
-  TangentPMG(Portable::ElasticityTangentLevelOperator<dim, fe_degree, Number, Material> &fine,
+  // fine: a Levels::Operator
+  template <typename FineOperator>
+  TangentPMG(FineOperator                    &fine,
              const AffineConstraints<Number> &fine_constraints,
              const IndexSet                  &fine_prescribed,
              const Material                  &material,
@@ -136,12 +175,12 @@ private:
     std::unique_ptr<FESystem<dim>>   fe;
     std::unique_ptr<DoFHandler<dim>> dof_handler;
     // behind pointers: the operators and transfers keep references
-    std::unique_ptr<AffineConstraints<Number>>             constraints;
-    std::unique_ptr<AffineConstraints<Number>>             transfer_constraints;
-    IndexSet                                               prescribed;
-    std::unique_ptr<LevelMatrixType>                       owned_matrix;
-    LevelMatrixType                                       *matrix = nullptr;
-    std::function<void(const VectorType &)>                linearize;
+    std::unique_ptr<AffineConstraints<Number>> constraints;
+    std::unique_ptr<AffineConstraints<Number>> transfer_constraints;
+    IndexSet                                   prescribed;
+    std::unique_ptr<LevelMatrixType>           owned_matrix;
+    LevelMatrixType                           *matrix = nullptr;
+    std::function<void(const VectorType &)>    linearize;
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
     // adds the element matrices of the level to the matrix of the AMG
     std::function<void(const typename TangentMueLu<dim, Number, Material>::CellAccess &)>
@@ -178,23 +217,24 @@ private:
 
 
 
-template <int dim, typename Number, typename Material>
-template <int fe_degree>
-TangentPMG<dim, Number, Material>::TangentPMG(
-  Portable::ElasticityTangentLevelOperator<dim, fe_degree, Number, Material> &fine,
-  const AffineConstraints<Number>                                            &fine_constraints,
-  const IndexSet                                                             &fine_prescribed,
-  const Material                                                             &material,
-  const LevelSetup                                                           &level_setup,
-  const unsigned int                                                          smoothing_degree,
-  const double                                                                coarse_tolerance,
-  const CoarseSolver                                                          coarse_solver)
+template <int dim, typename Number, typename Material, typename Levels>
+template <typename FineOperator>
+TangentPMG<dim, Number, Material, Levels>::TangentPMG(
+  FineOperator                    &fine,
+  const AffineConstraints<Number> &fine_constraints,
+  const IndexSet                  &fine_prescribed,
+  const Material                  &material,
+  const LevelSetup                &level_setup,
+  const unsigned int               smoothing_degree,
+  const double                     coarse_tolerance,
+  const CoarseSolver               coarse_solver)
   : material(material)
   , level_setup(level_setup)
   , smoothing_degree(smoothing_degree)
   , coarse_tolerance(coarse_tolerance)
   , coarse_solver(coarse_solver)
 {
+  constexpr int fe_degree = decltype(Levels::degree_of(fine))::value;
   add_coarser_levels<fe_degree>(fine.get_dof_handler().get_triangulation());
 
   auto  timing = std::make_unique<SolverTimings::Scope>("setup: p-multigrid: transfers");
@@ -205,10 +245,13 @@ TangentPMG<dim, Number, Material>::TangentPMG(
   fine_level.prescribed = fine_prescribed;
   fine_level.matrix     = &fine;
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
-  auto *fine_ptr = &fine;
-  fine_level.assemble_cells =
-    [fine_ptr](const typename TangentMueLu<dim, Number, Material>::CellAccess &access)
-  { fine_ptr->get_operator().add_linearized_matrix(access); };
+  if constexpr (Levels::has_amg)
+    {
+      auto *fine_ptr = &fine;
+      fine_level.assemble_cells =
+        [fine_ptr](const typename TangentMueLu<dim, Number, Material>::CellAccess &access)
+      { fine_ptr->get_operator().add_linearized_matrix(access); };
+    }
 #endif
   levels.push_back(std::move(fine_level));
 
@@ -251,6 +294,7 @@ TangentPMG<dim, Number, Material>::TangentPMG(
   if (coarse_solver != CoarseSolver::cg)
     {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+      AssertThrow(Levels::has_amg, ExcMessage("No AMG coarse solver for these levels."));
       AssertThrow(levels[0].degree == 1,
                   ExcMessage("The AMG coarse solver needs a level of degree 1."));
       coarse_amg =
@@ -268,9 +312,9 @@ TangentPMG<dim, Number, Material>::TangentPMG(
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::set_coarse_timers(const bool timers)
+TangentPMG<dim, Number, Material, Levels>::set_coarse_timers(const bool timers)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   if (coarse_amg)
@@ -282,9 +326,9 @@ TangentPMG<dim, Number, Material>::set_coarse_timers(const bool timers)
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::set_coarse_deterministic(const bool deterministic)
+TangentPMG<dim, Number, Material, Levels>::set_coarse_deterministic(const bool deterministic)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   if (coarse_amg)
@@ -296,9 +340,9 @@ TangentPMG<dim, Number, Material>::set_coarse_deterministic(const bool determini
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::set_coarse_assembly(const std::string &assembly)
+TangentPMG<dim, Number, Material, Levels>::set_coarse_assembly(const std::string &assembly)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   using Assembly = typename TangentMueLu<dim, Number, Material>::Assembly;
@@ -315,9 +359,9 @@ TangentPMG<dim, Number, Material>::set_coarse_assembly(const std::string &assemb
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::set_coarse_eigenvalue_iterations(const unsigned int n)
+TangentPMG<dim, Number, Material, Levels>::set_coarse_eigenvalue_iterations(const unsigned int n)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   if (coarse_amg)
@@ -329,9 +373,10 @@ TangentPMG<dim, Number, Material>::set_coarse_eigenvalue_iterations(const unsign
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::set_coarse_parameters(const std::vector<std::string> &parameters)
+TangentPMG<dim, Number, Material, Levels>::set_coarse_parameters(
+  const std::vector<std::string> &parameters)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   if (coarse_amg)
@@ -343,9 +388,9 @@ TangentPMG<dim, Number, Material>::set_coarse_parameters(const std::vector<std::
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::print_coarse_timers(std::ostream &out)
+TangentPMG<dim, Number, Material, Levels>::print_coarse_timers(std::ostream &out)
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   Teuchos::TimeMonitor::summarize(out);
@@ -356,9 +401,9 @@ TangentPMG<dim, Number, Material>::print_coarse_timers(std::ostream &out)
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 double
-TangentPMG<dim, Number, Material>::coarse_assemble_time() const
+TangentPMG<dim, Number, Material, Levels>::coarse_assemble_time() const
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   if (coarse_amg)
@@ -369,9 +414,9 @@ TangentPMG<dim, Number, Material>::coarse_assemble_time() const
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 double
-TangentPMG<dim, Number, Material>::coarse_setup_time() const
+TangentPMG<dim, Number, Material, Levels>::coarse_setup_time() const
 {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
   if (coarse_amg)
@@ -382,23 +427,23 @@ TangentPMG<dim, Number, Material>::coarse_setup_time() const
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 template <int fe_degree>
 void
-TangentPMG<dim, Number, Material>::add_coarser_levels(const Triangulation<dim> &triangulation)
+TangentPMG<dim, Number, Material, Levels>::add_coarser_levels(
+  const Triangulation<dim> &triangulation)
 {
   if constexpr (fe_degree > 1)
     {
-      constexpr int coarse_degree = fe_degree / 2;
+      constexpr int coarse_degree = Levels::coarse_degree(fe_degree);
       add_coarser_levels<coarse_degree>(triangulation);
 
-      using CoarseOperator =
-        Portable::ElasticityTangentLevelOperator<dim, coarse_degree, Number, Material>;
+      using CoarseOperator = typename Levels::template Operator<coarse_degree>;
 
       const SolverTimings::Scope timing("setup: p-multigrid: coarser level operators");
       Level                      level;
       level.degree      = coarse_degree;
-      level.fe          = std::make_unique<FESystem<dim>>(FE_Q<dim>(coarse_degree), dim);
+      level.fe          = Levels::make_fe(coarse_degree);
       level.dof_handler = std::make_unique<DoFHandler<dim>>(triangulation);
       level.dof_handler->distribute_dofs(*level.fe);
       level.constraints = std::make_unique<AffineConstraints<Number>>();
@@ -411,29 +456,31 @@ TangentPMG<dim, Number, Material>::add_coarser_levels(const Triangulation<dim> &
       CoarseOperator *op_ptr = op.get();
       level.linearize        = [op_ptr](const VectorType &u) { op_ptr->linearize(u); };
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
-      level.assemble_cells =
-        [op_ptr](const typename TangentMueLu<dim, Number, Material>::CellAccess &access)
-      { op_ptr->get_operator().add_linearized_matrix(access); };
+      if constexpr (Levels::has_amg)
+        level.assemble_cells =
+          [op_ptr](const typename TangentMueLu<dim, Number, Material>::CellAccess &access)
+        { op_ptr->get_operator().add_linearized_matrix(access); };
 #endif
-      level.matrix           = op.get();
-      level.owned_matrix     = std::move(op);
+      level.matrix       = op.get();
+      level.owned_matrix = std::move(op);
       level.transfer =
-        std::make_unique<Portable::PolynomialTransfer<dim, coarse_degree, fe_degree, Number>>();
+        std::make_unique<typename Levels::template Transfer<coarse_degree, fe_degree>>();
       levels.push_back(std::move(level));
     }
 }
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::update(const VectorType &u_fine, const bool rebuild_coarse_amg)
+TangentPMG<dim, Number, Material, Levels>::update(const VectorType &u_fine,
+                                                  const bool        rebuild_coarse_amg)
 {
   const unsigned int n = levels.size();
   for (unsigned int l = n - 1; l-- > 0;)
     {
       const SolverTimings::Scope timing("update: coarser levels, state + linearize");
-      const VectorType &u_above = (l + 1 == n - 1) ? u_fine : levels[l + 1].state;
+      const VectorType          &u_above = (l + 1 == n - 1) ? u_fine : levels[l + 1].state;
       levels[l].transfer->interpolate(levels[l].state, u_above);
       levels[l].linearize(levels[l].state);
     }
@@ -470,13 +517,13 @@ TangentPMG<dim, Number, Material>::update(const VectorType &u_fine, const bool r
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::vmult(VectorType &dst, const VectorType &src) const
+TangentPMG<dim, Number, Material, Levels>::vmult(VectorType &dst, const VectorType &src) const
 {
   const SolverTimings::Scope timing("CG: preconditioner");
-  const unsigned int top = levels.size() - 1;
-  defect[top]            = src;
+  const unsigned int         top = levels.size() - 1;
+  defect[top]                    = src;
   v_cycle(top);
   dst = solution[top];
   ++n_vcycles;
@@ -484,9 +531,9 @@ TangentPMG<dim, Number, Material>::vmult(VectorType &dst, const VectorType &src)
 
 
 
-template <int dim, typename Number, typename Material>
+template <int dim, typename Number, typename Material, typename Levels>
 void
-TangentPMG<dim, Number, Material>::v_cycle(const unsigned int level) const
+TangentPMG<dim, Number, Material, Levels>::v_cycle(const unsigned int level) const
 {
   if (level == 0)
     {
@@ -499,8 +546,8 @@ TangentPMG<dim, Number, Material>::v_cycle(const unsigned int level) const
         }
 #endif
       const SolverTimings::Scope timing("CG: preconditioner: coarse CG");
-      SolverControl        control(100000, coarse_tolerance * defect[0].l2_norm());
-      SolverCG<VectorType> cg(control);
+      SolverControl              control(100000, coarse_tolerance * defect[0].l2_norm());
+      SolverCG<VectorType>       cg(control);
       solution[0] = 0.;
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
       if (coarse_solver == CoarseSolver::amg_cg)
