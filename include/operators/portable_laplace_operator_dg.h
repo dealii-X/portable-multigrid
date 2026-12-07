@@ -30,12 +30,20 @@ namespace Portable
                                  LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>>
   {
   public:
+    struct AdditionalData
+    {
+      // All cells are boxes with axis-parallel edges and the mapping is affine
+      // on them: metrics from the cell extents, no FEValues.
+      bool axis_aligned_cells = false;
+    };
+
     LaplaceOperatorDG() = default;
 
     LaplaceOperatorDG(const Mapping<dim>              &mapping,
                       const DoFHandler<dim>           &dof_handler,
                       const AffineConstraints<Number> &constraints,
-                      bool                             overlap_communication_computation);
+                      bool                             overlap_communication_computation,
+                      const AdditionalData            &additional_data = AdditionalData());
 
     void
     vmult_new(
@@ -51,7 +59,8 @@ namespace Portable
     reinit(const Mapping<dim>              &mapping,
            const DoFHandler<dim>           &dof_handler,
            const AffineConstraints<Number> &constraints,
-           bool                             overlap_communication_computation);
+           bool                             overlap_communication_computation,
+           const AdditionalData            &additional_data = AdditionalData());
 
     void
     vmult(
@@ -143,6 +152,8 @@ namespace Portable
 
     std::unique_ptr<QGauss<1>> quadrature_1d;
 
+    bool axis_aligned_cells = false;
+
     internal::MatrixFreeFunctions::UnivariateShapeData<Number> shape_data;
 
     std::shared_ptr<
@@ -184,6 +195,10 @@ namespace Portable
     void
     compute_face_info();
 
+    // |J e_d| of an axis-aligned cell, d = 0..dim-1
+    static Tensor<1, dim>
+    reference_extents(const typename Triangulation<dim>::cell_iterator &cell);
+
     Number
     get_penalty_factor(const double cell_extent_minus, const double cell_extent_plus) const
     {
@@ -196,9 +211,11 @@ namespace Portable
     const Mapping<dim>              &mapping,
     const DoFHandler<dim>           &dof_handler,
     const AffineConstraints<Number> &constraints,
-    bool                             overlap_communication_computation)
+    bool                             overlap_communication_computation,
+    const AdditionalData            &additional_data)
   {
-    this->reinit(mapping, dof_handler, constraints, overlap_communication_computation);
+    this->reinit(
+      mapping, dof_handler, constraints, overlap_communication_computation, additional_data);
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
@@ -207,13 +224,15 @@ namespace Portable
     const Mapping<dim>              &mapping,
     const DoFHandler<dim>           &dof_handler,
     const AffineConstraints<Number> &constraints,
-    bool                             overlap_communication_computation)
+    bool                             overlap_communication_computation,
+    const AdditionalData            &operator_data)
   {
     typename MatrixFree<dim, Number>::AdditionalData additional_data;
 
-    this->constraints = &constraints;
-    this->mapping     = &mapping;
-    this->dof_handler = &dof_handler;
+    this->constraints        = &constraints;
+    this->mapping            = &mapping;
+    this->dof_handler        = &dof_handler;
+    this->axis_aligned_cells = operator_data.axis_aligned_cells;
 
     this->quadrature_1d = std::make_unique<QGauss<1>>(n_q_points_1d);
 
@@ -712,12 +731,27 @@ namespace Portable
           const auto &cell = typename dealii::Triangulation<dim>::active_cell_iterator(
             &triangulation, cell_local_info[cell_id].first, cell_local_info[cell_id].second);
 
-          fe_values.reinit(cell);
+          // axis-aligned: J = P diag(h), J^{-1} J^{-T} = diag(h)^{-2}, JxW = |K| w_q
+          Tensor<2, dim, double> inv_jacobian;
+          double                 cell_measure = 1.;
+          if (axis_aligned_cells)
+            {
+              const Tensor<1, dim> h = reference_extents(cell);
+              for (unsigned int d = 0; d < dim; ++d)
+                {
+                  inv_jacobian[d][d] = 1. / h[d];
+                  cell_measure *= h[d];
+                }
+            }
+          else
+            fe_values.reinit(cell);
 
           for (unsigned int q = 0; q < n_q_points; ++q)
             {
-              const Tensor<2, dim, double> inv_jacobian(fe_values.jacobian(q).covariant_form());
-              const double                 jxw = fe_values.JxW(q);
+              if (!axis_aligned_cells)
+                inv_jacobian = fe_values.jacobian(q).covariant_form();
+              const double jxw =
+                axis_aligned_cells ? cell_measure * quadrature.weight(q) : fe_values.JxW(q);
 
               Number components[symmetric_tensor_dim];
 
@@ -899,6 +933,21 @@ namespace Portable
         return q;
       };
 
+      // axis-aligned: J^{-1} n = +-1/h_a e_a with n the outward normal of face
+      // f, a = f/2, and |F| = prod_{d != a} h_d
+      const auto axis_aligned_face =
+        [](const typename dealii::Triangulation<dim>::cell_iterator &cell, const unsigned int f)
+      {
+        const Tensor<1, dim>   h = reference_extents(cell);
+        Tensor<1, dim, double> jac_x_n;
+        jac_x_n[f / 2]      = (f % 2 == 0 ? -1. : 1.) / h[f / 2];
+        double face_measure = 1.;
+        for (unsigned int d = 0; d < dim; ++d)
+          if (d != f / 2)
+            face_measure *= h[d];
+        return std::make_pair(jac_x_n, face_measure);
+      };
+
       for (unsigned int f = 0; f < n_inner_faces; ++f)
         {
           const unsigned int cell_minus = face_info_cpu[0][f][0];
@@ -920,29 +969,47 @@ namespace Portable
 
             penalty_parameters_inner_face_host(f) = get_penalty_factor(extent1, extent2);
 
-            fe_face_values.reinit(cell_it_minus, f_minus);
-            fe_face_values_neighbor.reinit(cell_it_plus, f_plus);
+            // the plus side uses n_minus = -n_plus
+            Tensor<1, dim, double> jac_x_n_minus, jac_x_n_plus;
+            double                 face_measure = 0.;
+            if (axis_aligned_cells)
+              {
+                std::tie(jac_x_n_minus, face_measure) = axis_aligned_face(cell_it_minus, f_minus);
+                jac_x_n_plus = -axis_aligned_face(cell_it_plus, f_plus).first;
+              }
+            else
+              {
+                fe_face_values.reinit(cell_it_minus, f_minus);
+                fe_face_values_neighbor.reinit(cell_it_plus, f_plus);
+              }
 
             for (unsigned int q = 0; q < n_q_points_face; ++q)
               {
-                const Tensor<1, dim> n_minus = fe_face_values.normal_vector(q);
+                if (!axis_aligned_cells)
+                  {
+                    const Tensor<1, dim> n_minus = fe_face_values.normal_vector(q);
 
-                const Tensor<2, dim, double> inv_jacobian_minus(
-                  fe_face_values.jacobian(q).covariant_form());
+                    const Tensor<2, dim, double> inv_jacobian_minus(
+                      fe_face_values.jacobian(q).covariant_form());
 
-                const Tensor<2, dim, double> inv_jacobian_plus(
-                  fe_face_values_neighbor.jacobian(q).covariant_form());
+                    const Tensor<2, dim, double> inv_jacobian_plus(
+                      fe_face_values_neighbor.jacobian(q).covariant_form());
 
-                // d_n u = grad_xi u . (J^-1 n); inv_jacobian is the covariant form J^-T
-                Tensor<1, dim, double> jac_x_n_minus = n_minus * inv_jacobian_minus;
+                    // d_n u = grad_xi u . (J^-1 n); inv_jacobian is the covariant form J^-T
+                    jac_x_n_minus = n_minus * inv_jacobian_minus;
 
-                Tensor<1, dim, double> jac_x_n_plus = n_minus * inv_jacobian_plus;
+                    jac_x_n_plus = n_minus * inv_jacobian_plus;
+                  }
 
                 const unsigned int q_k = kernel_face_q(f_minus, q);
 
-                jxw_inner_face_host(f * n_q_points_face + q_k, 0) = fe_face_values.JxW(q);
+                jxw_inner_face_host(f * n_q_points_face + q_k, 0) =
+                  axis_aligned_cells ? face_measure * face_quadrature.weight(q) :
+                                       fe_face_values.JxW(q);
 
-                jxw_inner_face_host(f * n_q_points_face + q_k, 1) = fe_face_values_neighbor.JxW(q);
+                jxw_inner_face_host(f * n_q_points_face + q_k, 1) =
+                  axis_aligned_cells ? face_measure * face_quadrature.weight(q) :
+                                       fe_face_values_neighbor.JxW(q);
 
                 for (unsigned int d = 0; d < dim; d++)
                   {
@@ -973,20 +1040,30 @@ namespace Portable
             penalty_parameters_boundary_face_host(f) = get_penalty_factor(extent, extent);
           }
 
-          fe_face_values.reinit(cell_it, face);
+          Tensor<1, dim, double> jac_x_n;
+          double                 face_measure = 0.;
+          if (axis_aligned_cells)
+            std::tie(jac_x_n, face_measure) = axis_aligned_face(cell_it, face);
+          else
+            fe_face_values.reinit(cell_it, face);
 
           for (unsigned int q = 0; q < n_q_points_face; ++q)
             {
-              const Tensor<1, dim> n = fe_face_values.normal_vector(q);
+              if (!axis_aligned_cells)
+                {
+                  const Tensor<1, dim> n = fe_face_values.normal_vector(q);
 
-              const Tensor<2, dim, double> inv_jacobian(
-                fe_face_values.jacobian(q).covariant_form());
+                  const Tensor<2, dim, double> inv_jacobian(
+                    fe_face_values.jacobian(q).covariant_form());
 
-              Tensor<1, dim, double> jac_x_n = n * inv_jacobian; // J^-1 n, see above
+                  jac_x_n = n * inv_jacobian; // J^-1 n, see above
+                }
 
               const unsigned int q_k = kernel_face_q(face, q);
 
-              jxw_boundary_face_host(f * n_q_points_face + q_k) = fe_face_values.JxW(q);
+              jxw_boundary_face_host(f * n_q_points_face + q_k) =
+                axis_aligned_cells ? face_measure * face_quadrature.weight(q) :
+                                     fe_face_values.JxW(q);
 
               for (unsigned int d = 0; d < dim; d++)
                 {
@@ -1005,6 +1082,39 @@ namespace Portable
 
       Kokkos::fence();
     }
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  Tensor<1, dim>
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::reference_extents(
+    const typename Triangulation<dim>::cell_iterator &cell)
+  {
+    Tensor<1, dim> h;
+    for (unsigned int d = 0; d < dim; ++d)
+      h[d] = (cell->vertex(1u << d) - cell->vertex(0)).norm();
+
+#ifdef DEBUG
+    // edges along the axes, vertex v = vertex 0 + the edges of its bits
+    for (unsigned int d = 0; d < dim; ++d)
+      {
+        const Tensor<1, dim> edge      = cell->vertex(1u << d) - cell->vertex(0);
+        unsigned int         n_nonzero = 0;
+        for (unsigned int e = 0; e < dim; ++e)
+          n_nonzero += std::abs(edge[e]) > 1e-12 * h[d];
+        Assert(n_nonzero == 1, ExcMessage("Cell is not axis-aligned."));
+      }
+    for (const unsigned int v : cell->vertex_indices())
+      {
+        Point<dim> p = cell->vertex(0);
+        for (unsigned int d = 0; d < dim; ++d)
+          if (v & (1u << d))
+            p += cell->vertex(1u << d) - cell->vertex(0);
+        Assert(p.distance(cell->vertex(v)) <= 1e-12 * h.norm(),
+               ExcMessage("Cell is not axis-aligned."));
+      }
+#endif
+
+    return h;
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
