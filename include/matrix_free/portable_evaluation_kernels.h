@@ -182,22 +182,22 @@ namespace Custom
                thread_id,
                block_size);
 
-        eval.template values<0, true, false, true>(values, values);
+        eval.template value<0, true, false, true>(values, values);
         if constexpr (dim > 1)
-          eval.template values<1, true, false, true>(values, values);
+          eval.template value<1, true, false, true>(values, values);
         if constexpr (dim > 2)
-          eval.template values<2, true, false, true>(values, values);
+          eval.template value<2, true, false, true>(values, values);
 
         if (evaluation_flag & EvaluationFlags::gradients)
           {
-            eval.template co_gradients<0, true, false, false>(values, gradients);
+            eval.template co_derivative<0, true, false, false>(values, gradients);
             if constexpr (dim > 1)
-              eval.template co_gradients<1, true, false, false>(values,
-                                                                gradients + n_q_points_per_batch);
+              eval.template co_derivative<1, true, false, false>(values,
+                                                                 gradients + n_q_points_per_batch);
             if constexpr (dim > 2)
-              eval.template co_gradients<2, true, false, false>(values,
-                                                                gradients +
-                                                                  2 * n_q_points_per_batch);
+              eval.template co_derivative<2, true, false, false>(values,
+                                                                 gradients +
+                                                                   2 * n_q_points_per_batch);
           }
       }
 
@@ -228,45 +228,45 @@ namespace Custom
             if constexpr (dim == 1)
               {
                 if (integration_flag & EvaluationFlags::values)
-                  eval.template co_gradients<0, false, true, false>(gradients, values);
+                  eval.template co_derivative<0, false, true, false>(gradients, values);
                 else
-                  eval.template co_gradients<0, false, false, false>(gradients, values);
+                  eval.template co_derivative<0, false, false, false>(gradients, values);
               }
             else if constexpr (dim == 2)
               {
                 if (integration_flag & EvaluationFlags::values)
-                  eval.template co_gradients<1, false, true, false>(gradients +
-                                                                      n_q_points_per_batch,
-                                                                    values);
-                else
-                  eval.template co_gradients<1, false, false, false>(gradients +
+                  eval.template co_derivative<1, false, true, false>(gradients +
                                                                        n_q_points_per_batch,
                                                                      values);
-                eval.template co_gradients<0, false, true, false>(gradients, values);
+                else
+                  eval.template co_derivative<1, false, false, false>(gradients +
+                                                                        n_q_points_per_batch,
+                                                                      values);
+                eval.template co_derivative<0, false, true, false>(gradients, values);
               }
             else if constexpr (dim == 3)
               {
                 if (integration_flag & EvaluationFlags::values)
-                  eval.template co_gradients<2, false, true, false>(gradients +
-                                                                      2 * n_q_points_per_batch,
-                                                                    values);
-                else
-                  eval.template co_gradients<2, false, false, false>(gradients +
+                  eval.template co_derivative<2, false, true, false>(gradients +
                                                                        2 * n_q_points_per_batch,
                                                                      values);
-                eval.template co_gradients<1, false, true, false>(gradients + n_q_points_per_batch,
-                                                                  values);
-                eval.template co_gradients<0, false, true, false>(gradients, values);
+                else
+                  eval.template co_derivative<2, false, false, false>(gradients +
+                                                                        2 * n_q_points_per_batch,
+                                                                      values);
+                eval.template co_derivative<1, false, true, false>(gradients + n_q_points_per_batch,
+                                                                   values);
+                eval.template co_derivative<0, false, true, false>(gradients, values);
               }
             else
               Assert(false, ExcMessage("dim must not exceed 3!"));
           }
 
         if constexpr (dim > 2)
-          eval.template values<2, false, false, true>(values, values);
+          eval.template value<2, false, false, true>(values, values);
         if constexpr (dim > 1)
-          eval.template values<1, false, false, true>(values, values);
-        eval.template values<0, false, false, true>(values, values);
+          eval.template value<1, false, false, true>(values, values);
+        eval.template value<0, false, false, true>(values, values);
       }
 
       DEAL_II_HOST_DEVICE void
@@ -291,18 +291,18 @@ namespace Custom
         if constexpr (dim == 1)
           {
             // in and out may alias (callers pass the same buffer)
-            evaluator.template values<0, true, false, true>(in, out);
+            evaluator.template value<0, true, false, true>(in, out);
           }
         else if constexpr (dim == 2)
           {
-            evaluator.template values<0, true, false>(in, scratch);
-            evaluator.template values<1, true, false>(scratch, out);
+            evaluator.template value<0, true, false>(in, scratch);
+            evaluator.template value<1, true, false>(scratch, out);
           }
         else // dim == 3
           {
-            evaluator.template values<0, true, false>(in, scratch);
-            evaluator.template values<1, true, false>(scratch, scratch + n_q_points_per_batch);
-            evaluator.template values<2, true, false>(scratch + n_q_points_per_batch, out);
+            evaluator.template value<0, true, false>(in, scratch);
+            evaluator.template value<1, true, false>(scratch, scratch + n_q_points_per_batch);
+            evaluator.template value<2, true, false>(scratch + n_q_points_per_batch, out);
           }
       }
 
@@ -328,18 +328,18 @@ namespace Custom
         if constexpr (dim == 1)
           {
             // in and out may alias (callers pass the same buffer)
-            evaluator.template values<0, false, false, true>(in, out);
+            evaluator.template value<0, false, false, true>(in, out);
           }
         else if constexpr (dim == 2)
           {
-            evaluator.template values<1, false, false>(in, scratch);
-            evaluator.template values<0, false, false>(scratch, out);
+            evaluator.template value<1, false, false>(in, scratch);
+            evaluator.template value<0, false, false>(scratch, out);
           }
         else // dim == 3
           {
-            evaluator.template values<2, false, false>(in, scratch);
-            evaluator.template values<1, false, false>(scratch, scratch + n_q_points_per_batch);
-            evaluator.template values<0, false, false>(scratch + n_q_points_per_batch, out);
+            evaluator.template value<2, false, false>(in, scratch);
+            evaluator.template value<1, false, false>(scratch, scratch + n_q_points_per_batch);
+            evaluator.template value<0, false, false>(scratch + n_q_points_per_batch, out);
           }
       }
 
