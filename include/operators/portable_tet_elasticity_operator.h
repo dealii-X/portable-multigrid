@@ -25,6 +25,7 @@
 #include <memory>
 #include <vector>
 
+#include "base/portable_operator_info_base.h"
 #include "kernels/elasticity_tet_element_kernel.h"
 #include "operators/portable_elasticity_operator.h"
 
@@ -181,10 +182,11 @@ namespace Portable
             typename Material,
             unsigned int         n_q_points = default_tet_n_q_points<fe_degree>,
             Benchmark::TetLayout layout     = default_tet_layout<fe_degree>>
-  class TetElasticityOperator
+  class TetElasticityOperator : public OperatorInfoBase<3>
   {
   public:
-    static constexpr int          dim = 3;
+    static constexpr int dim = 3;
+    using ColoredGraph       = typename OperatorInfoBase<3>::ColoredGraph;
     static constexpr unsigned int n_shape_functions =
       (fe_degree + 1) * (fe_degree + 2) * (fe_degree + 3) / 6;
 
@@ -269,15 +271,37 @@ namespace Portable
       return n_owned_cells;
     }
 
+    // OperatorInfoBase, for the multigrid transfers
     const std::shared_ptr<const Utilities::MPI::Partitioner> &
-    get_vector_partitioner() const
+    get_vector_partitioner() const override
     {
       return partitioner;
+    }
+
+    const DoFHandler<dim> &
+    get_dof_handler() const override
+    {
+      return *dof_handler;
+    }
+
+    // one color: the locally owned cells in the order of the kernels
+    const ColoredGraph &
+    get_colored_graph() const override
+    {
+      return colored_graph;
+    }
+
+    bool
+    use_overlap_communication_computation() const override
+    {
+      return false;
     }
 
   private:
     using DeviceSpace = MemorySpace::Default::kokkos_space;
 
+    ObserverPointer<const DoFHandler<dim>>             dof_handler;
+    ColoredGraph                                       colored_graph;
     std::size_t                                        n_owned_cells;
     std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
 
@@ -323,7 +347,9 @@ namespace Portable
     const AffineConstraints<number> &constraints,
     const Quadrature<dim>           &quadrature,
     const Material                  &material)
-    : material(material)
+    : dof_handler(&dof_handler)
+    , colored_graph(1)
+    , material(material)
   {
     constexpr unsigned int nm = n_shape_functions;
 
@@ -350,6 +376,7 @@ namespace Portable
           AssertThrow(cell->reference_cell() == ReferenceCells::Tetrahedron, ExcNotImplemented());
           cell->get_dof_indices(indices);
           cell_dofs.push_back(indices);
+          colored_graph[0].push_back(cell);
           for (const auto index : indices)
             if (!locally_owned.is_element(index))
               ghost_indices.push_back(index);
