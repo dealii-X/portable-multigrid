@@ -703,9 +703,9 @@ namespace Portable
 
       Quadrature<dim> quadrature(*quadrature_1d);
       FEValues<dim>   fe_values(*mapping,
-                                dof_handler->get_fe(),
-                                quadrature,
-                                update_gradients | update_JxW_values | update_jacobians);
+                              dof_handler->get_fe(),
+                              quadrature,
+                              update_JxW_values | update_jacobians);
 
       for (unsigned int cell_id = 0; cell_id < this->cell_local_info.size(); ++cell_id)
         {
@@ -838,15 +838,15 @@ namespace Portable
     {
       Quadrature<dim - 1> face_quadrature(*quadrature_1d);
       FEFaceValues<dim>   fe_face_values(*mapping,
-                                         dof_handler->get_fe(),
-                                         face_quadrature,
-                                         update_gradients | update_JxW_values |
-                                           update_normal_vectors | update_jacobians);
+                                       dof_handler->get_fe(),
+                                       face_quadrature,
+                                       update_JxW_values | update_normal_vectors |
+                                         update_jacobians);
       FEFaceValues<dim>   fe_face_values_neighbor(*mapping,
-                                                  dof_handler->get_fe(),
-                                                  face_quadrature,
-                                                  update_gradients | update_JxW_values |
-                                                    update_normal_vectors | update_jacobians);
+                                                dof_handler->get_fe(),
+                                                face_quadrature,
+                                                update_JxW_values | update_normal_vectors |
+                                                  update_jacobians);
 
       const unsigned int n_inner_faces    = face_info_cpu[0].size();
       const unsigned int n_boundary_faces = face_info_cpu[1].size();
