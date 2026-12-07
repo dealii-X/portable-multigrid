@@ -7,16 +7,14 @@
 
 #include <deal.II/fe/mapping.h>
 
-#include <deal.II/matrix_free/tools.h>
-
 #include <memory>
 
 #include "base/portable_laplace_operator_base.h"
+#include "kernels/laplace_dg_diagonal_kernel.h"
 #include "kernels/laplace_dg_kokkos_kernels.h"
 #include "kernels/laplace_dg_kokkos_kernels_abstracted.h"
 #include "kernels/portable_local_laplace_operator.h"
 #include "matrix_free/portable_shape_info.h"
-#include "operators/portable_laplace_operator_quad.h"
 
 
 DEAL_II_NAMESPACE_OPEN
@@ -155,6 +153,8 @@ namespace Portable
     std::vector<std::pair<unsigned int, unsigned int>>                cell_local_info;
     std::vector<std::vector<unsigned int>>                            cell_level_index_map;
     std::array<unsigned int, n_local_dofs>                            lexicographic_numbering;
+    // cell_local_info: locally owned cells first, then the ghost neighbors
+    unsigned int n_owned_cells = 0;
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
       geometric_transformation_symmetric_cell;
 
@@ -626,6 +626,7 @@ namespace Portable
           cell_level_index_map[cell->level()][cell->index()] = counter++;
           cell_local_info.push_back(std::make_pair(cell->level(), cell->index()));
         }
+    n_owned_cells = counter;
 
     for (const auto &cell : triangulation.active_cell_iterators())
       {
@@ -1169,14 +1170,98 @@ namespace Portable
       inverse_diagonal_entries->get_vector();
     initialize_dof_vector(inverse_diagonal);
 
-    internal::LaplaceOperatorQuad<dim, fe_degree, n_q_points_1d, Number> operator_quad;
+    using Kernel   = DGDiagonal::SIPGDiagonalKernel<dim, fe_degree + 1, n_q_points_1d, Number>;
+    using MemSpace = MemorySpace::Default::kokkos_space;
 
-    MatrixFreeTools::compute_diagonal<dim, fe_degree, n_q_points_1d, 1, Number>(
-      matrix_free,
-      inverse_diagonal,
-      operator_quad,
-      EvaluationFlags::gradients,
-      EvaluationFlags::gradients);
+    Kernel kernel;
+
+    {
+      const dealii::internal::MatrixFreeFunctions::ShapeInfo<double> shape_info(
+        *quadrature_1d, dof_handler->get_fe());
+      const auto        &data = shape_info.get_shape_data();
+      const unsigned int n    = fe_degree + 1;
+
+      kernel.tables = Kokkos::View<Number *, MemSpace>("dg_diagonal_tables", 3 * n * n_q_points_1d);
+      kernel.end_values = Kokkos::View<Number *, MemSpace>("dg_diagonal_end_values", 4 * n);
+      auto tables_host  = Kokkos::create_mirror_view(kernel.tables);
+      auto ends_host    = Kokkos::create_mirror_view(kernel.end_values);
+      for (unsigned int i = 0; i < n * n_q_points_1d; ++i)
+        {
+          const double v                         = data.shape_values[i];
+          const double g                         = data.shape_gradients[i];
+          tables_host(i)                         = v * v;
+          tables_host(n * n_q_points_1d + i)     = v * g;
+          tables_host(2 * n * n_q_points_1d + i) = g * g;
+        }
+      for (unsigned int e = 0; e < 2; ++e)
+        for (unsigned int k = 0; k < n; ++k)
+          {
+            ends_host(e * n + k)       = data.shape_data_on_face[e][k];
+            ends_host((2 + e) * n + k) = data.shape_data_on_face[e][n + k];
+          }
+      Kokkos::deep_copy(kernel.tables, tables_host);
+      Kokkos::deep_copy(kernel.end_values, ends_host);
+    }
+
+    // face index and kind per owned cell and face number, only for this call
+    {
+      kernel.cell_face_index =
+        Kokkos::View<unsigned int **, MemSpace>(Kokkos::view_alloc("dg_diagonal_cell_face_index",
+                                                                   Kokkos::WithoutInitializing),
+                                                n_owned_cells,
+                                                2 * dim);
+      kernel.cell_face_kind =
+        Kokkos::View<int **, MemSpace>(Kokkos::view_alloc("dg_diagonal_cell_face_kind",
+                                                          Kokkos::WithoutInitializing),
+                                       n_owned_cells,
+                                       2 * dim);
+      auto index_host = Kokkos::create_mirror_view(kernel.cell_face_index);
+      auto kind_host  = Kokkos::create_mirror_view(kernel.cell_face_kind);
+      Kokkos::deep_copy(kind_host, Kernel::no_face);
+
+      for (unsigned int f = 0; f < face_info_cpu[0].size(); ++f)
+        for (unsigned int side = 0; side < 2; ++side)
+          {
+            const unsigned int cell = face_info_cpu[0][f][side];
+            if (cell < n_owned_cells)
+              {
+                index_host(cell, face_info_cpu[0][f][2 + side]) = f;
+                kind_host(cell, face_info_cpu[0][f][2 + side]) =
+                  (side == 0) ? Kernel::minus_side : Kernel::plus_side;
+              }
+          }
+      // boundary id 0: Dirichlet, else Neumann without face terms (as the vmult)
+      for (unsigned int f = 0; f < face_info_cpu[1].size(); ++f)
+        if (face_info_cpu[1][f][3] == 0)
+          {
+            index_host(face_info_cpu[1][f][0], face_info_cpu[1][f][2]) = f;
+            kind_host(face_info_cpu[1][f][0], face_info_cpu[1][f][2])  = Kernel::dirichlet;
+          }
+      Kokkos::deep_copy(kernel.cell_face_index, index_host);
+      Kokkos::deep_copy(kernel.cell_face_kind, kind_host);
+    }
+
+    kernel.geometry         = geometric_transformation_symmetric_cell;
+    kernel.dof_indices      = dof_indices;
+    kernel.jac_x_n_inner    = jacobians_times_normal_inner_face;
+    kernel.jxw_inner        = jxw_inner_face;
+    kernel.penalty_inner    = penalty_parameters_inner_face;
+    kernel.jac_x_n_boundary = jacobians_times_normal_boundary_face;
+    kernel.jxw_boundary     = jxw_boundary_face;
+    kernel.penalty_boundary = penalty_parameters_boundary_face;
+
+    // 1 on constrained DoFs, which the kernel skips
+    inverse_diagonal = 1.;
+    kernel.diagonal  = Kokkos::View<Number *, MemSpace>(inverse_diagonal.get_values(),
+                                                       inverse_diagonal.locally_owned_size());
+
+    if (n_owned_cells > 0)
+      Kokkos::parallel_for("LaplaceOperatorDG::compute_diagonal",
+                           Kokkos::TeamPolicy<MemSpace::execution_space>(n_owned_cells,
+                                                                         Kokkos::AUTO)
+                             .set_scratch_size(0, Kokkos::PerTeam(Kernel::scratch_size())),
+                           kernel);
+    Kokkos::fence();
 
     Number *raw_diagonal = inverse_diagonal.get_values();
 
