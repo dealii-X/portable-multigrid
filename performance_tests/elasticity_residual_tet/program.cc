@@ -36,7 +36,9 @@
 // mesh, the kernels on the vectors of the DoFHandler with gather/scatter, no
 // constrained DoFs: vmult() (operator), evaluate_residual_and_linearize()
 // (store), vmult_linearized() at u (linearized) and
-// compute_linearized_diagonal() (diagonal). The materials that store data:
+// compute_linearized_diagonal() (diagonal); for linear and degree > 1 also
+// Portable::TetPolynomialTransfer to degree - 1 (interpolate, prolongate,
+// restrict). The materials that store data:
 // only with QGaussSimplex(degree + 1), the default of the operator; geometry
 // = points: only linear, svk, ogden.
 
@@ -70,9 +72,11 @@
 #include <iomanip>
 #include <iostream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "kernels/elasticity_tet_element_kernel.h"
+#include "multigrid/portable_tet_polynomial_transfer.h"
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_tet_elasticity_operator.h"
 
@@ -437,6 +441,61 @@ run(const std::string &material_name, const std::size_t target_elements, const i
         {
           const auto d = time([&]() { op.compute_linearized_diagonal(result, u); });
           print("diagonal", d, l.first, "linearized operator");
+        }
+
+      // the transfer to degree - 1: it does not depend on the material
+      if constexpr (degree > 1 && std::is_same_v<Material, MaterialLinear> &&
+                    nq == Portable::default_tet_n_q_points<static_cast<int>(degree)>)
+        {
+          constexpr int coarse_degree = static_cast<int>(degree) - 1;
+          using CoarseOperator = Portable::TetElasticityOperator<coarse_degree, Number, Material>;
+          using Transfer =
+            Portable::TetPolynomialTransfer<coarse_degree, static_cast<int>(degree), Number>;
+
+          const FESystem<dim> fe_coarse(FE_SimplexP<dim>{coarse_degree}, dim);
+          DoFHandler<dim>     dof_handler_coarse(tria);
+          dof_handler_coarse.distribute_dofs(fe_coarse);
+          const CoarseOperator op_coarse(dof_handler_coarse,
+                                         constraints,
+                                         make_material<Material>());
+
+          Timer    transfer_timer;
+          Transfer transfer;
+          transfer.reinit(op_coarse, op, constraints, constraints);
+          std::cout << "  transfer: degree " << degree << " -> " << coarse_degree << ", setup "
+                    << std::setprecision(3) << transfer_timer.wall_time() << " s, coarse mesh dofs "
+                    << dof_handler_coarse.n_dofs() << std::endl;
+
+          VectorType u_coarse, coarse;
+          op_coarse.initialize_dof_vector(u_coarse);
+          op_coarse.initialize_dof_vector(coarse);
+
+          // the norm of one application to zero
+          const auto print_transfer = [&](const std::string               &name,
+                                          const std::pair<double, double> &t,
+                                          const VectorType                &vec)
+          {
+            std::cout << "  " << name << ": time min " << std::setprecision(4) << 1e3 * t.first
+                      << " ms, median " << 1e3 * t.second << " ms" << std::endl
+                      << "  " << name << ": " << 1e-9 * n_mesh_dofs / t.first
+                      << " GDoFs/s (mesh), " << t.first / l.first
+                      << " x the time of the linearized operator" << std::endl
+                      << "  " << name << ": norm " << std::scientific << std::setprecision(8)
+                      << vec.l2_norm() << std::defaultfloat << std::endl;
+          };
+
+          const auto i = time([&]() { transfer.interpolate(u_coarse, u); });
+          print_transfer("interpolate", i, u_coarse);
+
+          const auto p = time([&]() { transfer.prolongate_and_add(result, u_coarse); });
+          result = 0.;
+          transfer.prolongate_and_add(result, u_coarse);
+          print_transfer("prolongate", p, result);
+
+          const auto r = time([&]() { transfer.restrict_and_add(coarse, u); });
+          coarse = 0.;
+          transfer.restrict_and_add(coarse, u);
+          print_transfer("restrict", r, coarse);
         }
     }
   else if (affine)
