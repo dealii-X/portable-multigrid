@@ -8,12 +8,16 @@
 //             [material linear|svk|ogden (default svk)]
 //             [n_q_points (default: the second of the list)]
 //             [geometry affine|points (default affine)]
+//             [layout benchmark|packed|element (default benchmark)]
 //
 //   n_q_points: 1, 6, 14 for degree 1; 6, 14, 35 for degree 2; 14, 35, 59 for
 //               degree 3 (QGaussSimplex(1 .. 4), QWitherdenVincentSimplex(5)).
 //               The first one is exact for the linear material.
 //   geometry:   affine: det J and the inverse Jacobian once per element;
 //               points: the 10 values per quadrature point of the benchmark
+//   layout:     benchmark: the batches of the benchmark kernel; packed: its
+//               batches with a thread per (element, quadrature point) for
+//               all threads; element: one thread per element
 //
 // Timings after one warm-up run. Throughput in element DoFs
 // (3 n_shape_functions per element) and in the DoFs of the mesh.
@@ -43,7 +47,7 @@
 #include <string>
 #include <vector>
 
-#include "kernels/elasticity_benchmark_kernel_tet.h"
+#include "kernels/elasticity_tet_element_kernel.h"
 #include "operators/portable_elasticity_operator.h"
 
 using namespace dealii;
@@ -99,14 +103,18 @@ make_quadrature(const unsigned int nq)
 
 
 
-template <unsigned int degree, unsigned int nq, typename Material, bool affine>
+template <unsigned int degree,
+          unsigned int nq,
+          typename Material,
+          bool                 affine,
+          Benchmark::TetLayout layout>
 int
 run(const std::string &material_name, const std::size_t target_elements, const int n_repetitions)
 {
   constexpr unsigned int dim = 3;
   constexpr unsigned int nm  = (degree + 1) * (degree + 2) * (degree + 3) / 6;
   using Stress               = Portable::internal::BenchmarkStress<Number, Material>;
-  using Kernel = Benchmark::LinearElasticityTetKernel<Number, nm, nq, Stress, 256, affine>;
+  using Kernel               = Benchmark::TetKernel<layout, Number, nm, nq, Stress, affine>;
 
   Timer setup_timer;
 
@@ -254,9 +262,12 @@ run(const std::string &material_name, const std::size_t target_elements, const i
     (2. * n_element_dofs + static_cast<double>(Kernel::geometry_size()) * nelmt) * sizeof(Number);
 
   std::cout << material_name << " degree=" << degree << " n_q_points=" << nq
-            << " geometry=" << (affine ? "affine" : "points") << " elements=" << nelmt
-            << " elements/batch=" << Kernel::nelmtPerBatch << " teams=" << n_teams
-            << " threads/team=" << Kernel::team_size()
+            << " geometry=" << (affine ? "affine" : "points") << " layout="
+            << (layout == Benchmark::TetLayout::benchmark ?
+                  "benchmark" :
+                  (layout == Benchmark::TetLayout::packed ? "packed" : "element"))
+            << " elements=" << nelmt << " elements/batch=" << Kernel::nelmtPerBatch
+            << " teams=" << n_teams << " threads/team=" << Kernel::team_size()
             << " execution space=" << Kokkos::DefaultExecutionSpace::name() << std::endl
             << "  setup " << std::setprecision(3) << setup_time << " s, mesh dofs " << n_mesh_dofs
             << ", element dofs " << static_cast<std::size_t>(n_element_dofs) << std::endl
@@ -277,7 +288,7 @@ run(const std::string &material_name, const std::size_t target_elements, const i
 template <unsigned int degree, unsigned int nq_0, unsigned int nq_1, unsigned int nq_2>
 struct Points
 {
-  template <typename Material, bool affine>
+  template <typename Material, bool affine, Benchmark::TetLayout layout>
   static int
   run(const std::string &material_name,
       const unsigned int nq,
@@ -286,11 +297,17 @@ struct Points
   {
     const unsigned int n_q_points = (nq == 0) ? nq_1 : nq;
     if (n_q_points == nq_0)
-      return ::run<degree, nq_0, Material, affine>(material_name, n_elements, n_repetitions);
+      return ::run<degree, nq_0, Material, affine, layout>(material_name,
+                                                           n_elements,
+                                                           n_repetitions);
     if (n_q_points == nq_1)
-      return ::run<degree, nq_1, Material, affine>(material_name, n_elements, n_repetitions);
+      return ::run<degree, nq_1, Material, affine, layout>(material_name,
+                                                           n_elements,
+                                                           n_repetitions);
     if (n_q_points == nq_2)
-      return ::run<degree, nq_2, Material, affine>(material_name, n_elements, n_repetitions);
+      return ::run<degree, nq_2, Material, affine, layout>(material_name,
+                                                           n_elements,
+                                                           n_repetitions);
     std::cerr << "n_q_points must be " << nq_0 << ", " << nq_1 << " or " << nq_2 << " for degree "
               << degree << std::endl;
     return 1;
@@ -299,7 +316,7 @@ struct Points
 
 
 
-template <typename Material, bool affine>
+template <typename Material, bool affine, Benchmark::TetLayout layout>
 int
 run_degree(const std::string &material_name,
            const int          degree,
@@ -310,20 +327,20 @@ run_degree(const std::string &material_name,
   switch (degree)
     {
       case 1:
-        return Points<1, 1, 6, 14>::run<Material, affine>(material_name,
-                                                          nq,
-                                                          n_elements,
-                                                          n_repetitions);
+        return Points<1, 1, 6, 14>::run<Material, affine, layout>(material_name,
+                                                                  nq,
+                                                                  n_elements,
+                                                                  n_repetitions);
       case 2:
-        return Points<2, 6, 14, 35>::run<Material, affine>(material_name,
-                                                           nq,
-                                                           n_elements,
-                                                           n_repetitions);
+        return Points<2, 6, 14, 35>::run<Material, affine, layout>(material_name,
+                                                                   nq,
+                                                                   n_elements,
+                                                                   n_repetitions);
       case 3:
-        return Points<3, 14, 35, 59>::run<Material, affine>(material_name,
-                                                            nq,
-                                                            n_elements,
-                                                            n_repetitions);
+        return Points<3, 14, 35, 59>::run<Material, affine, layout>(material_name,
+                                                                    nq,
+                                                                    n_elements,
+                                                                    n_repetitions);
       default:
         std::cerr << "degree must be in [1, 3]" << std::endl;
         return 1;
@@ -332,19 +349,46 @@ run_degree(const std::string &material_name,
 
 
 
+template <typename Material, bool affine>
+int
+run_layout(const std::string &material_name,
+           const std::string &layout,
+           const int          degree,
+           const unsigned int nq,
+           const std::size_t  n_elements,
+           const int          n_repetitions)
+{
+  using Benchmark::TetLayout;
+  if (layout == "benchmark")
+    return run_degree<Material, affine, TetLayout::benchmark>(
+      material_name, degree, nq, n_elements, n_repetitions);
+  if (layout == "packed")
+    return run_degree<Material, affine, TetLayout::packed>(
+      material_name, degree, nq, n_elements, n_repetitions);
+  if (layout == "element")
+    return run_degree<Material, affine, TetLayout::element>(
+      material_name, degree, nq, n_elements, n_repetitions);
+  std::cerr << "layout must be benchmark, packed or element" << std::endl;
+  return 1;
+}
+
+
+
 template <typename Material>
 int
 run_geometry(const std::string &material_name,
              const std::string &geometry,
+             const std::string &layout,
              const int          degree,
              const unsigned int nq,
              const std::size_t  n_elements,
              const int          n_repetitions)
 {
   if (geometry == "affine")
-    return run_degree<Material, true>(material_name, degree, nq, n_elements, n_repetitions);
+    return run_layout<Material, true>(material_name, layout, degree, nq, n_elements, n_repetitions);
   if (geometry == "points")
-    return run_degree<Material, false>(material_name, degree, nq, n_elements, n_repetitions);
+    return run_layout<Material, false>(
+      material_name, layout, degree, nq, n_elements, n_repetitions);
   std::cerr << "geometry must be affine or points" << std::endl;
   return 1;
 }
@@ -363,6 +407,7 @@ main(int argc, char *argv[])
                 << " degree [n_elements (default 2^20)] [n_repetitions (default 10)]"
                    " [material linear|svk|ogden (default svk)] [n_q_points]"
                    " [geometry affine|points (default affine)]"
+                   " [layout benchmark|packed|element (default benchmark)]"
                 << std::endl;
       return 1;
     }
@@ -373,13 +418,17 @@ main(int argc, char *argv[])
   const std::string  material      = (argc > 4) ? argv[4] : "svk";
   const unsigned int nq            = (argc > 5) ? std::atoi(argv[5]) : 0;
   const std::string  geometry      = (argc > 6) ? argv[6] : "affine";
+  const std::string  layout        = (argc > 7) ? argv[7] : "benchmark";
 
   if (material == "linear")
-    return run_geometry<MaterialLinear>(material, geometry, degree, nq, n_elements, n_repetitions);
+    return run_geometry<MaterialLinear>(
+      material, geometry, layout, degree, nq, n_elements, n_repetitions);
   if (material == "svk")
-    return run_geometry<MaterialSvk>(material, geometry, degree, nq, n_elements, n_repetitions);
+    return run_geometry<MaterialSvk>(
+      material, geometry, layout, degree, nq, n_elements, n_repetitions);
   if (material == "ogden")
-    return run_geometry<MaterialOgden>(material, geometry, degree, nq, n_elements, n_repetitions);
+    return run_geometry<MaterialOgden>(
+      material, geometry, layout, degree, nq, n_elements, n_repetitions);
   std::cerr << "material must be linear, svk or ogden" << std::endl;
   return 1;
 }

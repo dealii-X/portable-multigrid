@@ -26,7 +26,10 @@
 // at once: one thread per (component, element, shape function) for the load
 // and the store, per (element, quadrature point) for the stress, and per
 // (slice of the quadrature points, element, packet of shape functions) for
-// the integration.
+// the integration. With elementsPerBatch > 0 a team works on that many
+// elements instead, a thread on several of these items in turn, and the
+// partial sums have their own shared memory; tet_packed_elements() is the
+// number of elements for which the stress uses all threads.
 // Stress: stress(grad, P) with grad[i][j] = d u_i / d x_j and P the (first
 // Piola-Kirchhoff) stress tested with grad v, not necessarily symmetric.
 
@@ -80,12 +83,40 @@ namespace Benchmark
 
 
 
+  // elementsPerBatch of LinearElasticityTetKernel with a thread per
+  // (element, quadrature point) for all threads of a team, as far as 32 kB of
+  // shared memory allow
+  template <typename T>
+  constexpr unsigned int
+  tet_packed_elements(const unsigned int nm,
+                      const unsigned int nq,
+                      const unsigned int blockSize = 256u)
+  {
+    const unsigned int W   = TetPacket<T>::width;
+    const unsigned int nmW = (nm + W - 1u) / W;
+    unsigned int       n   = (blockSize >= nq) ? blockSize / nq : 1u;
+    for (; n > 1u; --n)
+      {
+        const unsigned int split   = (n * nmW < blockSize) ? blockSize / (n * nmW) : 1u;
+        const unsigned int packets = 3u * nq * nmW + 3u * n * nmW + (9u / W) * n * nq +
+                                     (n * nq + W - 1u) / W + 3u * split * n * nmW;
+        if (packets * sizeof(TetPacket<T>) <= 32768u)
+          break;
+      }
+    // not fewer than without elementsPerBatch
+    const unsigned int n_default = blockSize / ((nq > 3u * nm) ? nq : (3u * nm));
+    return (n > n_default) ? n : n_default;
+  }
+
+
+
   template <typename T,
             const unsigned int nm,
             const unsigned int nq,
-            typename Stress              = LinearElasticStress<T>,
-            const unsigned int blockSize = 256u,
-            const bool         affine    = false>
+            typename Stress                     = LinearElasticStress<T>,
+            const unsigned int blockSize        = 256u,
+            const bool         affine           = false,
+            const unsigned int elementsPerBatch = 0u>
   class LinearElasticityTetKernel
   {
   public:
@@ -101,18 +132,23 @@ namespace Benchmark
     static constexpr unsigned int W             = Packet::width;
     static constexpr unsigned int nmW           = (nm + W - 1u) / W;
     static constexpr unsigned int nDbPkts       = 3u * nq * nmW;
-    static constexpr unsigned int nelmtPerBatch = blockSize / ((nq > 3u * nm) ? nq : (3u * nm));
-    static constexpr unsigned int inStride      = nelmtPerBatch * nm;
-    static constexpr unsigned int inPktStride   = nelmtPerBatch * nmW;
-    static constexpr unsigned int fluxStride    = nelmtPerBatch * nq;
-    static constexpr unsigned int nFluxPkts     = 9u / W;
+    static constexpr unsigned int nelmtPerBatch = elementsPerBatch > 0u ?
+                                                    elementsPerBatch :
+                                                    blockSize / ((nq > 3u * nm) ? nq : (3u * nm));
+    // the partial sums of the integration in their own shared memory
+    static constexpr bool         separateRed = one_thread_per_team || elementsPerBatch > 0u;
+    static constexpr unsigned int inStride    = nelmtPerBatch * nm;
+    static constexpr unsigned int inPktStride = nelmtPerBatch * nmW;
+    static constexpr unsigned int fluxStride  = nelmtPerBatch * nq;
+    static constexpr unsigned int nFluxPkts   = 9u / W;
     // slices of the quadrature points in the integration
-    static constexpr unsigned int sqSplit = blockSize / (inPktStride > 0u ? inPktStride : 1u);
+    static constexpr unsigned int sqSplit =
+      (inPktStride > 0u && inPktStride < blockSize) ? blockSize / inPktStride : 1u;
 
     static_assert(sizeof(T) == 4u || sizeof(T) == 8u, "float or double");
     static_assert(blockSize >= 64u && blockSize >= nq && blockSize >= 3u * nm,
                   "blockSize must be at least max(64, nq, 3 * nm).");
-    static_assert(sqSplit >= 1u, "more packets per batch than threads");
+    static_assert(nelmtPerBatch >= 1u, "no element in a batch");
 
     // shared memory in packets: the remaining flux as T after the packets of
     // the fluxes; the partial sums overlay the fluxes on the device
@@ -224,7 +260,7 @@ namespace Benchmark
 
       const unsigned int nShmemPkts =
         (useShmemDb ? nDbPkts : 0u) + nInPkts +
-        (one_thread_per_team ? nFluxPPkts + nFluxRPkts + nRedPkts : nStagePkts);
+        (separateRed ? nFluxPPkts + nFluxRPkts + nRedPkts : nStagePkts);
       const unsigned int shmem_size = nShmemPkts * sizeof(Packet);
 
       typedef Kokkos::TeamPolicy<>::member_type member_type;
@@ -247,7 +283,7 @@ namespace Benchmark
           Packet *s_in = s_db + (useShmemDb ? nDbPkts : 0u);
           Packet *s_fluxP = s_in + nInPkts;
           T      *s_fluxR = (T *)(s_fluxP + nFluxPPkts);
-          Packet *s_red   = one_thread_per_team ? s_fluxP + nFluxPPkts + nFluxRPkts : s_fluxP;
+          Packet *s_red   = separateRed ? s_fluxP + nFluxPPkts + nFluxRPkts : s_fluxP;
 
           const unsigned int threadIdx  = team.team_rank();
           const unsigned int teamSize   = team.team_size();
@@ -275,7 +311,7 @@ namespace Benchmark
                 (nelmtPerBatch < remaining) ? nelmtPerBatch : static_cast<unsigned int>(remaining);
 
               // Step 1: load, s_in[c][e][k].v[j]
-              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+              for (unsigned int tid = threadIdx; tid < ncomp * inStride; tid += teamSize)
                 {
                   const unsigned int c   = tid / inStride;
                   const unsigned int rem = tid % inStride;
@@ -288,7 +324,7 @@ namespace Benchmark
               team.team_barrier();
 
               // Step 2 & 3: derivatives, chain rule, material law, fluxes
-              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+              for (unsigned int tid = threadIdx; tid < fluxStride; tid += teamSize)
                 {
                   const unsigned int e = tid / nq;
                   const unsigned int q = tid % nq;
@@ -384,7 +420,7 @@ namespace Benchmark
               // Step 4: integration, the quadrature points split in sqSplit
               // slices; partial sums acc
               Packet acc[3];
-              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+              for (unsigned int tid = threadIdx; tid < sqSplit * inPktStride; tid += teamSize)
                 {
                   const unsigned int qs  = tid / inPktStride;
                   const unsigned int rem = tid % inPktStride;
@@ -433,8 +469,7 @@ namespace Benchmark
                             }
                         }
 
-                      // one thread: s_red has its own memory
-                      if (one_thread_per_team)
+                      if (separateRed)
                         {
                           for (unsigned int c = 0u; c < ncomp; ++c)
                             s_red[((c * sqSplit + qs) * nelmtPerBatch + e) * nmW + k] = acc[c];
@@ -444,7 +479,7 @@ namespace Benchmark
               team.team_barrier();
 
               // the partial sums overlay the fluxes
-              if (!one_thread_per_team)
+              if (!separateRed)
                 {
                   const unsigned int qs  = threadIdx / inPktStride;
                   const unsigned int rem = threadIdx % inPktStride;
@@ -460,7 +495,7 @@ namespace Benchmark
               team.team_barrier();
 
               // Step 5: sum of the slices, store
-              for (unsigned int tid = threadIdx; tid < blockSize; tid += teamSize)
+              for (unsigned int tid = threadIdx; tid < ncomp * inStride; tid += teamSize)
                 {
                   const unsigned int c   = tid / inStride;
                   const unsigned int rem = tid % inStride;

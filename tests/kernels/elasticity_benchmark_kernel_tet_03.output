@@ -1,0 +1,65 @@
+
+DEAL::packed (123 elements per batch), linear, degree = 1, n_q_points = 1, affine, teams = 1
+DEAL::OK
+DEAL::packed (34 elements per batch), linear, degree = 2, n_q_points = 6, affine, teams = 1
+DEAL::OK
+DEAL::packed (13 elements per batch), linear, degree = 3, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::packed (14 elements per batch), svk, degree = 2, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::packed (14 elements per batch), ogden, degree = 2, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::packed (4 elements per batch), ogden, degree = 3, n_q_points = 35, affine, teams = 1
+DEAL::OK
+DEAL::packed (7 elements per batch), svk, degree = 2, n_q_points = 35, curved, teams = 1
+DEAL::OK
+DEAL::packed (18 elements per batch), ogden, degree = 1, n_q_points = 14, curved, teams = 1
+DEAL::OK
+DEAL::one thread per element, linear, degree = 1, n_q_points = 1, affine, teams = 1
+DEAL::OK
+DEAL::one thread per element, linear, degree = 2, n_q_points = 6, affine, teams = 1
+DEAL::OK
+DEAL::one thread per element, linear, degree = 3, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::one thread per element, svk, degree = 2, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::one thread per element, ogden, degree = 2, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::one thread per element, ogden, degree = 3, n_q_points = 35, affine, teams = 1
+DEAL::OK
+DEAL::one thread per element, svk, degree = 2, n_q_points = 35, curved, teams = 1
+DEAL::OK
+DEAL::one thread per element, ogden, degree = 1, n_q_points = 14, curved, teams = 1
+DEAL::OK
+DEAL::packed (123 elements per batch), linear, degree = 1, n_q_points = 1, affine, teams = 2
+DEAL::OK
+DEAL::packed (34 elements per batch), linear, degree = 2, n_q_points = 6, affine, teams = 2
+DEAL::OK
+DEAL::packed (13 elements per batch), linear, degree = 3, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::packed (14 elements per batch), svk, degree = 2, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::packed (14 elements per batch), ogden, degree = 2, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::packed (4 elements per batch), ogden, degree = 3, n_q_points = 35, affine, teams = 2
+DEAL::OK
+DEAL::packed (7 elements per batch), svk, degree = 2, n_q_points = 35, curved, teams = 2
+DEAL::OK
+DEAL::packed (18 elements per batch), ogden, degree = 1, n_q_points = 14, curved, teams = 2
+DEAL::OK
+DEAL::one thread per element, linear, degree = 1, n_q_points = 1, affine, teams = 2
+DEAL::OK
+DEAL::one thread per element, linear, degree = 2, n_q_points = 6, affine, teams = 2
+DEAL::OK
+DEAL::one thread per element, linear, degree = 3, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::one thread per element, svk, degree = 2, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::one thread per element, ogden, degree = 2, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::one thread per element, ogden, degree = 3, n_q_points = 35, affine, teams = 2
+DEAL::OK
+DEAL::one thread per element, svk, degree = 2, n_q_points = 35, curved, teams = 2
+DEAL::OK
+DEAL::one thread per element, ogden, degree = 1, n_q_points = 14, curved, teams = 2
+DEAL::OK
