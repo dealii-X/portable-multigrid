@@ -71,6 +71,19 @@ struct RebindMaterial<Portable::OgdenMaterial<dim, Number, eigen_solver, lineari
   }
 };
 
+template <int dim, typename Number, typename Material, typename To>
+struct RebindMaterial<Portable::RecomputedLinearization<dim, Number, Material>, To>
+{
+  using Base = RebindMaterial<Material, To>;
+  using type = Portable::RecomputedLinearization<dim, To, typename Base::type>;
+
+  static type
+  convert(const Portable::RecomputedLinearization<dim, Number, Material> &m)
+  {
+    return type(Base::convert(m));
+  }
+};
+
 DEAL_II_NAMESPACE_CLOSE
 
 #endif

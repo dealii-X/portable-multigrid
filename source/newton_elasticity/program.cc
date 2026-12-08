@@ -194,6 +194,27 @@ using PMGNumber = NEWTON_ELASTICITY_PMG_NUMBER;
 #endif
 using AMGNumber = NEWTON_ELASTICITY_AMG_NUMBER;
 
+// Ogden storage level (CMake: NEWTON_ELASTICITY_OGDEN_LEVEL): 0 nothing stored
+// (grad u recomputed), 1..5 OgdenLinearization gradient .. folded
+#ifndef NEWTON_ELASTICITY_OGDEN_LEVEL
+#  define NEWTON_ELASTICITY_OGDEN_LEVEL 1
+#endif
+constexpr int ogden_level = NEWTON_ELASTICITY_OGDEN_LEVEL;
+static_assert(ogden_level >= 0 && ogden_level <= 5, "Ogden storage level 0..5");
+
+template <int dim, typename Number>
+using OgdenStored = Portable::OgdenMaterial<
+  dim,
+  Number,
+  Portable::EigenSolver::closed_form,
+  static_cast<Portable::OgdenLinearization>(ogden_level == 0 ? 0 : ogden_level - 1)>;
+
+template <int dim, typename Number>
+using OgdenForLevel =
+  std::conditional_t<ogden_level == 0,
+                     Portable::RecomputedLinearization<dim, Number, OgdenStored<dim, Number>>,
+                     OgdenStored<dim, Number>>;
+
 constexpr int dim = 3;
 
 // E = 1, nu = 0.3
@@ -1338,7 +1359,7 @@ main(int argc, char *argv[])
     }
   else if (options.material == "ogden")
     {
-      Portable::OgdenMaterial<dim, Number> material{6.24, 16.714, 935., 4.456, 2.1e4};
+      OgdenStored<dim, Number> base{6.24, 16.714, 935., 4.456, 2.1e4};
       if (!options.ogden_parameters.empty())
         {
           std::vector<double> p;
@@ -1347,12 +1368,13 @@ main(int argc, char *argv[])
             p.push_back(std::stod(item));
           if (p.size() != 5)
             return usage();
-          material = {p[0], p[1], p[2], p[3], p[4]};
+          base = {p[0], p[1], p[2], p[3], p[4]};
         }
-      std::ostringstream description;
-      description << "Ogden mu1=" << material.mu1 << " alpha1=" << material.alpha1
-                  << " mu2=" << material.mu2 << " alpha2=" << material.alpha2
-                  << " kappa=" << material.kappa;
+      const OgdenForLevel<dim, Number> material(base);
+      std::ostringstream               description;
+      description << "Ogden mu1=" << base.mu1 << " alpha1=" << base.alpha1 << " mu2=" << base.mu2
+                  << " alpha2=" << base.alpha2 << " kappa=" << base.kappa
+                  << " storage level " << ogden_level;
       return run_degree(material, description.str());
     }
   else
