@@ -112,6 +112,12 @@ namespace Portable
       const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src,
       LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst) const;
 
+    // rhs_i = value * integral of phi_i over the owned cells, 0 on the
+    // constrained DoFs; requires AdditionalData::axis_aligned_cells
+    void
+    compute_rhs(LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &rhs,
+                const Number                                                      value) const;
+
     const std::shared_ptr<const Utilities::MPI::Partitioner> &
     get_vector_partitioner() const override;
 
@@ -849,6 +855,81 @@ namespace Portable
       "LaplaceOperatorDG::copy_constrained_values",
       Kokkos::RangePolicy<MemorySpace::Default::kokkos_space::execution_space>(0, n_constrained),
       KOKKOS_LAMBDA(const int i) { dst_ptr[constrained(i)] = src_ptr[constrained(i)]; });
+    Kokkos::fence();
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::compute_rhs(
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &rhs,
+    const Number                                                      value) const
+  {
+    AssertThrow(axis_aligned_cells,
+                ExcMessage("compute_rhs() requires AdditionalData::axis_aligned_cells."));
+    Assert(!partitioner || rhs.get_partitioner()->is_compatible(*partitioner),
+           ExcMessage("Vector is not correctly initialized."));
+
+    rhs = 0.;
+    if (n_owned_cells == 0)
+      return;
+
+    // on a box, integral of phi_i = |K| prod_d m_{i_d}, m_j = sum_q w_q phi_j(x_q)
+    constexpr unsigned int n_dofs_1d = fe_degree + 1;
+
+    const dealii::internal::MatrixFreeFunctions::ShapeInfo<double> shape_info(
+      *quadrature_1d, dof_handler->get_fe());
+    const auto &shape_values = shape_info.get_shape_data().shape_values;
+
+    Kokkos::Array<Number, n_dofs_1d> integrals_1d;
+    for (unsigned int j = 0; j < n_dofs_1d; ++j)
+      {
+        double sum = 0.;
+        for (unsigned int q = 0; q < n_q_points_1d; ++q)
+          sum += quadrature_1d->weight(q) * shape_values[j * n_q_points_1d + q];
+        integrals_1d[j] = sum;
+      }
+
+    Kokkos::View<Number *, MemorySpace::Default::kokkos_space> cell_measures(
+      Kokkos::view_alloc("cell_measures", Kokkos::WithoutInitializing), n_owned_cells);
+    {
+      auto        cell_measures_host = Kokkos::create_mirror_view(cell_measures);
+      const auto &triangulation      = dof_handler->get_triangulation();
+      for (unsigned int c = 0; c < n_owned_cells; ++c)
+        {
+          const typename Triangulation<dim>::cell_iterator cell(&triangulation,
+                                                                cell_local_info[c].first,
+                                                                cell_local_info[c].second);
+
+          const Tensor<1, dim> h       = reference_extents(cell);
+          double               measure = 1.;
+          for (unsigned int d = 0; d < dim; ++d)
+            measure *= h[d];
+          cell_measures_host(c) = measure;
+        }
+      Kokkos::deep_copy(cell_measures, cell_measures_host);
+    }
+
+    // a DG DoF belongs to one cell: plain writes, no compress(); constrained
+    // DoFs have an invalid index and keep the 0
+    Number            *rhs_ptr   = rhs.get_values();
+    const auto         indices   = dof_indices;
+    const unsigned int n_entries = n_owned_cells * n_local_dofs;
+    Kokkos::parallel_for(
+      "LaplaceOperatorDG::compute_rhs",
+      Kokkos::RangePolicy<MemorySpace::Default::kokkos_space::execution_space>(0, n_entries),
+      KOKKOS_LAMBDA(const unsigned int idx) {
+        const unsigned int cell = idx / n_local_dofs;
+        const unsigned int i    = idx % n_local_dofs;
+        const unsigned int dof  = indices(i, cell);
+        if (dof == numbers::invalid_unsigned_int)
+          return;
+
+        Number       entry  = value * cell_measures(cell);
+        unsigned int stride = 1;
+        for (unsigned int d = 0; d < dim; ++d, stride *= n_dofs_1d)
+          entry *= integrals_1d[(i / stride) % n_dofs_1d];
+        rhs_ptr[dof] = entry;
+      });
     Kokkos::fence();
   }
 

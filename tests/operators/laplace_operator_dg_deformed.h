@@ -6,7 +6,8 @@
 // Optionally every 7th DoF is constrained: the reference is then the SIPG
 // operator on the unconstrained DoFs, with dst = src and diagonal 1 on the
 // constrained ones. Optionally the operator is built from a double one by
-// reinit(other), which is destroyed before the operator is applied.
+// reinit(other), which is destroyed before the operator is applied. With
+// axis_aligned_cells also compute_rhs() against an FEValues assembly.
 
 #include <deal.II/dofs/dof_tools.h>
 
@@ -359,6 +360,25 @@ test(const bool overlap,
                                      locally_owned_dofs,
                                      MPI_COMM_WORLD),
          tolerance);
+
+  if (axis_aligned_cells)
+    {
+      const Number value = 2.5;
+      VectorType   rhs, rhs_ref;
+      op.initialize_dof_vector(rhs);
+      op.initialize_dof_vector(rhs_ref);
+      op.compute_rhs(rhs, value);
+      reference_unit_rhs(mapping,
+                         dof_handler,
+                         constraints,
+                         fe_degree + 1,
+                         locally_owned_dofs,
+                         locally_relevant_dofs,
+                         MPI_COMM_WORLD,
+                         rhs_ref);
+      rhs_ref *= value;
+      report("compute_rhs", relative_l2_difference(rhs, rhs_ref), tolerance);
+    }
 }
 
 
