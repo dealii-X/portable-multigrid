@@ -432,6 +432,415 @@ namespace BK3
 
 
 
+    // Geometry entry i on side `side` of a face: inner faces store both
+    // sides (View *[2]), boundary faces one. size_t: Kokkos computes the
+    // LayoutLeft offset i + extent(0) * side in the type of the indices.
+    template <typename Number>
+    DEAL_II_HOST_DEVICE inline Number
+    side_entry(const Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> &view,
+               const std::size_t                                                    i,
+               const int                                                            side)
+    {
+      return view(i, side);
+    }
+
+    template <typename Number>
+    DEAL_II_HOST_DEVICE inline Number
+    side_entry(const Kokkos::View<Number *, MemorySpace::Default::kokkos_space> &view,
+               const std::size_t                                                 i,
+               const int)
+    {
+      return view(i);
+    }
+
+
+
+    // compute_inner_faces() (n_sides = 2) and compute_boundary_faces()
+    // (n_sides = 1) written with the sum-factorization primitives of
+    // Custom::Parallel::EvaluatorTensorProduct in dim - 1 dimensions. The sides
+    // of the batch are consecutive elements of the face evaluator, so one
+    // co_gradient() serves both. Reads the cell-side values and reference
+    // normal derivatives at the face points, overwrites them with the SIPG
+    // test contributions.
+    template <int dim, int nm, int nq, typename Number, int n_sides, typename GeometryView>
+    void
+    compute_faces_abstracted(
+      const char                                                      *label,
+      const DeviceView<Number>                                         co_shape_gradients,
+      const GeometryView                                               jacobians_times_normal,
+      const GeometryView                                               jxw_values,
+      const Kokkos::View<Number *, MemorySpace::Default::kokkos_space> penalty_parameters,
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>     face_values_at_quads,
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_normal_derivatives_at_quads,
+      const Kokkos::View<unsigned int *[5], MemorySpace::Default::kokkos_space> face_info,
+      const unsigned int                                                        n_faces,
+      const unsigned int                                                        n_faces_per_batch,
+      const unsigned int                                                        n_blocks,
+      const unsigned int                                                        threads_per_block)
+    {
+      static_assert(dim == 2 || dim == 3, "only dim = 2, 3");
+      static_assert(n_sides == 1 || n_sides == 2, "inner (2) or boundary (1) faces");
+
+      constexpr int nq_total_face = Utilities::pow(nq, dim - 1);
+      // per side: values and the dim - 1 tangential derivatives
+      constexpr int n_scratch_arrays = n_sides * dim;
+
+      const int nelmt = n_faces;
+
+      const LaunchParameters launch        = launch_parameters<Number>(nelmt,
+                                                                n_scratch_arrays * nq_total_face,
+                                                                Utilities::pow(nq, dim - 2),
+                                                                n_faces_per_batch,
+                                                                n_blocks,
+                                                                threads_per_block);
+      const int              nelmtPerBatch = launch.cells_per_batch;
+
+      const int ssize = nq * nq +                                         // co-shape gradients
+                        n_scratch_arrays * nelmtPerBatch * nq_total_face; // values, derivatives
+
+      const int shmem_size = ssize * sizeof(Number);
+
+      using member_type = Kokkos::TeamPolicy<>::member_type;
+      Kokkos::TeamPolicy<> policy(launch.n_blocks, launch.threads_per_block);
+      policy.set_scratch_size(0, Kokkos::PerTeam(shmem_size));
+
+      Kokkos::parallel_for(
+        label, policy, KOKKOS_LAMBDA(member_type team_member) {
+          Number *scratch = (Number *)team_member.team_shmem().get_shmem(shmem_size);
+
+          Number *s_co_shape_gradients = scratch;
+          Number *s_values             = s_co_shape_gradients + nq * nq;
+          Number *s_tangential         = s_values + n_sides * nelmtPerBatch * nq_total_face;
+
+          const int component_stride = n_sides * nelmtPerBatch * nq_total_face;
+
+          const int threadIdx = team_member.team_rank();
+          const int blockSize = team_member.team_size();
+
+          for (int tid = threadIdx; tid < nq * nq; tid += blockSize)
+            s_co_shape_gradients[tid] = co_shape_gradients[tid];
+          team_member.team_barrier();
+
+          for (int eb = team_member.league_rank(); eb < (nelmt + nelmtPerBatch - 1) / nelmtPerBatch;
+               eb += team_member.league_size())
+            {
+              const int first_face = eb * nelmtPerBatch;
+              const int c_nelmtPerBatch =
+                (first_face + nelmtPerBatch > nelmt) ? (nelmt - first_face) : nelmtPerBatch;
+
+              // side s of face e is element s * c_nelmtPerBatch + e
+              const int side_stride = c_nelmtPerBatch * nq_total_face;
+
+              const Custom::Parallel::
+                EvaluatorTensorProduct<Custom::Parallel::evaluate_general, dim - 1, nq, nq, Number>
+                  eval(team_member,
+                       nullptr,
+                       nullptr,
+                       s_co_shape_gradients,
+                       nullptr,
+                       n_sides * c_nelmtPerBatch,
+                       threadIdx,
+                       blockSize);
+
+              // values on the sides
+              for (int tid = threadIdx; tid < c_nelmtPerBatch * nq_total_face; tid += blockSize)
+                {
+                  const int f = first_face + tid / nq_total_face;
+                  const int m = tid % nq_total_face;
+
+                  for (int s = 0; s < n_sides; ++s)
+                    s_values[s * side_stride + tid] =
+                      face_values_at_quads(m, face_info(f, 2 + s), face_info(f, s));
+                }
+              team_member.team_barrier();
+
+              // tangential derivatives
+              eval.template co_gradient<false, false>(s_values, s_tangential, component_stride);
+
+              // normal derivatives, SIPG flux, test contributions
+              for (int tid = threadIdx; tid < c_nelmtPerBatch * nq_total_face; tid += blockSize)
+                {
+                  const int f = first_face + tid / nq_total_face;
+                  const int m = tid % nq_total_face;
+
+                  const int normal_direction = face_info(f, 2) / 2;
+
+                  Number u[n_sides], normal_derivative[n_sides], jac_per_n[n_sides][dim],
+                    jxw[n_sides];
+
+                  for (int s = 0; s < n_sides; ++s)
+                    {
+                      jxw[s] = side_entry(jxw_values, f * nq_total_face + m, s);
+                      for (int d = 0; d < dim; ++d)
+                        jac_per_n[s][d] =
+                          side_entry(jacobians_times_normal,
+                                     f * dim * nq_total_face + d * nq_total_face + m,
+                                     s);
+
+                      u[s] = s_values[s * side_stride + tid];
+
+                      // tangential direction t of the face is reference
+                      // direction t + (t >= normal_direction)
+                      Number tangential =
+                        s_tangential[s * side_stride + tid] * jac_per_n[s][normal_direction == 0];
+                      for (int t = 1; t < dim - 1; ++t)
+                        tangential += s_tangential[t * component_stride + s * side_stride + tid] *
+                                      jac_per_n[s][t + (t >= normal_direction)];
+
+                      normal_derivative[s] =
+                        face_normal_derivatives_at_quads(m, face_info(f, 2 + s), face_info(f, s)) *
+                        jac_per_n[s][normal_direction];
+                      normal_derivative[s] += tangential;
+                    }
+
+                  Number solution_jump, average_normal_derivative;
+                  if constexpr (n_sides == 2)
+                    {
+                      solution_jump = u[0] - u[1];
+                      average_normal_derivative =
+                        0.5 * (normal_derivative[0] + normal_derivative[1]);
+                    }
+                  else
+                    {
+                      // homogeneous Dirichlet (boundary id 0) or Neumann
+                      const bool   dirichlet = face_info(f, 3) == 0;
+                      const Number u_outer   = dirichlet ? -u[0] : u[0];
+                      const Number normal_derivative_outer =
+                        dirichlet ? normal_derivative[0] : -normal_derivative[0];
+
+                      solution_jump = u[0] - u_outer;
+                      average_normal_derivative =
+                        0.5 * (normal_derivative[0] + normal_derivative_outer);
+                    }
+
+                  const Number sigma       = penalty_parameters(f);
+                  const Number value_test  = solution_jump * sigma - average_normal_derivative;
+                  const Number normal_test = -0.5 * solution_jump;
+
+                  for (int s = 0; s < n_sides; ++s)
+                    {
+                      s_values[s * side_stride + tid] = (s == 0 ? 1 : -1) * value_test * jxw[s];
+
+                      s_tangential[s * side_stride + tid] =
+                        normal_test * jac_per_n[s][normal_direction == 0] * jxw[s];
+                      for (int t = 1; t < dim - 1; ++t)
+                        s_tangential[t * component_stride + s * side_stride + tid] =
+                          normal_test * jac_per_n[s][t + (t >= normal_direction)] * jxw[s];
+
+                      face_normal_derivatives_at_quads(m, face_info(f, 2 + s), face_info(f, s)) =
+                        normal_test * jac_per_n[s][normal_direction] * jxw[s];
+                    }
+                }
+              team_member.team_barrier();
+
+              // values += transposed tangential derivatives
+              eval.template co_gradient<true, true>(s_tangential, s_values, component_stride);
+
+              for (int tid = threadIdx; tid < c_nelmtPerBatch * nq_total_face; tid += blockSize)
+                {
+                  const int f = first_face + tid / nq_total_face;
+                  const int m = tid % nq_total_face;
+
+                  for (int s = 0; s < n_sides; ++s)
+                    face_values_at_quads(m, face_info(f, 2 + s), face_info(f, s)) =
+                      s_values[s * side_stride + tid];
+                }
+              team_member.team_barrier();
+            }
+        });
+    }
+
+
+
+    template <int dim, int nm, int nq, typename Number>
+    void
+    compute_inner_faces_abstracted(
+      const DeviceView<Number>                                            co_shape_gradients,
+      const Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> jacobians_times_normal,
+      const Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> jxw_values,
+      const Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters,
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>        face_values_at_quads,
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_normal_derivatives_at_quads,
+      const Kokkos::View<unsigned int *[5], MemorySpace::Default::kokkos_space> face_info,
+      const unsigned int                                                        n_faces,
+      const unsigned int n_faces_per_batch = numbers::invalid_unsigned_int,
+      const unsigned int n_blocks          = numbers::invalid_unsigned_int,
+      const unsigned int threads_per_block = numbers::invalid_unsigned_int)
+    {
+      compute_faces_abstracted<dim, nm, nq, Number, 2>("dg_compute_inner_faces_abstracted",
+                                                       co_shape_gradients,
+                                                       jacobians_times_normal,
+                                                       jxw_values,
+                                                       penalty_parameters,
+                                                       face_values_at_quads,
+                                                       face_normal_derivatives_at_quads,
+                                                       face_info,
+                                                       n_faces,
+                                                       n_faces_per_batch,
+                                                       n_blocks,
+                                                       threads_per_block);
+    }
+
+
+
+    template <int dim, int nm, int nq, typename Number>
+    void
+    compute_boundary_faces_abstracted(
+      const DeviceView<Number>                                         co_shape_gradients,
+      const Kokkos::View<Number *, MemorySpace::Default::kokkos_space> jacobians_times_normal,
+      const Kokkos::View<Number *, MemorySpace::Default::kokkos_space> jxw_values,
+      const Kokkos::View<Number *, MemorySpace::Default::kokkos_space> penalty_parameters,
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>     face_values_at_quads,
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_normal_derivatives_at_quads,
+      const Kokkos::View<unsigned int *[5], MemorySpace::Default::kokkos_space> face_info,
+      const unsigned int                                                        n_faces,
+      const unsigned int n_faces_per_batch = numbers::invalid_unsigned_int,
+      const unsigned int n_blocks          = numbers::invalid_unsigned_int,
+      const unsigned int threads_per_block = numbers::invalid_unsigned_int)
+    {
+      compute_faces_abstracted<dim, nm, nq, Number, 1>("dg_compute_boundary_faces_abstracted",
+                                                       co_shape_gradients,
+                                                       jacobians_times_normal,
+                                                       jxw_values,
+                                                       penalty_parameters,
+                                                       face_values_at_quads,
+                                                       face_normal_derivatives_at_quads,
+                                                       face_info,
+                                                       n_faces,
+                                                       n_faces_per_batch,
+                                                       n_blocks,
+                                                       threads_per_block);
+    }
+
+
+
+    // distribute_face_to_global() written with interpolate_faces<transpose> and the
+    // sum-factorization primitives of Custom::Parallel::EvaluatorTensorProduct:
+    // the face contributions at the face quadrature points go to the cell
+    // quadrature points, then to the dofs, and are added to vector_out.
+    template <int dim, int nm, int nq, typename Number>
+    void
+    distribute_face_to_global_abstracted(
+      const DeviceView<Number> shape_values,
+      DeviceView<Number>       vector_out,
+      const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>
+        interpolate_quad_to_boundary,
+      const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_values_at_quads,
+      const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>
+                           face_normal_derivatives_at_quads,
+      const DoFIndicesView dof_indices,
+      const unsigned int   n_cells,
+      const unsigned int   n_cells_per_batch = numbers::invalid_unsigned_int,
+      const unsigned int   n_blocks          = numbers::invalid_unsigned_int,
+      const unsigned int   threads_per_block = numbers::invalid_unsigned_int)
+    {
+      static_assert(dim == 2 || dim == 3, "only dim = 2, 3");
+      static_assert(nq >= nm, "scratch slots are sized for nq^dim");
+
+      constexpr int nq_total         = Utilities::pow(nq, dim);
+      constexpr int n_scratch_arrays = dim; // values and dim - 1 temporaries
+
+      const int nelmt = n_cells;
+
+      const LaunchParameters launch        = launch_parameters<Number>(nelmt,
+                                                                n_scratch_arrays * nq_total,
+                                                                Utilities::pow(nq, dim - 1),
+                                                                n_cells_per_batch,
+                                                                n_blocks,
+                                                                threads_per_block);
+      const int              nelmtPerBatch = launch.cells_per_batch;
+
+      const int ssize = nm * nq +                                    // shape values
+                        4 * nq +                                     // interpolate quad to boundary
+                        n_scratch_arrays * nelmtPerBatch * nq_total; // values, temporaries
+
+      const int shmem_size = ssize * sizeof(Number);
+
+      using member_type = Kokkos::TeamPolicy<>::member_type;
+      Kokkos::TeamPolicy<> policy(launch.n_blocks, launch.threads_per_block);
+      policy.set_scratch_size(0, Kokkos::PerTeam(shmem_size));
+
+      Kokkos::parallel_for(
+        "dg_distribute_face_to_global_abstracted", policy, KOKKOS_LAMBDA(member_type team_member) {
+          Number *scratch = (Number *)team_member.team_shmem().get_shmem(shmem_size);
+
+          Number *s_shape_values     = scratch;
+          Number *s_quad_to_boundary = s_shape_values + nm * nq;
+          Number *s_values           = s_quad_to_boundary + 4 * nq;
+
+          const int slot = nelmtPerBatch * nq_total;
+          Number   *t0   = s_values + slot;
+          Number   *t1   = s_values + 2 * slot;
+
+          const int threadIdx = team_member.team_rank();
+          const int blockSize = team_member.team_size();
+
+          for (int tid = threadIdx; tid < nm * nq; tid += blockSize)
+            s_shape_values[tid] = shape_values[tid];
+
+          for (int tid = threadIdx; tid < nq; tid += blockSize)
+            {
+              s_quad_to_boundary[0 * nq + tid] = interpolate_quad_to_boundary(0, tid, 0);
+              s_quad_to_boundary[1 * nq + tid] = interpolate_quad_to_boundary(0, tid, 1);
+              s_quad_to_boundary[2 * nq + tid] = interpolate_quad_to_boundary(1, tid, 0);
+              s_quad_to_boundary[3 * nq + tid] = interpolate_quad_to_boundary(1, tid, 1);
+            }
+          team_member.team_barrier();
+
+          for (int eb = team_member.league_rank(); eb < (nelmt + nelmtPerBatch - 1) / nelmtPerBatch;
+               eb += team_member.league_size())
+            {
+              const int first_cell = eb * nelmtPerBatch;
+              const int c_nelmtPerBatch =
+                (first_cell + nelmtPerBatch > nelmt) ? (nelmt - first_cell) : nelmtPerBatch;
+
+              const Custom::Parallel::
+                EvaluatorTensorProduct<Custom::Parallel::evaluate_general, dim, nm, nq, Number>
+                  eval(team_member,
+                       s_shape_values,
+                       nullptr,
+                       nullptr,
+                       nullptr,
+                       c_nelmtPerBatch,
+                       threadIdx,
+                       blockSize);
+
+              interpolate_faces<dim, nq, true>(team_member,
+                                               s_quad_to_boundary,
+                                               s_values,
+                                               face_values_at_quads,
+                                               face_normal_derivatives_at_quads,
+                                               first_cell,
+                                               c_nelmtPerBatch,
+                                               threadIdx,
+                                               blockSize);
+
+              // quadrature points -> dofs
+              if constexpr (dim == 2)
+                {
+                  eval.template value<1, false, false>(s_values, t0);
+                  eval.template value<0, false, false>(t0, s_values);
+                }
+              else
+                {
+                  eval.template value<2, false, false>(s_values, t0);
+                  eval.template value<1, false, false>(t0, t1);
+                  eval.template value<0, false, false>(t1, s_values);
+                }
+
+              write_dof_values<dim, nm, true>(team_member,
+                                              dof_indices,
+                                              s_values,
+                                              vector_out,
+                                              first_cell,
+                                              c_nelmtPerBatch,
+                                              threadIdx,
+                                              blockSize);
+            }
+        });
+      Kokkos::fence();
+    }
+
   } // namespace DG
 } // namespace BK3
 

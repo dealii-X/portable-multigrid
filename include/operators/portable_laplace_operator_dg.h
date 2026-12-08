@@ -57,7 +57,8 @@ namespace Portable
     vmult(
       LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
       const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const override;
-    // vmult() with the cell kernel built from the tensor-product primitives
+    // vmult() with all four kernels built from the tensor-product
+    // primitives
     void
     vmult_abstracted(
       LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
@@ -171,7 +172,7 @@ namespace Portable
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    jxw_boundary_face;
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters_inner_face;
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters_boundary_face;
-    template <bool abstracted_cell_kernel>
+    template <bool abstracted_kernels>
     void
     vmult_impl(LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
                const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const;
@@ -308,7 +309,7 @@ namespace Portable
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
-  template <bool abstracted_cell_kernel>
+  template <bool abstracted_kernels>
   void
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::vmult_impl(
     LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
@@ -342,7 +343,7 @@ namespace Portable
 
     if (n_cells > 0)
       {
-        if constexpr (abstracted_cell_kernel)
+        if constexpr (abstracted_kernels)
           {
             BK3::DG::compute_cell_abstracted<dim, fe_degree + 1, n_q_points_1d, Number>(
               shape_data.shape_values,
@@ -377,45 +378,96 @@ namespace Portable
               threads_per_block);
           }
 
-        if (n_inner_faces > 0)
-          BK3::DG::compute_inner_faces<dim, fe_degree + 1, n_q_points_1d, Number>(
-            shape_data.shape_gradients_collocation,
-            jacobians_times_normal_inner_face,
-            jxw_inner_face,
-            penalty_parameters_inner_face,
-            face_values_at_quads,
-            face_normal_derivatives_at_quads,
-            face_info[0],
-            n_inner_faces,
-            n_cells_per_batch,
-            n_blocks,
-            threads_per_block);
+        if constexpr (abstracted_kernels)
+          {
+            if (n_inner_faces > 0)
+              BK3::DG::compute_inner_faces_abstracted<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_gradients_collocation,
+                jacobians_times_normal_inner_face,
+                jxw_inner_face,
+                penalty_parameters_inner_face,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                face_info[0],
+                n_inner_faces,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block);
 
-        if (n_boundary_faces > 0)
-          BK3::DG::compute_boundary_faces<dim, fe_degree + 1, n_q_points_1d, Number>(
-            shape_data.shape_gradients_collocation,
-            jacobians_times_normal_boundary_face,
-            jxw_boundary_face,
-            penalty_parameters_boundary_face,
-            face_values_at_quads,
-            face_normal_derivatives_at_quads,
-            face_info[1],
-            n_boundary_faces,
-            n_cells_per_batch,
-            n_blocks,
-            threads_per_block);
+            if (n_boundary_faces > 0)
+              BK3::DG::compute_boundary_faces_abstracted<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_gradients_collocation,
+                jacobians_times_normal_boundary_face,
+                jxw_boundary_face,
+                penalty_parameters_boundary_face,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                face_info[1],
+                n_boundary_faces,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block);
+          }
+        else
+          {
+            if (n_inner_faces > 0)
+              BK3::DG::compute_inner_faces<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_gradients_collocation,
+                jacobians_times_normal_inner_face,
+                jxw_inner_face,
+                penalty_parameters_inner_face,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                face_info[0],
+                n_inner_faces,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block);
 
-        BK3::DG::distribute_face_to_global<dim, fe_degree + 1, n_q_points_1d, Number>(
-          shape_data.shape_values,
-          dst_device,
-          interpolate_quad_to_boundary,
-          face_values_at_quads,
-          face_normal_derivatives_at_quads,
-          dof_indices,
-          n_cells,
-          n_cells_per_batch,
-          n_blocks,
-          threads_per_block);
+            if (n_boundary_faces > 0)
+              BK3::DG::compute_boundary_faces<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_gradients_collocation,
+                jacobians_times_normal_boundary_face,
+                jxw_boundary_face,
+                penalty_parameters_boundary_face,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                face_info[1],
+                n_boundary_faces,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block);
+          }
+
+        if constexpr (abstracted_kernels)
+          {
+            BK3::DG::
+              distribute_face_to_global_abstracted<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_values,
+                dst_device,
+                interpolate_quad_to_boundary,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                dof_indices,
+                n_cells,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block);
+          }
+        else
+          {
+            BK3::DG::distribute_face_to_global<dim, fe_degree + 1, n_q_points_1d, Number>(
+              shape_data.shape_values,
+              dst_device,
+              interpolate_quad_to_boundary,
+              face_values_at_quads,
+              face_normal_derivatives_at_quads,
+              dof_indices,
+              n_cells,
+              n_cells_per_batch,
+              n_blocks,
+              threads_per_block);
+          }
       }
 
 

@@ -7,9 +7,9 @@
 #SBATCH --output=laplace-dg-vmult-alex-%j.out
 
 # Alex counterpart of laplace_dg_vmult_jupiter.sbatch: LaplaceOperatorDG::vmult()
-# (hand-written cell kernel) against vmult_abstracted()
-# (compute_cell_abstracted), performance_tests/laplace_dg_vmult, 3D, degree + 1
-# points per direction, one A100 (40 GB), double and float.
+# (hand-written kernels) against vmult_abstracted() (tensor-product
+# primitives), performance_tests/laplace_dg_vmult, 3D, degree + 1 points per
+# direction, one A100 (40 GB), double and float.
 #
 # 0. Build: if BIN does not exist, the driver is built here (compute node; the
 #    login nodes throttle) and checked for sm_80 device code.
@@ -17,8 +17,7 @@
 #    memory) or MAX_DOFS; one size per program run, peak GPU memory sampled
 #    every 0.5 s.
 # 2. Nsight Systems pass at NSYS_DOFS per degree and number: GPU time per
-#    kernel, the cell kernels without the face kernels both variants share
-#    (skipped if nsys is not found).
+#    kernel, old and abstracted side by side (skipped if nsys is not found).
 #
 #   DEGREES="1 2 3 4"  NUMBERS="d f"  START_DOFS=1e6  MAX_DOFS=1e9
 #   REPS=20  RUN_TIMEOUT=1200  NSYS_DOFS=3.2e7 (empty: no nsys pass)
@@ -120,9 +119,15 @@ import csv, re, sys
 rows = list(csv.DictReader(open(sys.argv[1])))
 for r in rows:
     name = r.get("Name", "")
-    m = re.search(r"(compute_cell_abstracted|compute_cell|compute_inner_faces|compute_boundary_faces|distribute_face_to_global)", name)
-    if m:
-        print(f"  {m.group(1):28s} instances {r['Instances']:>5s}  avg {float(r['Avg (ns)']) / 1e3:10.1f} us  "
+    # both abstracted face kernels are compute_faces_abstracted<dim, nm, nq, Number, n_sides, ...>
+    # nvcc may print the int arguments as (int)3
+    i = r"\s*(?:\(int\))?"
+    f = re.search(rf"compute_faces_abstracted<{i}\d+,{i}\d+,{i}\d+,\s*\w+,{i}(\d)", name)
+    m = re.search(r"(compute_cell_abstracted|compute_cell|compute_inner_faces|compute_boundary_faces|distribute_face_to_global_abstracted|distribute_face_to_global)", name)
+    kernel = ({"2": "compute_inner_faces_abstracted", "1": "compute_boundary_faces_abstracted"}[f.group(1)]
+              if f else (m.group(1) if m else None))
+    if kernel:
+        print(f"  {kernel:36s} instances {r['Instances']:>5s}  avg {float(r['Avg (ns)']) / 1e3:10.1f} us  "
               f"median {float(r['Med (ns)']) / 1e3:10.1f} us")
 EOF
           else

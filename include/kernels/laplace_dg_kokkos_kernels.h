@@ -1054,11 +1054,11 @@ namespace BK3
 
                           Number jac_per_n[2];
                           jac_per_n[0] =
-                            jacobians_times_normal(e_global * dim * nq_total_per_face +
+                            jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                      normal_direction * nq_total_per_face + q_idx,
                                                    0);
                           jac_per_n[1] =
-                            jacobians_times_normal(e_global * dim * nq_total_per_face +
+                            jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                      normal_direction * nq_total_per_face + q_idx,
                                                    1);
 
@@ -1115,11 +1115,11 @@ namespace BK3
                                 }
 
                               jac_per_n[0] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          tangent_direction * nq_total_per_face + p,
                                                        0);
                               jac_per_n[1] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          tangent_direction * nq_total_per_face + p,
                                                        1);
 
@@ -1172,22 +1172,22 @@ namespace BK3
                               const int q_idx = q * nq + p;
 
                               jac_per_n[0][0] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          tangent_direction_0 * nq_total_per_face +
                                                          q_idx,
                                                        0);
                               jac_per_n[0][1] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          tangent_direction_0 * nq_total_per_face +
                                                          q_idx,
                                                        1);
                               jac_per_n[1][0] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          tangent_direction_1 * nq_total_per_face +
                                                          q_idx,
                                                        0);
                               jac_per_n[1][1] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          tangent_direction_1 * nq_total_per_face +
                                                          q_idx,
                                                        1);
@@ -1251,17 +1251,17 @@ namespace BK3
                           const int q_idx = (dim == 2) ? n : n * nq + p;
 
                           // load jacobian times normal and jxw values
-                          jxw[0] = jxw_values(e_global * nq_total_per_face + q_idx, 0);
-                          jxw[1] = jxw_values(e_global * nq_total_per_face + q_idx, 1);
+                          jxw[0] = jxw_values(std::size_t(e_global) * nq_total_per_face + q_idx, 0);
+                          jxw[1] = jxw_values(std::size_t(e_global) * nq_total_per_face + q_idx, 1);
 
                           for (int d = 0; d < dim; ++d)
                             {
                               jac_per_n[d][0] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          d * nq_total_per_face + q_idx,
                                                        0);
                               jac_per_n[d][1] =
-                                jacobians_times_normal(e_global * dim * nq_total_per_face +
+                                jacobians_times_normal(std::size_t(e_global) * dim * nq_total_per_face +
                                                          d * nq_total_per_face + q_idx,
                                                        1);
                             }
