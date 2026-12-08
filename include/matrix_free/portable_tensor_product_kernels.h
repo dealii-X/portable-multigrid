@@ -6,6 +6,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <cstddef>
 #include <type_traits>
 
 DEAL_II_NAMESPACE_OPEN
@@ -436,7 +437,7 @@ namespace Custom
        */
       template <int direction, bool dof_to_quad, bool add, bool in_place = false>
       DEAL_II_HOST_DEVICE void
-      values(const Number *in, Number *out) const
+      value(const Number *in, Number *out) const
       {
         if constexpr (in_place)
           {
@@ -478,7 +479,7 @@ namespace Custom
        */
       template <int direction, bool dof_to_quad, bool add, bool in_place = false>
       DEAL_II_HOST_DEVICE void
-      gradients(const Number *in, Number *out) const
+      derivative(const Number *in, Number *out) const
       {
         if constexpr (in_place)
           {
@@ -520,7 +521,7 @@ namespace Custom
        */
       template <int direction, bool dof_to_quad, bool add, bool in_place = false>
       DEAL_II_HOST_DEVICE void
-      co_gradients(const Number *in, Number *out) const
+      co_derivative(const Number *in, Number *out) const
       {
         if constexpr (in_place)
           {
@@ -554,6 +555,247 @@ namespace Custom
               thread_id,
               block_size);
           }
+      }
+
+      /**
+       * Evaluate (transpose = false) or integrate (transpose = true) the
+       * full gradient (all `dim` components at once) in the collocation
+       * space, mirroring deal.II's Portable EvaluatorTensorProduct::
+       * co_gradient(). It fuses what would otherwise be `dim` separate
+       * direction-by-direction co_derivative() calls into a single pass with
+       * one register-cached read of `in` per output quadrature point.
+       * transpose = false broadcasts one scalar field into `dim` gradient
+       * components; transpose = true is the adjoint, it reduces `dim`
+       * gradient components back into one scalar field.
+       *
+       * Gradient component d of the batch starts at
+       * gradients + d * component_stride.
+       */
+      template <bool transpose, bool add>
+      DEAL_II_HOST_DEVICE void
+      co_gradient(const Number *in, Number *out, const int component_stride) const
+      {
+        static_assert(dim >= 1, "dim must be at least 1");
+
+        constexpr int n_q_points        = Utilities::pow(n_columns, dim);
+        constexpr int co_dimension_size = Utilities::pow(n_columns, dim - 1);
+
+        for (int tid = thread_id; tid < n_elements_in_current_batch * co_dimension_size;
+             tid += block_size)
+          {
+            const int elmnt_idx = tid / co_dimension_size;
+            const int reminder  = tid % co_dimension_size;
+
+            // The main two-nested loop below follows the sum-factorization
+            // layout of the last (dim-1) direction. We cache in registers
+            // what varies only in the inner-most loop over 'n', but stays
+            // constant in the outer loop over 'last', namely
+            // co_shape_gradients for directions 0,1,...,dim-2, and the in
+            // values in the last (dim-1) direction.
+            Kokkos::Array<int, dim - 1> idx_d, stride_d;
+            Number                      reg[dim][n_columns];
+
+            for (int d = 0; d < dim - 1; ++d)
+              {
+                stride_d[d] = Utilities::pow(n_columns, d);
+                idx_d[d]    = (reminder / stride_d[d]) % n_columns;
+
+                for (int n = 0; n < n_columns; ++n)
+                  {
+                    if constexpr (!transpose)
+                      {
+                        reg[d][n] = co_shape_gradients[n * n_columns + idx_d[d]];
+                      }
+                    else
+                      {
+                        reg[d][n] = co_shape_gradients[idx_d[d] * n_columns + n];
+                      }
+                  }
+              }
+
+            for (int n = 0; n < n_columns; ++n)
+              {
+                const int point = elmnt_idx * n_q_points + reminder + n * co_dimension_size;
+                if constexpr (!transpose)
+                  {
+                    reg[dim - 1][n] = in[point];
+                  }
+                else
+                  {
+                    reg[dim - 1][n] = in[(dim - 1) * component_stride + point];
+                  }
+              }
+
+            // main loop following the sum-factorization layout of the last
+            // (dim-1) direction
+            for (int last = 0; last < n_columns; ++last)
+              {
+                const int q_point = elmnt_idx * n_q_points + reminder + last * co_dimension_size;
+
+                if constexpr (!transpose)
+                  {
+                    Number result[dim];
+                    for (int d = 0; d < dim - 1; ++d)
+                      {
+                        const int in_base = q_point - idx_d[d] * stride_d[d];
+
+                        Number res_d = 0;
+                        for (int n = 0; n < n_columns; ++n)
+                          res_d += reg[d][n] * in[in_base + n * stride_d[d]];
+                        result[d] = res_d;
+                      }
+                    {
+                      Number res_d = 0;
+                      for (int n = 0; n < n_columns; ++n)
+                        res_d += co_shape_gradients[n * n_columns + last] * reg[dim - 1][n];
+                      result[dim - 1] = res_d;
+                    }
+
+                    for (int d = 0; d < dim; ++d)
+                      {
+                        if constexpr (add)
+                          {
+                            out[d * component_stride + q_point] += result[d];
+                          }
+                        else
+                          {
+                            out[d * component_stride + q_point] = result[d];
+                          }
+                      }
+                  }
+                else
+                  {
+                    Number result = 0;
+                    for (int d = 0; d < dim - 1; ++d)
+                      {
+                        const int grad_base =
+                          d * component_stride + q_point - idx_d[d] * stride_d[d];
+
+                        for (int n = 0; n < n_columns; ++n)
+                          result += in[grad_base + n * stride_d[d]] * reg[d][n];
+                      }
+                    for (int n = 0; n < n_columns; ++n)
+                      result += reg[dim - 1][n] * co_shape_gradients[last * n_columns + n];
+
+                    if constexpr (add)
+                      {
+                        out[q_point] += result;
+                      }
+                    else
+                      {
+                        out[q_point] = result;
+                      }
+                  }
+              }
+          }
+
+        team_member.team_barrier();
+      }
+
+      /**
+       * Evaluate the full gradient in the collocation space and multiply it
+       * by a tensor T at every quadrature point, in one pass:
+       * out[d1] = sum_d2 T(d1, d2) grad_d2(in). Same loop structure as
+       * co_gradient<false, false>(); T is read once per point.
+       *
+       * T is stored per cell, component-major: component c of the point q
+       * of cell e of the batch at tensor[(e * n_components + c) * n_q_points
+       * + q], with `tensor` pointing to the first cell of the batch.
+       * is_tensor_symmetric = true: n_components = dim(dim+1)/2, the upper
+       * triangle row by row; false: n_components = dim*dim, row-major.
+       *
+       * Gradient component d of the batch starts at
+       * out + d * component_stride.
+       */
+      template <bool is_tensor_symmetric>
+      DEAL_II_HOST_DEVICE void
+      co_gradient_and_multiply_tensor(const Number *in,
+                                      Number       *out,
+                                      const int     component_stride,
+                                      const Number *tensor) const
+      {
+        static_assert(dim >= 1, "dim must be at least 1");
+
+        constexpr int n_q_points        = Utilities::pow(n_columns, dim);
+        constexpr int co_dimension_size = Utilities::pow(n_columns, dim - 1);
+        constexpr int n_components      = is_tensor_symmetric ? (dim * (dim + 1)) / 2 : dim * dim;
+
+        for (int tid = thread_id; tid < n_elements_in_current_batch * co_dimension_size;
+             tid += block_size)
+          {
+            const int elmnt_idx = tid / co_dimension_size;
+            const int reminder  = tid % co_dimension_size;
+
+            const Number *tensor_e =
+              tensor + static_cast<std::size_t>(elmnt_idx) * n_components * n_q_points;
+
+            // Cache in registers what varies only in the inner-most loop over
+            // 'n' but stays constant in the outer loop over 'last':
+            // co_shape_gradients for directions 0,1,...,dim-2, and the in
+            // values in the last (dim-1) direction.
+            Kokkos::Array<int, dim - 1> idx_d, stride_d;
+            Number                      reg[dim][n_columns];
+
+            for (int d = 0; d < dim - 1; ++d)
+              {
+                stride_d[d] = Utilities::pow(n_columns, d);
+                idx_d[d]    = (reminder / stride_d[d]) % n_columns;
+
+                for (int n = 0; n < n_columns; ++n)
+                  reg[d][n] = co_shape_gradients[n * n_columns + idx_d[d]];
+              }
+
+            for (int n = 0; n < n_columns; ++n)
+              reg[dim - 1][n] = in[elmnt_idx * n_q_points + reminder + n * co_dimension_size];
+
+            // main loop following the sum-factorization layout of the last
+            // (dim-1) direction
+            for (int last = 0; last < n_columns; ++last)
+              {
+                const int q_cell  = reminder + last * co_dimension_size;
+                const int q_point = elmnt_idx * n_q_points + q_cell;
+
+                Number grad[dim];
+                for (int d = 0; d < dim - 1; ++d)
+                  {
+                    const int in_base = q_point - idx_d[d] * stride_d[d];
+
+                    Number res_d = 0;
+                    for (int n = 0; n < n_columns; ++n)
+                      res_d += reg[d][n] * in[in_base + n * stride_d[d]];
+                    grad[d] = res_d;
+                  }
+                {
+                  Number res_d = 0;
+                  for (int n = 0; n < n_columns; ++n)
+                    res_d += co_shape_gradients[n * n_columns + last] * reg[dim - 1][n];
+                  grad[dim - 1] = res_d;
+                }
+
+                // each stored component read once
+                Number T[dim][dim];
+                int    component = 0;
+                for (int d1 = 0; d1 < dim; ++d1)
+                  for (int d2 = (is_tensor_symmetric ? d1 : 0); d2 < dim; ++d2)
+                    {
+                      const Number value = tensor_e[component * n_q_points + q_cell];
+                      T[d1][d2]          = value;
+                      if (is_tensor_symmetric)
+                        T[d2][d1] = value;
+                      ++component;
+                    }
+
+                for (int d1 = 0; d1 < dim; ++d1)
+                  {
+                    Number result = 0;
+                    for (int d2 = 0; d2 < dim; ++d2)
+                      result += T[d1][d2] * grad[d2];
+                    out[d1 * component_stride + q_point] = result;
+                  }
+              }
+          }
+
+        team_member.team_barrier();
       }
 
     private:
@@ -626,7 +868,7 @@ namespace Custom
                 typename ViewTypeIn,
                 typename ViewTypeOut>
       DEAL_II_HOST_DEVICE void
-      values(const ViewTypeIn in, ViewTypeOut out) const
+      value(const ViewTypeIn in, ViewTypeOut out) const
       {
         if constexpr (in_place)
           {
@@ -660,7 +902,7 @@ namespace Custom
                 typename ViewTypeIn,
                 typename ViewTypeOut>
       DEAL_II_HOST_DEVICE void
-      gradients(const ViewTypeIn in, ViewTypeOut out) const
+      derivative(const ViewTypeIn in, ViewTypeOut out) const
       {
         if constexpr (in_place)
           {
@@ -694,7 +936,7 @@ namespace Custom
                 typename ViewTypeIn,
                 typename ViewTypeOut>
       DEAL_II_HOST_DEVICE void
-      co_gradients(const ViewTypeIn in, ViewTypeOut out) const
+      co_derivative(const ViewTypeIn in, ViewTypeOut out) const
       {
         if constexpr (in_place)
           {
@@ -720,7 +962,7 @@ namespace Custom
        * Evaluate (transpose = false) or integrate (transpose = true) the
        * full gradient (all `dim` components at once) of a
        * collocation-space finite element function, fusing what would
-       * otherwise be `dim` separate direction-by-direction co_gradients()
+       * otherwise be `dim` separate direction-by-direction co_derivative()
        * calls into a single pass with one register-cached read of `in`
        * per output quadrature point. transpose = false broadcasts one
        * scalar field into `dim` gradient components (the forward,
@@ -730,7 +972,7 @@ namespace Custom
        */
       template <bool transpose, bool add = false, typename ViewTypeIn, typename ViewTypeOut>
       DEAL_II_HOST_DEVICE void
-      co_gradients(const ViewTypeIn in, ViewTypeOut out) const
+      co_gradient(const ViewTypeIn in, ViewTypeOut out) const
       {
         static_assert(dim >= 1, "dim must be at least 1");
         static_assert(ViewTypeIn::rank == (transpose ? 2 : 1),

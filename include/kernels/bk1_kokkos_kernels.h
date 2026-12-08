@@ -148,18 +148,18 @@ namespace BK1
 
                   if constexpr (dim == 1)
                     {
-                      evaluator.template values<0, true, false>(s_values_coarse, s_values_fine);
+                      evaluator.template value<0, true, false>(s_values_coarse, s_values_fine);
                     }
                   else if constexpr (dim == 2)
                     {
-                      evaluator.template values<0, true, false>(s_values_coarse, s_values_fine);
-                      evaluator.template values<1, true, false>(s_values_fine, s_values_coarse);
+                      evaluator.template value<0, true, false>(s_values_coarse, s_values_fine);
+                      evaluator.template value<1, true, false>(s_values_fine, s_values_coarse);
                     }
                   else // dim == 3
                     {
-                      evaluator.template values<0, true, false>(s_values_coarse, s_values_fine);
-                      evaluator.template values<1, true, false>(s_values_fine, s_values_coarse);
-                      evaluator.template values<2, true, false>(s_values_coarse, s_values_fine);
+                      evaluator.template value<0, true, false>(s_values_coarse, s_values_fine);
+                      evaluator.template value<1, true, false>(s_values_fine, s_values_coarse);
+                      evaluator.template value<2, true, false>(s_values_coarse, s_values_fine);
                     }
                 }
                 // Apply weights and scatter fine dof values
@@ -315,18 +315,18 @@ namespace BK1
 
                   if constexpr (dim == 1)
                     {
-                      evaluator.template values<0, false, false>(s_values_fine, s_values_coarse);
+                      evaluator.template value<0, false, false>(s_values_fine, s_values_coarse);
                     }
                   else if constexpr (dim == 2)
                     {
-                      evaluator.template values<1, false, false>(s_values_fine, s_values_coarse);
-                      evaluator.template values<0, false, false>(s_values_coarse, s_values_fine);
+                      evaluator.template value<1, false, false>(s_values_fine, s_values_coarse);
+                      evaluator.template value<0, false, false>(s_values_coarse, s_values_fine);
                     }
                   else // dim == 3
                     {
-                      evaluator.template values<2, false, false>(s_values_fine, s_values_coarse);
-                      evaluator.template values<1, false, false>(s_values_coarse, s_values_fine);
-                      evaluator.template values<0, false, false>(s_values_fine, s_values_coarse);
+                      evaluator.template value<2, false, false>(s_values_fine, s_values_coarse);
+                      evaluator.template value<1, false, false>(s_values_coarse, s_values_fine);
+                      evaluator.template value<0, false, false>(s_values_fine, s_values_coarse);
                     }
                 }
 

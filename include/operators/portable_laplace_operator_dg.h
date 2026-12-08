@@ -13,6 +13,7 @@
 
 #include "base/portable_laplace_operator_base.h"
 #include "kernels/laplace_dg_kokkos_kernels.h"
+#include "kernels/laplace_dg_kokkos_kernels_abstracted.h"
 #include "kernels/portable_local_laplace_operator.h"
 #include "matrix_free/portable_shape_info.h"
 #include "operators/portable_laplace_operator_quad.h"
@@ -56,6 +57,12 @@ namespace Portable
     vmult(
       LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
       const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const override;
+    // vmult() with the cell kernel built from the tensor-product primitives
+    void
+    vmult_abstracted(
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const;
+
 
     void
     vmult_dummy(LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
@@ -164,6 +171,11 @@ namespace Portable
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    jxw_boundary_face;
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters_inner_face;
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters_boundary_face;
+    template <bool abstracted_cell_kernel>
+    void
+    vmult_impl(LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
+               const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const;
+
 
     void
     compute_cell_info();
@@ -283,6 +295,25 @@ namespace Portable
     LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
     const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const
   {
+    vmult_impl<false>(dst, src);
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::vmult_abstracted(
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const
+  {
+    vmult_impl<true>(dst, src);
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  template <bool abstracted_cell_kernel>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::vmult_impl(
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const
+  {
     src.update_ghost_values();
 
     const unsigned int locally_relevant_size = cell_local_info.size() * n_local_dofs;
@@ -311,20 +342,40 @@ namespace Portable
 
     if (n_cells > 0)
       {
-        BK3::DG::compute_cell<dim, fe_degree + 1, n_q_points_1d, Number>(
-          shape_data.shape_values,
-          shape_data.shape_gradients_collocation,
-          geometric_transformation_symmetric_cell,
-          src_device,
-          dst_device,
-          interpolate_quad_to_boundary,
-          face_values_at_quads,
-          face_normal_derivatives_at_quads,
-          dof_indices,
-          n_cells,
-          n_cells_per_batch,
-          n_blocks,
-          threads_per_block);
+        if constexpr (abstracted_cell_kernel)
+          {
+            BK3::DG::compute_cell_abstracted<dim, fe_degree + 1, n_q_points_1d, Number>(
+              shape_data.shape_values,
+              shape_data.shape_gradients_collocation,
+              geometric_transformation_symmetric_cell,
+              src_device,
+              dst_device,
+              interpolate_quad_to_boundary,
+              face_values_at_quads,
+              face_normal_derivatives_at_quads,
+              dof_indices,
+              n_cells,
+              n_cells_per_batch,
+              n_blocks,
+              threads_per_block);
+          }
+        else
+          {
+            BK3::DG::compute_cell<dim, fe_degree + 1, n_q_points_1d, Number>(
+              shape_data.shape_values,
+              shape_data.shape_gradients_collocation,
+              geometric_transformation_symmetric_cell,
+              src_device,
+              dst_device,
+              interpolate_quad_to_boundary,
+              face_values_at_quads,
+              face_normal_derivatives_at_quads,
+              dof_indices,
+              n_cells,
+              n_cells_per_batch,
+              n_blocks,
+              threads_per_block);
+          }
 
         if (n_inner_faces > 0)
           BK3::DG::compute_inner_faces<dim, fe_degree + 1, n_q_points_1d, Number>(

@@ -173,11 +173,11 @@ namespace Custom
                   Kokkos::make_pair(0, data->n_elements_per_batch * n_q_points_1d));
 
                 if (evaluation_flag & EvaluationFlags::gradients)
-                  eval.template gradients<0, true, false, false>(
+                  eval.template derivative<0, true, false, false>(
                     u, Kokkos::subview(grad_u, Kokkos::ALL, 0));
                 if (evaluation_flag & EvaluationFlags::values)
                   {
-                    eval.template values<0, true, false, false>(u, temp);
+                    eval.template value<0, true, false, false>(u, temp);
                     populate_view<false>(data->team_member,
                                          u,
                                          temp,
@@ -194,20 +194,20 @@ namespace Custom
                 // grad x
                 if (evaluation_flag & EvaluationFlags::gradients)
                   {
-                    eval.template gradients<0, true, false, false>(u, temp);
-                    eval.template values<1, true, false, false>(
+                    eval.template derivative<0, true, false, false>(u, temp);
+                    eval.template value<1, true, false, false>(
                       temp, Kokkos::subview(grad_u, Kokkos::ALL, 0));
                   }
 
                 // grad y
-                eval.template values<0, true, false, false>(u, temp);
+                eval.template value<0, true, false, false>(u, temp);
                 if (evaluation_flag & EvaluationFlags::gradients)
-                  eval.template gradients<1, true, false, false>(
+                  eval.template derivative<1, true, false, false>(
                     temp, Kokkos::subview(grad_u, Kokkos::ALL, 1));
 
                 // val: can use values applied in x
                 if (evaluation_flag & EvaluationFlags::values)
-                  eval.template values<1, true, false, false>(temp, u);
+                  eval.template value<1, true, false, false>(temp, u);
               }
             else // dim == 3
               {
@@ -225,30 +225,30 @@ namespace Custom
                 if (evaluation_flag & EvaluationFlags::gradients)
                   {
                     // grad x
-                    eval.template gradients<0, true, false, false>(u, temp1);
-                    eval.template values<1, true, false, false>(temp1, temp2);
-                    eval.template values<2, true, false, false>(
+                    eval.template derivative<0, true, false, false>(u, temp1);
+                    eval.template value<1, true, false, false>(temp1, temp2);
+                    eval.template value<2, true, false, false>(
                       temp2, Kokkos::subview(grad_u, Kokkos::ALL, 0));
                   }
 
                 // grad y
-                eval.template values<0, true, false, false>(u, temp1);
+                eval.template value<0, true, false, false>(u, temp1);
                 if (evaluation_flag & EvaluationFlags::gradients)
                   {
-                    eval.template gradients<1, true, false, false>(temp1, temp2);
-                    eval.template values<2, true, false, false>(
+                    eval.template derivative<1, true, false, false>(temp1, temp2);
+                    eval.template value<2, true, false, false>(
                       temp2, Kokkos::subview(grad_u, Kokkos::ALL, 1));
                   }
 
                 // grad z: can use the values applied in x direction stored in temp1
-                eval.template values<1, true, false, false>(temp1, temp2);
+                eval.template value<1, true, false, false>(temp1, temp2);
                 if (evaluation_flag & EvaluationFlags::gradients)
-                  eval.template gradients<2, true, false, false>(
+                  eval.template derivative<2, true, false, false>(
                     temp2, Kokkos::subview(grad_u, Kokkos::ALL, 2));
 
                 // val: can use the values applied in x & y direction stored in temp2
                 if (evaluation_flag & EvaluationFlags::values)
-                  eval.template values<2, true, false, false>(temp2, u);
+                  eval.template value<2, true, false, false>(temp2, u);
               }
           }
       }
@@ -295,7 +295,7 @@ namespace Custom
                 if ((integration_flag & EvaluationFlags::values) &&
                     !(integration_flag & EvaluationFlags::gradients))
                   {
-                    eval.template values<0, false, false, false>(u, temp);
+                    eval.template value<0, false, false, false>(u, temp);
                     populate_view<false>(data->team_member,
                                          u,
                                          temp,
@@ -305,8 +305,8 @@ namespace Custom
                   {
                     if (integration_flag & EvaluationFlags::values)
                       {
-                        eval.template values<0, false, false, false>(u, temp);
-                        eval.template gradients<0, false, true, false>(
+                        eval.template value<0, false, false, false>(u, temp);
+                        eval.template derivative<0, false, true, false>(
                           Kokkos::subview(grad_u, Kokkos::ALL, 0), temp);
                         populate_view<false>(data->team_member,
                                              u,
@@ -314,7 +314,7 @@ namespace Custom
                                              data->n_elements_in_current_batch * (fe_degree + 1));
                       }
                     else
-                      eval.template gradients<0, false, false, false>(
+                      eval.template derivative<0, false, false, false>(
                         Kokkos::subview(grad_u, Kokkos::ALL, 0), u);
                   }
               }
@@ -328,19 +328,19 @@ namespace Custom
                 if ((integration_flag & EvaluationFlags::values) &&
                     !(integration_flag & EvaluationFlags::gradients))
                   {
-                    eval.template values<1, false, false, false>(u, temp);
-                    eval.template values<0, false, false, false>(temp, u);
+                    eval.template value<1, false, false, false>(u, temp);
+                    eval.template value<0, false, false, false>(temp, u);
                   }
                 if (integration_flag & EvaluationFlags::gradients)
                   {
-                    eval.template gradients<1, false, false, false>(
+                    eval.template derivative<1, false, false, false>(
                       Kokkos::subview(grad_u, Kokkos::ALL, 1), temp);
                     if (integration_flag & EvaluationFlags::values)
-                      eval.template values<1, false, true, false>(u, temp);
-                    eval.template values<0, false, false, false>(temp, u);
-                    eval.template values<1, false, false, false>(
+                      eval.template value<1, false, true, false>(u, temp);
+                    eval.template value<0, false, false, false>(temp, u);
+                    eval.template value<1, false, false, false>(
                       Kokkos::subview(grad_u, Kokkos::ALL, 0), temp);
-                    eval.template gradients<0, false, true, false>(temp, u);
+                    eval.template derivative<0, false, true, false>(temp, u);
                   }
               }
             else // dim == 3
@@ -359,25 +359,25 @@ namespace Custom
                 if ((integration_flag & EvaluationFlags::values) &&
                     !(integration_flag & EvaluationFlags::gradients))
                   {
-                    eval.template values<2, false, false, false>(u, temp1);
-                    eval.template values<1, false, false, false>(temp1, temp2);
-                    eval.template values<0, false, false, false>(temp2, u);
+                    eval.template value<2, false, false, false>(u, temp1);
+                    eval.template value<1, false, false, false>(temp1, temp2);
+                    eval.template value<0, false, false, false>(temp2, u);
                   }
                 if (integration_flag & EvaluationFlags::gradients)
                   {
-                    eval.template gradients<2, false, false, false>(
+                    eval.template derivative<2, false, false, false>(
                       Kokkos::subview(grad_u, Kokkos::ALL, 2), temp1);
                     if (integration_flag & EvaluationFlags::values)
-                      eval.template values<2, false, true, false>(u, temp1);
-                    eval.template values<1, false, false, false>(temp1, temp2);
-                    eval.template values<2, false, false, false>(
+                      eval.template value<2, false, true, false>(u, temp1);
+                    eval.template value<1, false, false, false>(temp1, temp2);
+                    eval.template value<2, false, false, false>(
                       Kokkos::subview(grad_u, Kokkos::ALL, 1), temp1);
-                    eval.template gradients<1, false, true, false>(temp1, temp2);
-                    eval.template values<0, false, false, false>(temp2, u);
-                    eval.template values<2, false, false, false>(
+                    eval.template derivative<1, false, true, false>(temp1, temp2);
+                    eval.template value<0, false, false, false>(temp2, u);
+                    eval.template value<2, false, false, false>(
                       Kokkos::subview(grad_u, Kokkos::ALL, 0), temp1);
-                    eval.template values<1, false, false, false>(temp1, temp2);
-                    eval.template gradients<0, false, true, false>(temp2, u);
+                    eval.template value<1, false, false, false>(temp1, temp2);
+                    eval.template derivative<0, false, true, false>(temp2, u);
                   }
               }
           }
@@ -431,7 +431,7 @@ namespace Custom
 
             // Broadcast: one scalar u feeds all dim independent gradient
             // components
-            eval.template co_gradients<false, false>(u, grad_u);
+            eval.template co_gradient<false, false>(u, grad_u);
           }
       }
 
@@ -465,9 +465,9 @@ namespace Custom
             const auto grad_u = Kokkos::subview(shared_data.gradients, Kokkos::ALL, Kokkos::ALL, c);
 
             if (integration_flag & EvaluationFlags::values)
-              eval.template co_gradients<true, true>(grad_u, u);
+              eval.template co_gradient<true, true>(grad_u, u);
             else
-              eval.template co_gradients<true, false>(grad_u, u);
+              eval.template co_gradient<true, false>(grad_u, u);
           }
       }
     };
@@ -514,7 +514,7 @@ namespace Custom
                 const auto temp =
                   Kokkos::subview(shared_data.scratch_pad, Kokkos::make_pair(0, batch_capacity));
 
-                eval.template values<0, true, false>(u, temp);
+                eval.template value<0, true, false>(u, temp);
 
                 populate_view<false>(data->team_member,
                                      u,
@@ -526,17 +526,17 @@ namespace Custom
                 const auto temp =
                   Kokkos::subview(shared_data.scratch_pad, Kokkos::make_pair(0, batch_capacity));
 
-                eval.template values<0, true, false>(u, temp);
-                eval.template values<1, true, false>(temp, u);
+                eval.template value<0, true, false>(u, temp);
+                eval.template value<1, true, false>(temp, u);
               }
             else // dim == 3
               {
                 const auto temp =
                   Kokkos::subview(shared_data.scratch_pad, Kokkos::make_pair(0, batch_capacity));
 
-                eval.template values<0, true, false>(u, temp);
-                eval.template values<1, true, false>(temp, u);
-                eval.template values<2, true, false>(u, temp);
+                eval.template value<0, true, false>(u, temp);
+                eval.template value<1, true, false>(temp, u);
+                eval.template value<2, true, false>(u, temp);
 
                 populate_view<false>(data->team_member,
                                      u,
@@ -545,7 +545,7 @@ namespace Custom
               }
 
             if (evaluation_flag & EvaluationFlags::gradients)
-              eval.template co_gradients<false, false>(u, grad_u);
+              eval.template co_gradient<false, false>(u, grad_u);
           }
       }
 
@@ -585,9 +585,9 @@ namespace Custom
             if (integration_flag & EvaluationFlags::gradients)
               {
                 if (integration_flag & EvaluationFlags::values)
-                  eval.template co_gradients<true, true>(grad_u, u);
+                  eval.template co_gradient<true, true>(grad_u, u);
                 else
-                  eval.template co_gradients<true, false>(grad_u, u);
+                  eval.template co_gradient<true, false>(grad_u, u);
               }
 
             if constexpr (dim == 1)
@@ -595,7 +595,7 @@ namespace Custom
                 const auto temp =
                   Kokkos::subview(shared_data.scratch_pad, Kokkos::make_pair(0, batch_capacity));
 
-                eval.template values<0, false, false>(u, temp);
+                eval.template value<0, false, false>(u, temp);
 
                 populate_view<false>(data->team_member,
                                      u,
@@ -606,17 +606,17 @@ namespace Custom
               {
                 const auto temp =
                   Kokkos::subview(shared_data.scratch_pad, Kokkos::make_pair(0, batch_capacity));
-                eval.template values<1, false, false>(u, temp);
-                eval.template values<0, false, false>(temp, u);
+                eval.template value<1, false, false>(u, temp);
+                eval.template value<0, false, false>(temp, u);
               }
             else // dim == 3
               {
                 const auto temp =
                   Kokkos::subview(shared_data.scratch_pad, Kokkos::make_pair(0, batch_capacity));
 
-                eval.template values<2, false, false>(u, temp);
-                eval.template values<1, false, false>(temp, u);
-                eval.template values<0, false, false>(u, temp);
+                eval.template value<2, false, false>(u, temp);
+                eval.template value<1, false, false>(temp, u);
+                eval.template value<0, false, false>(u, temp);
 
                 populate_view<false>(data->team_member,
                                      u,
