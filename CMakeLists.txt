@@ -34,6 +34,7 @@ set(_drivers
   geometric_multigrid_bk3
   geometric_multigrid_neumann
   newton_elasticity
+  newton_elasticity_tet
   ph_multigrid
   ph_multigrid_bk3
   plain_laplace_solver
