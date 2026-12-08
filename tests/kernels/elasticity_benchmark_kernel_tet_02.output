@@ -1,0 +1,33 @@
+
+DEAL::linear, degree = 1, n_q_points = 1, affine, teams = 1
+DEAL::OK
+DEAL::linear, degree = 2, n_q_points = 6, affine, teams = 1
+DEAL::OK
+DEAL::linear, degree = 3, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::svk, degree = 2, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::ogden, degree = 2, n_q_points = 14, affine, teams = 1
+DEAL::OK
+DEAL::ogden, degree = 3, n_q_points = 35, affine, teams = 1
+DEAL::OK
+DEAL::svk, degree = 2, n_q_points = 35, curved, teams = 1
+DEAL::OK
+DEAL::ogden, degree = 1, n_q_points = 14, curved, teams = 1
+DEAL::OK
+DEAL::linear, degree = 1, n_q_points = 1, affine, teams = 2
+DEAL::OK
+DEAL::linear, degree = 2, n_q_points = 6, affine, teams = 2
+DEAL::OK
+DEAL::linear, degree = 3, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::svk, degree = 2, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::ogden, degree = 2, n_q_points = 14, affine, teams = 2
+DEAL::OK
+DEAL::ogden, degree = 3, n_q_points = 35, affine, teams = 2
+DEAL::OK
+DEAL::svk, degree = 2, n_q_points = 35, curved, teams = 2
+DEAL::OK
+DEAL::ogden, degree = 1, n_q_points = 14, curved, teams = 2
+DEAL::OK
