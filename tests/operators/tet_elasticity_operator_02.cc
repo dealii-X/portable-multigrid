@@ -123,10 +123,12 @@ test(const std::string &name, const Material &material, const Quadrature<dim> &q
     mapping, dof_handler, 0, Functions::ZeroFunction<dim>(dim), constraints);
   constraints.close();
 
-  const Portable::TetElasticityOperator<degree, double, Material, nq, layout> op(dof_handler,
-                                                                                 constraints,
-                                                                                 quadrature,
-                                                                                 material);
+  // level 0: nothing stored, grad u recomputed from u
+  using Level0 = Portable::RecomputedLinearization<dim, double, Material>;
+  const Portable::TetElasticityOperator<degree, double, Level0, nq, layout> op(dof_handler,
+                                                                               constraints,
+                                                                               quadrature,
+                                                                               material);
 
   // u with zero on the constrained DoFs
   HostVector u(dof_handler.locally_owned_dofs(), relevant, comm);

@@ -108,7 +108,9 @@ test(const std::string &name, const Material &material, const Quadrature<dim> &q
   constraints.close();
 
   // the default quadrature through the constructor without one
-  using Operator    = Portable::TetElasticityOperator<degree, double, Material, nq, layout>;
+  // level 0: nothing stored, grad u recomputed from u
+  using Level0      = Portable::RecomputedLinearization<dim, double, Material>;
+  using Operator    = Portable::TetElasticityOperator<degree, double, Level0, nq, layout>;
   const Operator op = (nq == Portable::default_tet_n_q_points<degree>) ?
                         Operator(dof_handler, constraints, material) :
                         Operator(dof_handler, constraints, quadrature, material);

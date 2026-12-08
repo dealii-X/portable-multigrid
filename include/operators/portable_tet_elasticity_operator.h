@@ -103,6 +103,47 @@ namespace Portable
             P[i][j] = stress[i][j];
       }
     };
+
+
+
+    // The stress with the data of MaterialLinearization per quadrature
+    // point, numbered by the kernel (point_index()). linearize = false: the
+    // stress at grad, storing the data; true: the stress linearized at the
+    // stored data in the direction grad.
+    template <typename number, typename Material, bool linearize>
+    struct TetPointStress
+    {
+      using Linearization = MaterialLinearization<3, number, Material>;
+      using StoredData    = QuadraturePointData<number, typename Linearization::Data>;
+
+      Material   material;
+      StoredData stored;
+
+      DEAL_II_HOST_DEVICE void
+      operator()(const std::size_t point, const number (&grad)[3][3], number (&P)[3][3]) const
+      {
+        Tensor<2, 3, number> g;
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            g[i][j] = grad[i][j];
+
+        Tensor<2, 3, number> stress;
+        if constexpr (linearize)
+          {
+            stress = Linearization::linearized_stress(material, stored.get(point), g);
+          }
+        else
+          {
+            typename Linearization::Data data;
+            stress = Linearization::stress(material, g, data);
+            stored.set(point, data);
+          }
+
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            P[i][j] = stress[i][j];
+      }
+    };
   } // namespace internal
 
 
@@ -125,6 +166,9 @@ namespace Portable
 
   // n_q_points: the size of the quadrature formula, by default
   // QGaussSimplex(fe_degree + 1).
+  // The linearized operator as ElasticityOperator: Material selects through
+  // MaterialLinearization what evaluate_residual_and_linearize() stores per
+  // quadrature point, nothing with RecomputedLinearization (level 0).
   // The constraints may only fix DoFs (Dirichlet); the operator is the
   // identity on them and takes them as zero in u.
   // Only the constraints on the DoFs of the locally owned cells are used:
@@ -151,6 +195,21 @@ namespace Portable
     using LinearizedStress = internal::TetLinearizedStress<number, Material>;
     using LinearizedKernel = Benchmark::
       TetKernel<layout, number, n_shape_functions, n_q_points, LinearizedStress, true, true>;
+    // with the stored data
+    using StoreStress  = internal::TetPointStress<number, Material, false>;
+    using StoredStress = internal::TetPointStress<number, Material, true>;
+    using StoreKernel =
+      Benchmark::TetKernel<layout, number, n_shape_functions, n_q_points, StoreStress, true>;
+    using StoredKernel =
+      Benchmark::TetKernel<layout, number, n_shape_functions, n_q_points, StoredStress, true>;
+    using StoredData = typename StoreStress::StoredData;
+
+    // numbers stored per quadrature point
+    static constexpr unsigned int n_linearization_components = StoredData::n_components;
+
+    // level 0: vmult_linearized() recomputes grad u from its argument u
+    static constexpr bool linearization_from_solution =
+      MaterialLinearization<dim, number, Material>::from_solution;
 
     TetElasticityOperator(const DoFHandler<dim>           &dof_handler,
                           const AffineConstraints<number> &constraints,
@@ -171,20 +230,29 @@ namespace Portable
     void
     vmult(VectorType &dst, const VectorType &u) const;
 
-    // R(u) = vmult(); nothing is stored for the linearized operator
+    // R(u) = vmult(); stores nothing, the linearization point stays
     void
     evaluate_residual(VectorType &residual, const VectorType &u) const
     {
       vmult(residual, u);
     }
 
+    // R(u), storing the material's linearization data at all quadrature
+    // points: u becomes the linearization point of vmult_linearized() and
+    // compute_linearized_diagonal()
+    void
+    evaluate_residual_and_linearize(VectorType &residual, const VectorType &u);
+
     // the operator linearized at u: dst = (grad v, P'(grad u) grad src),
-    // grad u recomputed from u, dst = src on the constrained DoFs
+    // dst = src on the constrained DoFs; u is the u of the last
+    // evaluate_residual_and_linearize(). The stored levels read their data
+    // and not u, level 0 recomputes grad u from u.
     void
     vmult_linearized(VectorType &dst, const VectorType &src, const VectorType &u) const;
 
-    // the diagonal of the operator linearized at u, 1 on the constrained
-    // DoFs. One thread per element; with g_j = J^{-T} e_j and
+    // the diagonal of the operator linearized at u (as vmult_linearized()), 1
+    // on the constrained DoFs. One thread per element, or per (element,
+    // quadrature point) for data stored in that order; with g_j = J^{-T} e_j and
     // C^c[j][l] = JxW (P'(grad u)(e_c x g_j) g_l)_c at a quadrature point,
     // D_(i,c) = sum_q sum_{j,l} d_j phi_i d_l phi_i C^c[j][l]: 9 evaluations
     // of the tangent per point, as kernels/portable_elasticity_diagonal_kernel.h.
@@ -225,8 +293,22 @@ namespace Portable
     Kokkos::View<number *, DeviceSpace> quadrature_weights;
     Material                            material;
 
-    std::unique_ptr<Kernel>           kernel;
+    std::unique_ptr<Kernel> kernel;
+    // level 0
     std::unique_ptr<LinearizedKernel> linearized_kernel;
+
+    // the data of the last evaluate_residual_and_linearize() and its kernels,
+    // set up at the first call (in the constructor if nothing is stored)
+    void
+    setup_stored_kernels();
+
+    StoredData                    linearization_data;
+    std::unique_ptr<StoreKernel>  store_kernel;
+    std::unique_ptr<StoredKernel> stored_kernel;
+
+    // [d][i n_q_points + q] and the weights, for the kernels
+    std::vector<number> dbasis[dim];
+    std::vector<number> weights;
   };
 
 
@@ -346,7 +428,6 @@ namespace Portable
     }
 
     // [i][q], derivatives on the reference cell
-    std::vector<number> dbasis[dim];
     for (unsigned int d = 0; d < dim; ++d)
       {
         dbasis[d].resize(nm * n_q_points);
@@ -354,12 +435,14 @@ namespace Portable
           for (unsigned int q = 0; q < n_q_points; ++q)
             dbasis[d][i * n_q_points + q] = fe_scalar.shape_grad(i, quadrature.point(q))[d];
       }
-    const std::vector<number> weights(quadrature.get_weights().begin(),
-                                      quadrature.get_weights().end());
+    weights.assign(quadrature.get_weights().begin(), quadrature.get_weights().end());
     kernel = std::make_unique<Kernel>(
       n_owned_cells, dbasis[0], dbasis[1], dbasis[2], Stress{material}, weights);
-    linearized_kernel = std::make_unique<LinearizedKernel>(
-      n_owned_cells, dbasis[0], dbasis[1], dbasis[2], LinearizedStress{material}, weights);
+    if constexpr (linearization_from_solution)
+      linearized_kernel = std::make_unique<LinearizedKernel>(
+        n_owned_cells, dbasis[0], dbasis[1], dbasis[2], LinearizedStress{material}, weights);
+    else if (n_linearization_components == 0)
+      setup_stored_kernels();
 
     shape_gradients = Kokkos::View<number *, DeviceSpace>(
       Kokkos::view_alloc(Kokkos::WithoutInitializing, "TetElasticityOperator shape_gradients"),
@@ -431,6 +514,71 @@ namespace Portable
             unsigned int         n_q_points,
             Benchmark::TetLayout layout>
   void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::setup_stored_kernels()
+  {
+    if (n_linearization_components > 0)
+      linearization_data.values =
+        typename StoredData::ViewType("TetElasticityOperator linearization data",
+                                      n_owned_cells * n_q_points);
+    store_kernel  = std::make_unique<StoreKernel>(n_owned_cells,
+                                                 dbasis[0],
+                                                 dbasis[1],
+                                                 dbasis[2],
+                                                 StoreStress{material, linearization_data},
+                                                 weights);
+    stored_kernel = std::make_unique<StoredKernel>(n_owned_cells,
+                                                   dbasis[0],
+                                                   dbasis[1],
+                                                   dbasis[2],
+                                                   StoredStress{material, linearization_data},
+                                                   weights);
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::
+    evaluate_residual_and_linearize(VectorType &residual, const VectorType &u)
+  {
+    if constexpr (linearization_from_solution)
+      {
+        vmult(residual, u);
+      }
+    else
+      {
+        if (store_kernel == nullptr)
+          setup_stored_kernels();
+
+        residual = 0.;
+        u.update_ghost_values();
+
+        if (n_owned_cells > 0)
+          store_kernel->apply(geometry,
+                              internal::TetGlobalAccess<number, n_shape_functions>{
+                                dof_indices, u.get_values(), residual.get_values()},
+                              store_kernel->default_n_teams());
+        Kokkos::fence();
+
+        residual.compress(VectorOperation::add);
+        u.zero_out_ghost_values();
+
+        copy_constrained_values(residual, u);
+      }
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
   TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::vmult_linearized(
     VectorType       &dst,
     const VectorType &src,
@@ -438,21 +586,41 @@ namespace Portable
   {
     dst = 0.;
     src.update_ghost_values();
-    const bool u_has_ghosts = u.has_ghost_elements();
-    if (!u_has_ghosts)
-      u.update_ghost_values();
 
-    if (n_owned_cells > 0)
-      linearized_kernel->apply(geometry,
+    if constexpr (linearization_from_solution)
+      {
+        const bool u_has_ghosts = u.has_ghost_elements();
+        if (!u_has_ghosts)
+          u.update_ghost_values();
+
+        if (n_owned_cells > 0)
+          linearized_kernel->apply(geometry,
+                                   internal::TetGlobalAccess<number, n_shape_functions>{
+                                     dof_indices,
+                                     src.get_values(),
+                                     dst.get_values(),
+                                     u.get_values()},
+                                   linearized_kernel->default_n_teams());
+        Kokkos::fence();
+
+        if (!u_has_ghosts)
+          u.zero_out_ghost_values();
+      }
+    else
+      {
+        AssertThrow(stored_kernel != nullptr,
+                    ExcMessage("vmult_linearized() needs evaluate_residual_and_linearize() first"));
+
+        if (n_owned_cells > 0)
+          stored_kernel->apply(geometry,
                                internal::TetGlobalAccess<number, n_shape_functions>{
-                                 dof_indices, src.get_values(), dst.get_values(), u.get_values()},
-                               linearized_kernel->default_n_teams());
-    Kokkos::fence();
+                                 dof_indices, src.get_values(), dst.get_values()},
+                               stored_kernel->default_n_teams());
+        Kokkos::fence();
+      }
 
     dst.compress(VectorOperation::add);
     src.zero_out_ghost_values();
-    if (!u_has_ghosts)
-      u.zero_out_ghost_values();
 
     copy_constrained_values(dst, src);
   }
@@ -470,98 +638,235 @@ namespace Portable
   {
     constexpr unsigned int nm = n_shape_functions;
     constexpr unsigned int nq = n_q_points;
-    // grad u at the point, or the data the material folds from it
-    using PointMaterial      = RecomputedLinearization<dim, number, Material>;
-    using PointLinearization = DiagonalLinearization<dim, number, PointMaterial>;
+    // grad u at the point (level 0) or the stored data, folded if the
+    // material can
+    using PointLinearization   = DiagonalLinearization<dim, number, Material>;
+    constexpr bool from_solution = linearization_from_solution;
+
+    AssertThrow(from_solution || stored_kernel != nullptr,
+                ExcMessage(
+                  "compute_linearized_diagonal() needs evaluate_residual_and_linearize() first"));
 
     initialize_dof_vector(diagonal);
     const bool u_has_ghosts = u.has_ghost_elements();
-    if (!u_has_ghosts)
+    if (from_solution && !u_has_ghosts)
       u.update_ghost_values();
 
     const internal::TetGlobalAccess<number, nm>     access{dof_indices,
                                                        nullptr,
                                                        diagonal.get_values(),
                                                        u.get_values()};
-    const PointMaterial                             point_material(material);
+    const Material                                  point_material = material;
+    const StoredData                                stored         = linearization_data;
+    const std::size_t                               n_elements     = n_owned_cells;
     const Kokkos::View<const number *, DeviceSpace> G(geometry);
     const Kokkos::View<const number *, DeviceSpace> db(shape_gradients);
     const Kokkos::View<const number *, DeviceSpace> weights(quadrature_weights);
 
-    Kokkos::parallel_for(
-      "TetElasticityOperator diagonal",
-      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
-      KOKKOS_LAMBDA(const std::size_t cell) {
-        number r[3][nm];
-        for (unsigned int c = 0; c < 3; ++c)
-          for (unsigned int i = 0; i < nm; ++i)
-            r[c][i] = 0.;
+    // the stored data of the kernels with a thread per (cell, quadrature
+    // point) is ordered [cell][q]
+    constexpr bool per_cell = from_solution || layout == Benchmark::TetLayout::element;
 
-        // J[d][a] = d xi_d / d x_a
-        const number det = G(10 * cell);
-        number       J[3][3];
-        for (unsigned int d = 0; d < 3; ++d)
-          for (unsigned int a = 0; a < 3; ++a)
-            J[d][a] = G(10 * cell + 1 + 3 * d + a);
+    if constexpr (per_cell)
+      {
+          Kokkos::parallel_for(
+            "TetElasticityOperator diagonal",
+            Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
+            KOKKOS_LAMBDA(const std::size_t cell) {
+              number r[3][nm];
+              for (unsigned int c = 0; c < 3; ++c)
+                for (unsigned int i = 0; i < nm; ++i)
+                  r[c][i] = 0.;
 
-        for (unsigned int q = 0; q < nq; ++q)
-          {
-            // du[d][c] = d u_c / d xi_d
-            number du[3][3] = {};
-            for (unsigned int c = 0; c < 3; ++c)
-              for (unsigned int i = 0; i < nm; ++i)
+              // J[d][a] = d xi_d / d x_a
+              const number det = G(10 * cell);
+              number       J[3][3];
+              for (unsigned int d = 0; d < 3; ++d)
+                for (unsigned int a = 0; a < 3; ++a)
+                  J[d][a] = G(10 * cell + 1 + 3 * d + a);
+
+              for (unsigned int q = 0; q < nq; ++q)
                 {
-                  const number u_i = access.read_state(c, cell, i);
-                  for (unsigned int d = 0; d < 3; ++d)
-                    du[d][c] += db((d * nq + q) * nm + i) * u_i;
-                }
-            Tensor<2, dim, number> grad_u;
-            for (unsigned int c = 0; c < 3; ++c)
-              for (unsigned int a = 0; a < 3; ++a)
-                grad_u[c][a] = du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                  Tensor<2, dim, number> grad_u;
+                  if (from_solution)
+                    {
+                      // du[d][c] = d u_c / d xi_d
+                      number du[3][3] = {};
+                      for (unsigned int c = 0; c < 3; ++c)
+                        for (unsigned int i = 0; i < nm; ++i)
+                          {
+                            const number u_i = access.read_state(c, cell, i);
+                            for (unsigned int d = 0; d < 3; ++d)
+                              du[d][c] += db((d * nq + q) * nm + i) * u_i;
+                          }
+                      for (unsigned int c = 0; c < 3; ++c)
+                        for (unsigned int a = 0; a < 3; ++a)
+                          grad_u[c][a] = du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                    }
 
-            const auto prepared = PointLinearization::prepare(point_material, grad_u, {});
+                  // level 0: no component, nothing read
+                  const auto prepared =
+                    PointLinearization::prepare(point_material,
+                                                grad_u,
+                                                stored.get(StoredKernel::point_index(cell, q, n_elements)));
 
-            // C[c][j][l]
-            const number JxW = det * weights(q);
-            number       C[3][3][3];
-            for (unsigned int c = 0; c < 3; ++c)
-              for (unsigned int j = 0; j < 3; ++j)
-                {
-                  Tensor<2, dim, number> direction;
-                  for (unsigned int a = 0; a < 3; ++a)
-                    direction[c][a] = J[j][a];
-                  const Tensor<2, dim, number> dP =
-                    PointLinearization::linearized_stress(point_material, prepared, direction);
-                  for (unsigned int l = 0; l < 3; ++l)
-                    C[c][j][l] =
-                      JxW * (dP[c][0] * J[l][0] + dP[c][1] * J[l][1] + dP[c][2] * J[l][2]);
-                }
-
-            for (unsigned int i = 0; i < nm; ++i)
-              {
-                number b[3];
-                for (unsigned int d = 0; d < 3; ++d)
-                  b[d] = db((d * nq + q) * nm + i);
-                for (unsigned int c = 0; c < 3; ++c)
-                  {
-                    number sum = 0.;
+                  // C[c][j][l]
+                  const number JxW = det * weights(q);
+                  number       C[3][3][3];
+                  for (unsigned int c = 0; c < 3; ++c)
                     for (unsigned int j = 0; j < 3; ++j)
-                      for (unsigned int l = 0; l < 3; ++l)
-                        sum += b[j] * b[l] * C[c][j][l];
-                    r[c][i] += sum;
-                  }
-              }
-          }
+                      {
+                        Tensor<2, dim, number> direction;
+                        for (unsigned int a = 0; a < 3; ++a)
+                          direction[c][a] = J[j][a];
+                        const Tensor<2, dim, number> dP =
+                          PointLinearization::linearized_stress(point_material, prepared, direction);
+                        for (unsigned int l = 0; l < 3; ++l)
+                          C[c][j][l] =
+                            JxW * (dP[c][0] * J[l][0] + dP[c][1] * J[l][1] + dP[c][2] * J[l][2]);
+                      }
 
-        for (unsigned int c = 0; c < 3; ++c)
-          for (unsigned int i = 0; i < nm; ++i)
-            access.write(c, cell, i, r[c][i]);
-      });
+                  for (unsigned int i = 0; i < nm; ++i)
+                    {
+                      number b[3];
+                      for (unsigned int d = 0; d < 3; ++d)
+                        b[d] = db((d * nq + q) * nm + i);
+                      for (unsigned int c = 0; c < 3; ++c)
+                        {
+                          number sum = 0.;
+                          for (unsigned int j = 0; j < 3; ++j)
+                            for (unsigned int l = 0; l < 3; ++l)
+                              sum += b[j] * b[l] * C[c][j][l];
+                          r[c][i] += sum;
+                        }
+                    }
+                }
+
+              for (unsigned int c = 0; c < 3; ++c)
+                for (unsigned int i = 0; i < nm; ++i)
+                  access.write(c, cell, i, r[c][i]);
+            });
+      }
+    else if (n_owned_cells > 0)
+      {
+        // A team works on a batch of cells: one thread per (cell, quadrature
+        // point) reads the data and leaves the symmetric part of C^c in
+        // shared memory, 18 numbers per point; then one thread per (cell,
+        // shape function) sums over the points.
+        constexpr unsigned int n_sym      = 18;
+        constexpr unsigned int block_size = 256;
+        static_assert(nq <= block_size && nm <= block_size, "more threads per team needed");
+        constexpr unsigned int by_threads = block_size / (nq > nm ? nq : nm);
+        constexpr unsigned int by_memory  = 32768u / (n_sym * nq * sizeof(number));
+        constexpr unsigned int batch =
+          (by_threads < by_memory) ? by_threads : (by_memory > 0u ? by_memory : 1u);
+        constexpr bool one_thread_per_team =
+          std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+
+        const std::size_t  n_batches  = (n_owned_cells + batch - 1) / batch;
+        const std::size_t  amortized  = (n_batches + 15) / 16;
+        const unsigned int n_teams    = (n_batches <= 512) ? n_batches :
+                                                             (amortized > 512 ? amortized : 512);
+        const unsigned int shmem_size = batch * nq * n_sym * sizeof(number);
+
+        using member_type = Kokkos::TeamPolicy<DeviceSpace::execution_space>::member_type;
+        Kokkos::TeamPolicy<DeviceSpace::execution_space> policy(n_teams,
+                                                                one_thread_per_team ? 1 :
+                                                                                      block_size);
+        policy.set_scratch_size(0, Kokkos::PerTeam(shmem_size));
+
+        Kokkos::parallel_for(
+          "TetElasticityOperator diagonal, per point", policy, KOKKOS_LAMBDA(member_type team) {
+            number *S = (number *)team.team_shmem().get_shmem(shmem_size);
+
+            const unsigned int rank        = team.team_rank();
+            const unsigned int team_size   = team.team_size();
+            const unsigned int league_size = team.league_size();
+
+            for (std::size_t b = team.league_rank(); b < n_batches; b += league_size)
+              {
+                const std::size_t  first     = b * batch;
+                const std::size_t  remaining = n_elements - first;
+                const unsigned int n = (batch < remaining) ? batch : (unsigned int)remaining;
+
+                for (unsigned int tid = rank; tid < batch * nq; tid += team_size)
+                  {
+                    const unsigned int e = tid / nq;
+                    const unsigned int q = tid % nq;
+                    if (e < n)
+                      {
+                        const std::size_t cell = first + e;
+
+                        // J[d][a] = d xi_d / d x_a
+                        const number JxW = G(10 * cell) * weights(q);
+                        number       J[3][3];
+                        for (unsigned int d = 0; d < 3; ++d)
+                          for (unsigned int a = 0; a < 3; ++a)
+                            J[d][a] = G(10 * cell + 1 + 3 * d + a);
+
+                        const auto prepared = PointLinearization::prepare(
+                          point_material,
+                          Tensor<2, dim, number>(),
+                          stored.get(StoredKernel::point_index(cell, q, n_elements)));
+
+                        for (unsigned int c = 0; c < 3; ++c)
+                          {
+                            number C[3][3];
+                            for (unsigned int j = 0; j < 3; ++j)
+                              {
+                                Tensor<2, dim, number> direction;
+                                for (unsigned int a = 0; a < 3; ++a)
+                                  direction[c][a] = J[j][a];
+                                const Tensor<2, dim, number> dP =
+                                  PointLinearization::linearized_stress(point_material,
+                                                                        prepared,
+                                                                        direction);
+                                for (unsigned int l = 0; l < 3; ++l)
+                                  C[j][l] = JxW * (dP[c][0] * J[l][0] + dP[c][1] * J[l][1] +
+                                                   dP[c][2] * J[l][2]);
+                              }
+                            number *s = S + (tid * 3 + c) * 6;
+                            s[0]      = C[0][0];
+                            s[1]      = C[1][1];
+                            s[2]      = C[2][2];
+                            s[3]      = C[0][1] + C[1][0];
+                            s[4]      = C[0][2] + C[2][0];
+                            s[5]      = C[1][2] + C[2][1];
+                          }
+                      }
+                  }
+                team.team_barrier();
+
+                for (unsigned int tid = rank; tid < batch * nm; tid += team_size)
+                  {
+                    const unsigned int e = tid / nm;
+                    const unsigned int i = tid % nm;
+                    if (e < n)
+                      {
+                        number r[3] = {0., 0., 0.};
+                        for (unsigned int q = 0; q < nq; ++q)
+                          {
+                            const number b0 = db((0 * nq + q) * nm + i);
+                            const number b1 = db((1 * nq + q) * nm + i);
+                            const number b2 = db((2 * nq + q) * nm + i);
+                            const number w[6] = {b0 * b0, b1 * b1, b2 * b2, b0 * b1, b0 * b2, b1 * b2};
+                            const number *s   = S + (e * nq + q) * 18;
+                            for (unsigned int c = 0; c < 3; ++c)
+                              for (unsigned int k = 0; k < 6; ++k)
+                                r[c] += w[k] * s[6 * c + k];
+                          }
+                        for (unsigned int c = 0; c < 3; ++c)
+                          access.write(c, first + e, i, r[c]);
+                      }
+                  }
+                team.team_barrier();
+              }
+          });
+      }
     Kokkos::fence();
 
     diagonal.compress(VectorOperation::add);
-    if (!u_has_ghosts)
+    if (from_solution && !u_has_ghosts)
       u.zero_out_ghost_values();
 
     const auto constrained     = constrained_dofs;

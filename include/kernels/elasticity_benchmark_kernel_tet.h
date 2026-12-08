@@ -36,6 +36,10 @@
 // Access has read_state(c, element, i) for the state u in addition to
 // read() for the direction, the team keeps both in shared memory, and
 // Stress is stress(grad_state, grad, P).
+// A Stress callable as stress(point, grad, P) gets the index of the
+// quadrature point, point_index(element, q, n_elements) = element * nq + q,
+// for data per point: stored by the residual, read by the operator
+// linearized at it (linearized = false).
 
 #ifndef kernels_elasticity_benchmark_kernel_tet_h
 #define kernels_elasticity_benchmark_kernel_tet_h
@@ -91,11 +95,22 @@ namespace Benchmark
   {
     template <typename Stress, typename T>
     KOKKOS_INLINE_FUNCTION static void
-    stress(const Stress &stress, const T (&grad_state)[3][3], const T (&grad)[3][3], T (&P)[3][3])
+    stress(const Stress     &stress,
+           const std::size_t point,
+           const T (&grad_state)[3][3],
+           const T (&grad)[3][3],
+           T (&P)[3][3])
     {
       if constexpr (linearized)
         {
           stress(grad_state, grad, P);
+        }
+      else if constexpr (std::is_invocable_v<const Stress &,
+                                             std::size_t,
+                                             const T (&)[3][3],
+                                             T (&)[3][3]>)
+        {
+          stress(point, grad, P);
         }
       else
         {
@@ -287,6 +302,14 @@ namespace Benchmark
     team_size()
     {
       return one_thread_per_team ? 1u : blockSize;
+    }
+
+    // the index passed to Stress: consecutive for the threads of the stress,
+    // one per (element, quadrature point)
+    KOKKOS_INLINE_FUNCTION static constexpr std::size_t
+    point_index(const std::size_t element, const unsigned int q, const std::size_t)
+    {
+      return element * nq + q;
     }
 
     // out = A in on the element-local arrays of TetElementAccess
@@ -485,7 +508,8 @@ namespace Benchmark
                         }
 
                       T P[3][3];
-                      TetLinearization<linearized>::stress(stress, grad_state, grad, P);
+                      TetLinearization<linearized>::stress(
+                        stress, point_index(batchOffset + e, q, nelmt), grad_state, grad, P);
 
                       // f[3 c + d] = w det J sum_a P[c][a] d xi_d / d x_a
                       T f[9];
