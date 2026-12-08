@@ -6,7 +6,10 @@
 // and stores the result, all in registers; no barrier apart from the one
 // after the load of the derivatives of the shape functions into shared
 // memory. A team of blockSize threads goes through batches of blockSize
-// elements. On a host backend a team has one thread.
+// elements. On a host backend a team has one thread. With linearized =
+// true (the derivative of the stress at a state, see the benchmark kernel)
+// the values of the state are in shared memory, [value][thread];
+// tet_element_block_size() is the team size for which they fit.
 
 #ifndef kernels_elasticity_tet_element_kernel_h
 #define kernels_elasticity_tet_element_kernel_h
@@ -21,12 +24,27 @@
 
 namespace Benchmark
 {
+  // blockSize of ElasticityTetElementKernel: 128, less if the state of the
+  // linearized kernel does not fit into 32 kB of shared memory
+  template <typename T>
+  constexpr unsigned int
+  tet_element_block_size(const unsigned int nm, const bool linearized)
+  {
+    unsigned int n = 128u;
+    while (linearized && 3u * nm * n * sizeof(T) > 32768u && n > 16u)
+      n /= 2u;
+    return n;
+  }
+
+
+
   template <typename T,
             const unsigned int nm,
             const unsigned int nq,
-            typename Stress              = LinearElasticStress<T>,
-            const unsigned int blockSize = 128u,
-            const bool         affine    = false>
+            typename Stress               = LinearElasticStress<T>,
+            const unsigned int blockSize  = 128u,
+            const bool         affine     = false,
+            const bool         linearized = false>
   class ElasticityTetElementKernel
   {
   public:
@@ -40,8 +58,11 @@ namespace Benchmark
 
     static constexpr unsigned int nelmtPerBatch = blockSize;
     static constexpr unsigned int nDb           = 3u * nq * nm;
-    // the derivatives of the shape functions in shared memory up to 32 kB
-    static constexpr bool useShmemDb = nDb * sizeof(T) <= 32768u;
+    // linearized: the state, [3 nm][blockSize]
+    static constexpr unsigned int nState = linearized ? 3u * nm * blockSize : 0u;
+    // the derivatives of the shape functions in shared memory up to 40 kB
+    // in all
+    static constexpr bool useShmemDb = (nDb + nState) * sizeof(T) <= 40960u;
 
     ElasticityTetElementKernel(const std::size_t     nelmt,
                                const std::vector<T> &dbasis0,
@@ -115,6 +136,17 @@ namespace Benchmark
       apply(d_G, TetElementAccess<T, nm>{d_in, d_out, nelmt}, numBlocks);
     }
 
+    // linearized: out = A'(state) in
+    void
+    apply(const View        &d_G,
+          const View        &d_in,
+          const View        &d_out,
+          const View        &d_state,
+          const unsigned int numBlocks) const
+    {
+      apply(d_G, TetElementAccess<T, nm>{d_in, d_out, nelmt, d_state}, numBlocks);
+    }
+
     // numBlocks teams, each one going through every numBlocks-th batch. Not
     // fenced.
     template <typename Access>
@@ -130,15 +162,22 @@ namespace Benchmark
       const Kokkos::View<const T *, Kokkos::MemoryTraits<Kokkos::RandomAccess>> d_weights_ro(
         d_weights);
 
-      const unsigned int shmem_size = (useShmemDb ? nDb : 1u) * sizeof(T);
+      const unsigned int shmem_size = ((useShmemDb ? nDb : 1u) + nState) * sizeof(T);
 
       typedef Kokkos::TeamPolicy<>::member_type member_type;
       Kokkos::TeamPolicy<>                      policy(numBlocks, team_size());
-      policy.set_scratch_size(0, Kokkos::PerTeam(shmem_size));
+      // level 0: shared memory on the GPU. The host backends limit it to
+      // 32 KB, there level 1 beyond that
+      const bool on_host =
+        std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>;
+      const int scratch_level =
+        on_host && static_cast<int>(shmem_size) > Kokkos::TeamPolicy<>::scratch_size_max(0) ? 1 : 0;
+      policy.set_scratch_size(scratch_level, Kokkos::PerTeam(shmem_size));
 
       Kokkos::parallel_for(
         "Benchmark::ElasticityTetElementKernel", policy, KOKKOS_LAMBDA(member_type team) {
-          T *s_db = (T *)team.team_shmem().get_shmem(shmem_size);
+          T *s_db    = (T *)team.team_scratch(scratch_level).get_shmem(shmem_size);
+          T *s_state = s_db + (useShmemDb ? nDb : 1u);
 
           const unsigned int threadIdx  = team.team_rank();
           const unsigned int teamSize   = team.team_size();
@@ -167,6 +206,14 @@ namespace Benchmark
                           {
                             u[c][i] = access.read(c, element, i);
                             r[c][i] = T(0);
+                            if (linearized)
+                              {
+                                s_state[(c * nm + i) * blockSize + tid] =
+                                  TetLinearization<linearized>::template read_state<T>(access,
+                                                                                       c,
+                                                                                       element,
+                                                                                       i);
+                              }
                           }
                       }
 
@@ -192,8 +239,9 @@ namespace Benchmark
                               J[d][a] = d_G_ro(g_base + (1u + 3u * d + a) * g_stride);
                           }
 
-                        // du[d][c] = d u_c / d xi_d
-                        T du[3][3] = {};
+                        // du[d][c] = d u_c / d xi_d, of the state as well
+                        T du[3][3]       = {};
+                        T du_state[3][3] = {};
 #pragma unroll
                         for (unsigned int d = 0u; d < 3u; ++d)
                           {
@@ -212,21 +260,33 @@ namespace Benchmark
                                 du[d][0] += b * u[0][i];
                                 du[d][1] += b * u[1][i];
                                 du[d][2] += b * u[2][i];
+                                if (linearized)
+                                  {
+                                    du_state[d][0] += b * s_state[(0u * nm + i) * blockSize + tid];
+                                    du_state[d][1] += b * s_state[(1u * nm + i) * blockSize + tid];
+                                    du_state[d][2] += b * s_state[(2u * nm + i) * blockSize + tid];
+                                  }
                               }
                           }
 
                         T grad[3][3];
+                        T grad_state[3][3];
 #pragma unroll
                         for (unsigned int c = 0u; c < 3u; ++c)
                           {
 #pragma unroll
                             for (unsigned int a = 0u; a < 3u; ++a)
-                              grad[c][a] =
-                                du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                              {
+                                grad[c][a] =
+                                  du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+                                grad_state[c][a] = du_state[0][c] * J[0][a] +
+                                                   du_state[1][c] * J[1][a] +
+                                                   du_state[2][c] * J[2][a];
+                              }
                           }
 
                         T P[3][3];
-                        stress(grad, P);
+                        TetLinearization<linearized>::stress(stress, grad_state, grad, P);
 
                         // f[c][d] = w det J sum_a P[c][a] d xi_d / d x_a
                         T f[3][3];
@@ -300,17 +360,26 @@ namespace Benchmark
             unsigned int nm,
             unsigned int nq,
             typename Stress,
-            bool affine>
+            bool affine,
+            bool linearized = false>
   using TetKernel = std::conditional_t<
     layout == TetLayout::element,
-    ElasticityTetElementKernel<T, nm, nq, Stress, 128u, affine>,
-    LinearElasticityTetKernel<T,
-                              nm,
-                              nq,
-                              Stress,
-                              256u,
-                              affine,
-                              layout == TetLayout::packed ? tet_packed_elements<T>(nm, nq) : 0u>>;
+    ElasticityTetElementKernel<T,
+                               nm,
+                               nq,
+                               Stress,
+                               tet_element_block_size<T>(nm, linearized),
+                               affine,
+                               linearized>,
+    LinearElasticityTetKernel<
+      T,
+      nm,
+      nq,
+      Stress,
+      256u,
+      affine,
+      layout == TetLayout::packed ? tet_packed_elements<T>(nm, nq, 256u, linearized ? 2u : 1u) : 0u,
+      linearized>>;
 } // namespace Benchmark
 
 #endif

@@ -10,6 +10,7 @@
 #include <deal.II/base/mpi.h>
 #include <deal.II/base/partitioner.h>
 #include <deal.II/base/quadrature.h>
+#include <deal.II/base/quadrature_lib.h>
 
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_tools.h>
@@ -27,6 +28,9 @@
 #include "kernels/elasticity_tet_element_kernel.h"
 #include "operators/portable_elasticity_operator.h"
 
+// after the operator: needs its FEEvaluation
+#include "kernels/portable_elasticity_diagonal_kernel.h"
+
 DEAL_II_NAMESPACE_OPEN
 
 namespace Portable
@@ -43,6 +47,8 @@ namespace Portable
       Kokkos::View<const unsigned int *, MemorySpace::Default::kokkos_space> dof_indices;
       const number                                                          *src;
       number                                                                *dst;
+      // linearized kernels: the state
+      const number *state = nullptr;
 
       KOKKOS_INLINE_FUNCTION number
       read(const unsigned int c, const std::size_t cell, const unsigned int i) const
@@ -61,6 +67,41 @@ namespace Portable
         if (dof != numbers::invalid_unsigned_int)
           Kokkos::atomic_add(&dst[dof], value);
       }
+
+      KOKKOS_INLINE_FUNCTION number
+      read_state(const unsigned int c, const std::size_t cell, const unsigned int i) const
+      {
+        const unsigned int dof = dof_indices((3 * cell + c) * nm + i);
+        return (dof == numbers::invalid_unsigned_int) ? number(0) : state[dof];
+      }
+    };
+
+
+
+    // Material::linearized_stress(grad_u, grad_du) on the arrays of the
+    // kernels for tetrahedra
+    template <typename number, typename Material>
+    struct TetLinearizedStress
+    {
+      Material material;
+
+      DEAL_II_HOST_DEVICE void
+      operator()(const number (&grad_state)[3][3],
+                 const number (&grad)[3][3],
+                 number (&P)[3][3]) const
+      {
+        Tensor<2, 3, number> grad_u, grad_du;
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            {
+              grad_u[i][j]  = grad_state[i][j];
+              grad_du[i][j] = grad[i][j];
+            }
+        const Tensor<2, 3, number> stress = material.linearized_stress(grad_u, grad_du);
+        for (unsigned int i = 0; i < 3; ++i)
+          for (unsigned int j = 0; j < 3; ++j)
+            P[i][j] = stress[i][j];
+      }
     };
   } // namespace internal
 
@@ -73,14 +114,29 @@ namespace Portable
 
 
 
-  // n_q_points: the size of the quadrature formula given to the constructor.
+  // the size of QGaussSimplex<3>(fe_degree + 1), the quadrature of ExaDG:
+  // 6, 14, 35 points for degree 1, 2, 3
+  template <int fe_degree>
+  constexpr unsigned int default_tet_n_q_points = (fe_degree == 1) ? 6u :
+                                                  (fe_degree == 2) ? 14u :
+                                                                     35u;
+
+
+
+  // n_q_points: the size of the quadrature formula, by default
+  // QGaussSimplex(fe_degree + 1).
   // The constraints may only fix DoFs (Dirichlet); the operator is the
   // identity on them and takes them as zero in u.
+  // Only the constraints on the DoFs of the locally owned cells are used:
+  // on a parallel::fullydistributed::Triangulation the outer faces of the
+  // ghost cells are boundary faces with boundary id 0, so
+  // VectorTools::interpolate_boundary_values() for that id also constrains
+  // their DoFs, none of which belongs to a locally owned cell.
   template <int fe_degree,
             typename number,
             typename Material,
-            unsigned int         n_q_points,
-            Benchmark::TetLayout layout = default_tet_layout<fe_degree>>
+            unsigned int         n_q_points = default_tet_n_q_points<fe_degree>,
+            Benchmark::TetLayout layout     = default_tet_layout<fe_degree>>
   class TetElasticityOperator
   {
   public:
@@ -92,11 +148,21 @@ namespace Portable
     using Stress     = internal::BenchmarkStress<number, Material>;
     using Kernel =
       Benchmark::TetKernel<layout, number, n_shape_functions, n_q_points, Stress, true>;
+    using LinearizedStress = internal::TetLinearizedStress<number, Material>;
+    using LinearizedKernel = Benchmark::
+      TetKernel<layout, number, n_shape_functions, n_q_points, LinearizedStress, true, true>;
 
     TetElasticityOperator(const DoFHandler<dim>           &dof_handler,
                           const AffineConstraints<number> &constraints,
                           const Quadrature<dim>           &quadrature,
                           const Material                  &material);
+
+    // with QGaussSimplex(fe_degree + 1)
+    TetElasticityOperator(const DoFHandler<dim>           &dof_handler,
+                          const AffineConstraints<number> &constraints,
+                          const Material                  &material)
+      : TetElasticityOperator(dof_handler, constraints, QGaussSimplex<dim>(fe_degree + 1), material)
+    {}
 
     void
     initialize_dof_vector(VectorType &vec) const;
@@ -104,6 +170,30 @@ namespace Portable
     // dst = (grad v, material.stress(grad u)), dst = u on the constrained DoFs
     void
     vmult(VectorType &dst, const VectorType &u) const;
+
+    // R(u) = vmult(); nothing is stored for the linearized operator
+    void
+    evaluate_residual(VectorType &residual, const VectorType &u) const
+    {
+      vmult(residual, u);
+    }
+
+    // the operator linearized at u: dst = (grad v, P'(grad u) grad src),
+    // grad u recomputed from u, dst = src on the constrained DoFs
+    void
+    vmult_linearized(VectorType &dst, const VectorType &src, const VectorType &u) const;
+
+    // the diagonal of the operator linearized at u, 1 on the constrained
+    // DoFs. One thread per element; with g_j = J^{-T} e_j and
+    // C^c[j][l] = JxW (P'(grad u)(e_c x g_j) g_l)_c at a quadrature point,
+    // D_(i,c) = sum_q sum_{j,l} d_j phi_i d_l phi_i C^c[j][l]: 9 evaluations
+    // of the tangent per point, as kernels/portable_elasticity_diagonal_kernel.h.
+    void
+    compute_linearized_diagonal(VectorType &diagonal, const VectorType &u) const;
+
+    // dst = src on the constrained DoFs (public for nvcc: it has a kernel)
+    void
+    copy_constrained_values(VectorType &dst, const VectorType &src) const;
 
     std::size_t
     n_cells() const
@@ -130,7 +220,13 @@ namespace Portable
     // [cell][10]: det J, then d xi_d / d x_e
     Kokkos::View<number *, DeviceSpace> geometry;
 
-    std::unique_ptr<Kernel> kernel;
+    // for the diagonal: [(d n_q_points + q) nm + i] and the weights
+    Kokkos::View<number *, DeviceSpace> shape_gradients;
+    Kokkos::View<number *, DeviceSpace> quadrature_weights;
+    Material                            material;
+
+    std::unique_ptr<Kernel>           kernel;
+    std::unique_ptr<LinearizedKernel> linearized_kernel;
   };
 
 
@@ -145,6 +241,7 @@ namespace Portable
     const AffineConstraints<number> &constraints,
     const Quadrature<dim>           &quadrature,
     const Material                  &material)
+    : material(material)
   {
     constexpr unsigned int nm = n_shape_functions;
 
@@ -261,6 +358,26 @@ namespace Portable
                                       quadrature.get_weights().end());
     kernel = std::make_unique<Kernel>(
       n_owned_cells, dbasis[0], dbasis[1], dbasis[2], Stress{material}, weights);
+    linearized_kernel = std::make_unique<LinearizedKernel>(
+      n_owned_cells, dbasis[0], dbasis[1], dbasis[2], LinearizedStress{material}, weights);
+
+    shape_gradients = Kokkos::View<number *, DeviceSpace>(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "TetElasticityOperator shape_gradients"),
+      dim * n_q_points * nm);
+    quadrature_weights = Kokkos::View<number *, DeviceSpace>(
+      Kokkos::view_alloc(Kokkos::WithoutInitializing, "TetElasticityOperator weights"), n_q_points);
+    {
+      const auto host_gradients = Kokkos::create_mirror_view(shape_gradients);
+      const auto host_weights   = Kokkos::create_mirror_view(quadrature_weights);
+      for (unsigned int d = 0; d < dim; ++d)
+        for (unsigned int q = 0; q < n_q_points; ++q)
+          for (unsigned int i = 0; i < nm; ++i)
+            host_gradients((d * n_q_points + q) * nm + i) = dbasis[d][i * n_q_points + q];
+      for (unsigned int q = 0; q < n_q_points; ++q)
+        host_weights(q) = weights[q];
+      Kokkos::deep_copy(shape_gradients, host_gradients);
+      Kokkos::deep_copy(quadrature_weights, host_weights);
+    }
   }
 
 
@@ -303,14 +420,178 @@ namespace Portable
     dst.compress(VectorOperation::add);
     u.zero_out_ghost_values();
 
+    copy_constrained_values(dst, u);
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::vmult_linearized(
+    VectorType       &dst,
+    const VectorType &src,
+    const VectorType &u) const
+  {
+    dst = 0.;
+    src.update_ghost_values();
+    const bool u_has_ghosts = u.has_ghost_elements();
+    if (!u_has_ghosts)
+      u.update_ghost_values();
+
+    if (n_owned_cells > 0)
+      linearized_kernel->apply(geometry,
+                               internal::TetGlobalAccess<number, n_shape_functions>{
+                                 dof_indices, src.get_values(), dst.get_values(), u.get_values()},
+                               linearized_kernel->default_n_teams());
+    Kokkos::fence();
+
+    dst.compress(VectorOperation::add);
+    src.zero_out_ghost_values();
+    if (!u_has_ghosts)
+      u.zero_out_ghost_values();
+
+    copy_constrained_values(dst, src);
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::
+    compute_linearized_diagonal(VectorType &diagonal, const VectorType &u) const
+  {
+    constexpr unsigned int nm = n_shape_functions;
+    constexpr unsigned int nq = n_q_points;
+    // grad u at the point, or the data the material folds from it
+    using PointMaterial      = RecomputedLinearization<dim, number, Material>;
+    using PointLinearization = DiagonalLinearization<dim, number, PointMaterial>;
+
+    initialize_dof_vector(diagonal);
+    const bool u_has_ghosts = u.has_ghost_elements();
+    if (!u_has_ghosts)
+      u.update_ghost_values();
+
+    const internal::TetGlobalAccess<number, nm>     access{dof_indices,
+                                                       nullptr,
+                                                       diagonal.get_values(),
+                                                       u.get_values()};
+    const PointMaterial                             point_material(material);
+    const Kokkos::View<const number *, DeviceSpace> G(geometry);
+    const Kokkos::View<const number *, DeviceSpace> db(shape_gradients);
+    const Kokkos::View<const number *, DeviceSpace> weights(quadrature_weights);
+
+    Kokkos::parallel_for(
+      "TetElasticityOperator diagonal",
+      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
+      KOKKOS_LAMBDA(const std::size_t cell) {
+        number r[3][nm];
+        for (unsigned int c = 0; c < 3; ++c)
+          for (unsigned int i = 0; i < nm; ++i)
+            r[c][i] = 0.;
+
+        // J[d][a] = d xi_d / d x_a
+        const number det = G(10 * cell);
+        number       J[3][3];
+        for (unsigned int d = 0; d < 3; ++d)
+          for (unsigned int a = 0; a < 3; ++a)
+            J[d][a] = G(10 * cell + 1 + 3 * d + a);
+
+        for (unsigned int q = 0; q < nq; ++q)
+          {
+            // du[d][c] = d u_c / d xi_d
+            number du[3][3] = {};
+            for (unsigned int c = 0; c < 3; ++c)
+              for (unsigned int i = 0; i < nm; ++i)
+                {
+                  const number u_i = access.read_state(c, cell, i);
+                  for (unsigned int d = 0; d < 3; ++d)
+                    du[d][c] += db((d * nq + q) * nm + i) * u_i;
+                }
+            Tensor<2, dim, number> grad_u;
+            for (unsigned int c = 0; c < 3; ++c)
+              for (unsigned int a = 0; a < 3; ++a)
+                grad_u[c][a] = du[0][c] * J[0][a] + du[1][c] * J[1][a] + du[2][c] * J[2][a];
+
+            const auto prepared = PointLinearization::prepare(point_material, grad_u, {});
+
+            // C[c][j][l]
+            const number JxW = det * weights(q);
+            number       C[3][3][3];
+            for (unsigned int c = 0; c < 3; ++c)
+              for (unsigned int j = 0; j < 3; ++j)
+                {
+                  Tensor<2, dim, number> direction;
+                  for (unsigned int a = 0; a < 3; ++a)
+                    direction[c][a] = J[j][a];
+                  const Tensor<2, dim, number> dP =
+                    PointLinearization::linearized_stress(point_material, prepared, direction);
+                  for (unsigned int l = 0; l < 3; ++l)
+                    C[c][j][l] =
+                      JxW * (dP[c][0] * J[l][0] + dP[c][1] * J[l][1] + dP[c][2] * J[l][2]);
+                }
+
+            for (unsigned int i = 0; i < nm; ++i)
+              {
+                number b[3];
+                for (unsigned int d = 0; d < 3; ++d)
+                  b[d] = db((d * nq + q) * nm + i);
+                for (unsigned int c = 0; c < 3; ++c)
+                  {
+                    number sum = 0.;
+                    for (unsigned int j = 0; j < 3; ++j)
+                      for (unsigned int l = 0; l < 3; ++l)
+                        sum += b[j] * b[l] * C[c][j][l];
+                    r[c][i] += sum;
+                  }
+              }
+          }
+
+        for (unsigned int c = 0; c < 3; ++c)
+          for (unsigned int i = 0; i < nm; ++i)
+            access.write(c, cell, i, r[c][i]);
+      });
+    Kokkos::fence();
+
+    diagonal.compress(VectorOperation::add);
+    if (!u_has_ghosts)
+      u.zero_out_ghost_values();
+
+    const auto constrained     = constrained_dofs;
+    number    *diagonal_values = diagonal.get_values();
+    Kokkos::parallel_for(
+      "TetElasticityOperator diagonal, constrained DoFs",
+      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, constrained.extent(0)),
+      KOKKOS_LAMBDA(const unsigned int i) { diagonal_values[constrained(i)] = 1.; });
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::copy_constrained_values(
+    VectorType       &dst,
+    const VectorType &src) const
+  {
     const auto    constrained = constrained_dofs;
-    const number *u_values    = u.get_values();
+    const number *src_values  = src.get_values();
     number       *dst_values  = dst.get_values();
     Kokkos::parallel_for(
       "TetElasticityOperator constrained DoFs",
       Kokkos::RangePolicy<DeviceSpace::execution_space>(0, constrained.extent(0)),
       KOKKOS_LAMBDA(const unsigned int i) {
-        dst_values[constrained(i)] = u_values[constrained(i)];
+        dst_values[constrained(i)] = src_values[constrained(i)];
       });
   }
 } // namespace Portable
