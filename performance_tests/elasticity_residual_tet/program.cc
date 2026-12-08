@@ -21,7 +21,12 @@
 //
 // Timings after one warm-up run. Throughput in element DoFs
 // (3 n_shape_functions per element) and in the DoFs of the mesh.
+//
+// With geometry = affine also Portable::TetElasticityOperator::vmult() on
+// the same mesh: the same kernel on the vectors of the DoFHandler, with
+// gather/scatter, no constrained DoFs.
 
+#include <deal.II/base/function.h>
 #include <deal.II/base/mpi.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/tensor.h>
@@ -30,12 +35,18 @@
 #include <deal.II/dofs/dof_handler.h>
 
 #include <deal.II/fe/fe_simplex_p.h>
+#include <deal.II/fe/fe_system.h>
 #include <deal.II/fe/fe_values.h>
 #include <deal.II/fe/mapping_fe.h>
 
 #include <deal.II/grid/grid_generator.h>
 #include <deal.II/grid/grid_tools.h>
 #include <deal.II/grid/tria.h>
+
+#include <deal.II/lac/affine_constraints.h>
+#include <deal.II/lac/la_parallel_vector.h>
+
+#include <deal.II/numerics/vector_tools.h>
 
 #include <Kokkos_Core.hpp>
 
@@ -49,6 +60,7 @@
 
 #include "kernels/elasticity_tet_element_kernel.h"
 #include "operators/portable_elasticity_operator.h"
+#include "operators/portable_tet_elasticity_operator.h"
 
 using namespace dealii;
 
@@ -77,6 +89,21 @@ displacement(const Point<3> &p, const unsigned int c)
 {
   return 0.05 * std::sin(2. * p[(c + 1) % 3] + p[(c + 2) % 3]);
 }
+
+
+
+struct DisplacementFunction : public Function<3>
+{
+  DisplacementFunction()
+    : Function<3>(3)
+  {}
+
+  double
+  value(const Point<3> &p, const unsigned int c) const override
+  {
+    return displacement(p, c);
+  }
+};
 
 
 
@@ -277,8 +304,57 @@ run(const std::string &material_name, const std::size_t target_elements, const i
             << 1e-9 * n_element_dofs / t_min << " GDoFs/s (element), " << 1e-9 * bytes / t_min
             << " GB/s (vectors and geometry), min time" << std::endl
             << "  check " << std::scientific << std::setprecision(8) << std::sqrt(sum)
-            << std::defaultfloat << std::endl
-            << std::endl;
+            << std::defaultfloat << std::endl;
+
+  if constexpr (affine)
+    {
+      using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
+
+      Timer               operator_timer;
+      const FESystem<dim> fe_system(fe, dim);
+      DoFHandler<dim>     dof_handler(tria);
+      dof_handler.distribute_dofs(fe_system);
+      AffineConstraints<Number> constraints;
+      constraints.close();
+      const Portable::TetElasticityOperator<static_cast<int>(degree), Number, Material, nq, layout>
+        op(dof_handler, constraints, quadrature, make_material<Material>());
+
+      VectorType u, result;
+      op.initialize_dof_vector(u);
+      op.initialize_dof_vector(result);
+      {
+        LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(u.get_partitioner());
+        VectorTools::interpolate(MappingFE<dim>(FE_SimplexP<dim>{1}),
+                                 dof_handler,
+                                 DisplacementFunction(),
+                                 host);
+        u.import_elements(host, VectorOperation::insert);
+      }
+      const double operator_setup_time = operator_timer.wall_time();
+
+      op.vmult(result, u);
+      Kokkos::fence();
+      std::vector<double> operator_times;
+      for (int r = 0; r < n_repetitions; ++r)
+        {
+          Kokkos::Timer timer;
+          op.vmult(result, u);
+          Kokkos::fence();
+          operator_times.push_back(timer.seconds());
+        }
+      std::sort(operator_times.begin(), operator_times.end());
+      const double o_min    = operator_times.front();
+      const double o_median = operator_times[operator_times.size() / 2];
+
+      std::cout << "  operator: setup " << std::setprecision(3) << operator_setup_time
+                << " s, time min " << std::setprecision(4) << 1e3 * o_min << " ms, median "
+                << 1e3 * o_median << " ms" << std::endl
+                << "  operator: " << 1e-9 * n_mesh_dofs / o_min << " GDoFs/s (mesh), "
+                << o_min / t_min << " x the time of the kernel" << std::endl
+                << "  operator: norm " << std::scientific << std::setprecision(8)
+                << result.l2_norm() << std::defaultfloat << std::endl;
+    }
+  std::cout << std::endl;
   return 0;
 }
 
