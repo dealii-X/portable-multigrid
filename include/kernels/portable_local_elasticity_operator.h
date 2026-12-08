@@ -5,6 +5,7 @@
 #include <deal.II/base/utilities.h>
 
 #include <deal.II/matrix_free/evaluation_flags.h>
+#include <deal.II/matrix_free/portable_fe_evaluation.h>
 #include <deal.II/matrix_free/portable_matrix_free.h>
 
 #include <limits>
