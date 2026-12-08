@@ -11,8 +11,8 @@
 #SBATCH --time=04:00:00
 #SBATCH --output=laplace-dg-vmult-%j.out
 
-# LaplaceOperatorDG::vmult() (hand-written cell kernel) against
-# vmult_abstracted() (compute_cell_abstracted, tensor-product primitives):
+# LaplaceOperatorDG::vmult() (hand-written kernels) against
+# vmult_abstracted() (the four kernels from the tensor-product primitives):
 # performance_tests/laplace_dg_vmult, 3D, degree + 1 points per direction, one
 # H100, double and float.
 #
@@ -22,8 +22,7 @@
 #    offset overflows (about 358M DoFs at degree 4) the program skips vmult()
 #    and times vmult_abstracted() alone.
 # 2. Nsight Systems pass at NSYS_DOFS per degree and number: GPU time per
-#    kernel, so that the cell kernels are compared without the three face
-#    kernels both vmult variants share (skipped if nsys is not found).
+#    kernel, old and abstracted side by side (skipped if nsys is not found).
 #
 #   DEGREES="1 2 3 4"  NUMBERS="d f"  START_DOFS=1e6  MAX_DOFS=2e9
 #   REPS=20  RUN_TIMEOUT=1200  NSYS_DOFS=6.4e7 (empty: no nsys pass)
@@ -151,9 +150,15 @@ import csv, re, sys
 rows = list(csv.DictReader(open(sys.argv[1])))
 for r in rows:
     name = r.get("Name", "")
-    m = re.search(r"(compute_cell_abstracted|compute_cell|compute_inner_faces|compute_boundary_faces|distribute_face_to_global)", name)
-    if m:
-        print(f"  {m.group(1):28s} instances {r['Instances']:>5s}  avg {float(r['Avg (ns)']) / 1e3:10.1f} us  "
+    # both abstracted face kernels are compute_faces_abstracted<dim, nm, nq, Number, n_sides, ...>
+    # nvcc may print the int arguments as (int)3
+    i = r"\s*(?:\(int\))?"
+    f = re.search(rf"compute_faces_abstracted<{i}\d+,{i}\d+,{i}\d+,\s*\w+,{i}(\d)", name)
+    m = re.search(r"(compute_cell_abstracted|compute_cell|compute_inner_faces|compute_boundary_faces|distribute_face_to_global_abstracted|distribute_face_to_global)", name)
+    kernel = ({"2": "compute_inner_faces_abstracted", "1": "compute_boundary_faces_abstracted"}[f.group(1)]
+              if f else (m.group(1) if m else None))
+    if kernel:
+        print(f"  {kernel:36s} instances {r['Instances']:>5s}  avg {float(r['Avg (ns)']) / 1e3:10.1f} us  "
               f"median {float(r['Med (ns)']) / 1e3:10.1f} us")
 EOF
           else

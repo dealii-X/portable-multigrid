@@ -1,8 +1,7 @@
-// Timing of Portable::LaplaceOperatorDG::vmult() (hand-written BK3::DG cell
-// kernel) against vmult_abstracted() (BK3::DG::compute_cell_abstracted(), built
-// from the Custom::Parallel tensor-product primitives). Both run the same face
-// kernels; only the cell kernel differs. SIPG, FE_DGQ(degree), degree + 1 Gauss
-// points per direction, 3D, one mesh per program run.
+// Timing of Portable::LaplaceOperatorDG::vmult() (hand-written BK3::DG
+// kernels) against vmult_abstracted() (the same four kernels built from the
+// Custom::Parallel tensor-product primitives). SIPG, FE_DGQ(degree), degree + 1
+// Gauss points per direction, 3D, one mesh per program run.
 //
 // The mesh is a box of 2^k cubes (k = 3 refinements + 0, 1 or 2 directions
 // split once more), deformed; homogeneous Dirichlet conditions (weak) on the
