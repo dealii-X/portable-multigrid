@@ -7,6 +7,7 @@
 #ifndef portable_tet_elasticity_operator_h
 #define portable_tet_elasticity_operator_h
 
+#include <deal.II/base/index_set.h>
 #include <deal.II/base/mpi.h>
 #include <deal.II/base/partitioner.h>
 #include <deal.II/base/quadrature.h>
@@ -23,8 +24,10 @@
 #include <Kokkos_Core.hpp>
 
 #include <memory>
+#include <string>
 #include <vector>
 
+#include "base/portable_operator_info_base.h"
 #include "kernels/elasticity_tet_element_kernel.h"
 #include "operators/portable_elasticity_operator.h"
 
@@ -37,10 +40,18 @@ namespace Portable
 {
   namespace internal
   {
+    // flags of an entry of the DoF indices, above the local index
+    constexpr unsigned int tet_constrained_dof = 1u << 31;
+    constexpr unsigned int tet_prescribed_dof  = 1u << 30;
+    constexpr unsigned int tet_dof_index_mask  = tet_prescribed_dof - 1;
+
+
+
     // Access of the kernels for tetrahedra to a vector with ghost entries:
     // dof_indices[(3 cell + c) nm + i] is the local index of shape function
-    // i of component c, constrained DoFs (invalid_unsigned_int) read as zero
-    // and are not written.
+    // i of component c with its flags. Constrained DoFs read as zero,
+    // constrained and prescribed DoFs are not written; src_zero: the flags
+    // of the DoFs that read as zero in src.
     template <typename number, unsigned int nm>
     struct TetGlobalAccess
     {
@@ -48,13 +59,14 @@ namespace Portable
       const number                                                          *src;
       number                                                                *dst;
       // linearized kernels: the state
-      const number *state = nullptr;
+      const number *state    = nullptr;
+      unsigned int  src_zero = tet_constrained_dof;
 
       KOKKOS_INLINE_FUNCTION number
       read(const unsigned int c, const std::size_t cell, const unsigned int i) const
       {
         const unsigned int dof = dof_indices((3 * cell + c) * nm + i);
-        return (dof == numbers::invalid_unsigned_int) ? number(0) : src[dof];
+        return (dof & src_zero) ? number(0) : src[dof & tet_dof_index_mask];
       }
 
       KOKKOS_INLINE_FUNCTION void
@@ -64,7 +76,7 @@ namespace Portable
             const number       value) const
       {
         const unsigned int dof = dof_indices((3 * cell + c) * nm + i);
-        if (dof != numbers::invalid_unsigned_int)
+        if ((dof & (tet_constrained_dof | tet_prescribed_dof)) == 0)
           Kokkos::atomic_add(&dst[dof], value);
       }
 
@@ -72,7 +84,7 @@ namespace Portable
       read_state(const unsigned int c, const std::size_t cell, const unsigned int i) const
       {
         const unsigned int dof = dof_indices((3 * cell + c) * nm + i);
-        return (dof == numbers::invalid_unsigned_int) ? number(0) : state[dof];
+        return (dof & tet_constrained_dof) ? number(0) : state[dof & tet_dof_index_mask];
       }
     };
 
@@ -176,15 +188,21 @@ namespace Portable
   // ghost cells are boundary faces with boundary id 0, so
   // VectorTools::interpolate_boundary_values() for that id also constrains
   // their DoFs, none of which belongs to a locally owned cell.
+  // prescribed: DoFs with values set by the caller, those of the locally
+  // owned cells (not constrained). The residual reads them from u and is
+  // zero on them; the linearized operator is the identity on them and takes
+  // them as zero in src (with their indicator S and D = 1 - S: D A D + S),
+  // its diagonal is 1.
   template <int fe_degree,
             typename number,
             typename Material,
             unsigned int         n_q_points = default_tet_n_q_points<fe_degree>,
             Benchmark::TetLayout layout     = default_tet_layout<fe_degree>>
-  class TetElasticityOperator
+  class TetElasticityOperator : public OperatorInfoBase<3>
   {
   public:
-    static constexpr int          dim = 3;
+    static constexpr int dim = 3;
+    using ColoredGraph       = typename OperatorInfoBase<3>::ColoredGraph;
     static constexpr unsigned int n_shape_functions =
       (fe_degree + 1) * (fe_degree + 2) * (fe_degree + 3) / 6;
 
@@ -214,19 +232,26 @@ namespace Portable
     TetElasticityOperator(const DoFHandler<dim>           &dof_handler,
                           const AffineConstraints<number> &constraints,
                           const Quadrature<dim>           &quadrature,
-                          const Material                  &material);
+                          const Material                  &material,
+                          const IndexSet                  &prescribed = IndexSet());
 
     // with QGaussSimplex(fe_degree + 1)
     TetElasticityOperator(const DoFHandler<dim>           &dof_handler,
                           const AffineConstraints<number> &constraints,
-                          const Material                  &material)
-      : TetElasticityOperator(dof_handler, constraints, QGaussSimplex<dim>(fe_degree + 1), material)
+                          const Material                  &material,
+                          const IndexSet                  &prescribed = IndexSet())
+      : TetElasticityOperator(dof_handler,
+                              constraints,
+                              QGaussSimplex<dim>(fe_degree + 1),
+                              material,
+                              prescribed)
     {}
 
     void
     initialize_dof_vector(VectorType &vec) const;
 
-    // dst = (grad v, material.stress(grad u)), dst = u on the constrained DoFs
+    // dst = (grad v, material.stress(grad u)), dst = u on the constrained
+    // DoFs, 0 on the prescribed ones
     void
     vmult(VectorType &dst, const VectorType &u) const;
 
@@ -244,7 +269,7 @@ namespace Portable
     evaluate_residual_and_linearize(VectorType &residual, const VectorType &u);
 
     // the operator linearized at u: dst = (grad v, P'(grad u) grad src),
-    // dst = src on the constrained DoFs; u is the u of the last
+    // dst = src on the constrained and prescribed DoFs; u is the u of the last
     // evaluate_residual_and_linearize(). The stored levels read their data
     // and not u, level 0 recomputes grad u from u.
     void
@@ -252,16 +277,20 @@ namespace Portable
 
     // the diagonal of the operator linearized at u (as vmult_linearized()), 1
     // on the constrained DoFs. One thread per element, or per (element,
-    // quadrature point) for data stored in that order; with g_j = J^{-T} e_j and
+    // quadrature point) for data stored in that order; 1 also on the
+    // prescribed DoFs. With g_j = J^{-T} e_j and
     // C^c[j][l] = JxW (P'(grad u)(e_c x g_j) g_l)_c at a quadrature point,
     // D_(i,c) = sum_q sum_{j,l} d_j phi_i d_l phi_i C^c[j][l]: 9 evaluations
     // of the tangent per point, as kernels/portable_elasticity_diagonal_kernel.h.
     void
     compute_linearized_diagonal(VectorType &diagonal, const VectorType &u) const;
 
-    // dst = src on the constrained DoFs (public for nvcc: it has a kernel)
+    // dst = src on the constrained DoFs, linearized: and on the prescribed
+    // ones (public for nvcc: it has a kernel)
     void
-    copy_constrained_values(VectorType &dst, const VectorType &src) const;
+    copy_constrained_values(VectorType       &dst,
+                            const VectorType &src,
+                            const bool        linearized = false) const;
 
     std::size_t
     n_cells() const
@@ -269,22 +298,46 @@ namespace Portable
       return n_owned_cells;
     }
 
+    // OperatorInfoBase, for the multigrid transfers
     const std::shared_ptr<const Utilities::MPI::Partitioner> &
-    get_vector_partitioner() const
+    get_vector_partitioner() const override
     {
       return partitioner;
+    }
+
+    const DoFHandler<dim> &
+    get_dof_handler() const override
+    {
+      return *dof_handler;
+    }
+
+    // one color: the locally owned cells in the order of the kernels
+    const ColoredGraph &
+    get_colored_graph() const override
+    {
+      return colored_graph;
+    }
+
+    bool
+    use_overlap_communication_computation() const override
+    {
+      return false;
     }
 
   private:
     using DeviceSpace = MemorySpace::Default::kokkos_space;
 
+    ObserverPointer<const DoFHandler<dim>>             dof_handler;
+    ColoredGraph                                       colored_graph;
     std::size_t                                        n_owned_cells;
     std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
 
     // [(3 cell + c) nm + i]
     Kokkos::View<unsigned int *, DeviceSpace> dof_indices;
-    // local indices of the constrained locally owned DoFs
+    // local indices of the constrained locally owned DoFs, and with the
+    // prescribed ones
     Kokkos::View<unsigned int *, DeviceSpace> constrained_dofs;
+    Kokkos::View<unsigned int *, DeviceSpace> fixed_dofs;
     // [cell][10]: det J, then d xi_d / d x_e
     Kokkos::View<number *, DeviceSpace> geometry;
 
@@ -322,8 +375,11 @@ namespace Portable
     const DoFHandler<dim>           &dof_handler,
     const AffineConstraints<number> &constraints,
     const Quadrature<dim>           &quadrature,
-    const Material                  &material)
-    : material(material)
+    const Material                  &material,
+    const IndexSet                  &prescribed)
+    : dof_handler(&dof_handler)
+    , colored_graph(1)
+    , material(material)
   {
     constexpr unsigned int nm = n_shape_functions;
 
@@ -350,6 +406,7 @@ namespace Portable
           AssertThrow(cell->reference_cell() == ReferenceCells::Tetrahedron, ExcNotImplemented());
           cell->get_dof_indices(indices);
           cell_dofs.push_back(indices);
+          colored_graph[0].push_back(cell);
           for (const auto index : indices)
             if (!locally_owned.is_element(index))
               ghost_indices.push_back(index);
@@ -383,6 +440,10 @@ namespace Portable
                   ExcMessage("TetElasticityOperator: only constraints fixing a DoF"));
       return true;
     };
+    const auto is_prescribed = [&](const types::global_dof_index index)
+    {
+      return prescribed.size() > 0 && prescribed.is_element(index);
+    };
 
     dof_indices = Kokkos::View<unsigned int *, DeviceSpace>(
       Kokkos::view_alloc(Kokkos::WithoutInitializing, "TetElasticityOperator dof_indices"),
@@ -395,25 +456,44 @@ namespace Portable
             {
               const types::global_dof_index index =
                 cell_dofs[cell][fe.component_to_system_index(c, i)];
-              host((dim * cell + c) * nm + i) = is_constrained(index) ?
-                                                  numbers::invalid_unsigned_int :
-                                                  partitioner->global_to_local(index);
+              if (is_constrained(index))
+                host((dim * cell + c) * nm + i) = numbers::invalid_unsigned_int;
+              else
+                {
+                  const unsigned int local = partitioner->global_to_local(index);
+                  AssertThrow(local <= internal::tet_dof_index_mask,
+                              ExcMessage("TetElasticityOperator: too many DoFs on a rank"));
+                  host((dim * cell + c) * nm + i) =
+                    local | (is_prescribed(index) ? internal::tet_prescribed_dof : 0u);
+                }
             }
       Kokkos::deep_copy(dof_indices, host);
     }
 
     {
-      std::vector<unsigned int> constrained;
+      const auto to_device = [](const std::vector<unsigned int> &values, const std::string &name)
+      {
+        Kokkos::View<unsigned int *, DeviceSpace> view(
+          Kokkos::view_alloc(Kokkos::WithoutInitializing, name), values.size());
+        const auto host = Kokkos::create_mirror_view(view);
+        for (std::size_t i = 0; i < values.size(); ++i)
+          host(i) = values[i];
+        Kokkos::deep_copy(view, host);
+        return view;
+      };
+
+      std::vector<unsigned int> constrained, fixed;
       for (const auto index : locally_owned)
-        if (is_constrained(index))
-          constrained.push_back(partitioner->global_to_local(index));
-      constrained_dofs = Kokkos::View<unsigned int *, DeviceSpace>(
-        Kokkos::view_alloc(Kokkos::WithoutInitializing, "TetElasticityOperator constrained_dofs"),
-        constrained.size());
-      const auto host = Kokkos::create_mirror_view(constrained_dofs);
-      for (std::size_t i = 0; i < constrained.size(); ++i)
-        host(i) = constrained[i];
-      Kokkos::deep_copy(constrained_dofs, host);
+        {
+          if (is_constrained(index))
+            constrained.push_back(partitioner->global_to_local(index));
+          if (is_constrained(index) || is_prescribed(index))
+            fixed.push_back(partitioner->global_to_local(index));
+        }
+      constrained_dofs = to_device(constrained, "TetElasticityOperator constrained_dofs");
+      fixed_dofs       = (fixed.size() == constrained.size()) ?
+                           constrained_dofs :
+                           to_device(fixed, "TetElasticityOperator fixed_dofs");
     }
 
     geometry =
@@ -587,6 +667,8 @@ namespace Portable
     dst = 0.;
     src.update_ghost_values();
 
+    constexpr unsigned int fixed = internal::tet_constrained_dof | internal::tet_prescribed_dof;
+
     if constexpr (linearization_from_solution)
       {
         const bool u_has_ghosts = u.has_ghost_elements();
@@ -599,7 +681,8 @@ namespace Portable
                                      dof_indices,
                                      src.get_values(),
                                      dst.get_values(),
-                                     u.get_values()},
+                                     u.get_values(),
+                                     fixed},
                                    linearized_kernel->default_n_teams());
         Kokkos::fence();
 
@@ -614,7 +697,7 @@ namespace Portable
         if (n_owned_cells > 0)
           stored_kernel->apply(geometry,
                                internal::TetGlobalAccess<number, n_shape_functions>{
-                                 dof_indices, src.get_values(), dst.get_values()},
+                                 dof_indices, src.get_values(), dst.get_values(), nullptr, fixed},
                                stored_kernel->default_n_teams());
         Kokkos::fence();
       }
@@ -622,7 +705,7 @@ namespace Portable
     dst.compress(VectorOperation::add);
     src.zero_out_ghost_values();
 
-    copy_constrained_values(dst, src);
+    copy_constrained_values(dst, src, true);
   }
 
 
@@ -869,7 +952,7 @@ namespace Portable
     if (from_solution && !u_has_ghosts)
       u.zero_out_ghost_values();
 
-    const auto constrained     = constrained_dofs;
+    const auto constrained     = fixed_dofs;
     number    *diagonal_values = diagonal.get_values();
     Kokkos::parallel_for(
       "TetElasticityOperator diagonal, constrained DoFs",
@@ -887,9 +970,10 @@ namespace Portable
   void
   TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::copy_constrained_values(
     VectorType       &dst,
-    const VectorType &src) const
+    const VectorType &src,
+    const bool        linearized) const
   {
-    const auto    constrained = constrained_dofs;
+    const auto    constrained = linearized ? fixed_dofs : constrained_dofs;
     const number *src_values  = src.get_values();
     number       *dst_values  = dst.get_values();
     Kokkos::parallel_for(
