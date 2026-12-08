@@ -81,6 +81,10 @@ public:
   void
   set_coarse_deterministic(const bool deterministic);
 
+  // assembly of the AMG matrix: "cells" (device), "host" or "check" (both)
+  void
+  set_coarse_assembly(const std::string &assembly);
+
   // power iterations of MueLu's eigenvalue estimates (0: its default)
   void
   set_coarse_eigenvalue_iterations(const unsigned int n);
@@ -119,7 +123,7 @@ public:
   mutable unsigned int n_coarse_iterations = 0;
   mutable unsigned int n_vcycles           = 0;
 
-  // host assembly and hierarchy setup of the AMG on the coarse level
+  // assembly and hierarchy setup of the AMG on the coarse level
   double
   coarse_assemble_time() const;
   double
@@ -138,6 +142,11 @@ private:
     std::unique_ptr<LevelMatrixType>                       owned_matrix;
     LevelMatrixType                                       *matrix = nullptr;
     std::function<void(const VectorType &)>                linearize;
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+    // adds the element matrices of the level to the matrix of the AMG
+    std::function<void(const typename TangentMueLu<dim, Number, Material>::CellAccess &)>
+      assemble_cells;
+#endif
     std::unique_ptr<Portable::MGTransferBase<dim, Number>> transfer; // to the next finer
     VectorType                                             state;
   };
@@ -195,6 +204,12 @@ TangentPMG<dim, Number, Material>::TangentPMG(
   fine_level.constraints->copy_from(fine_constraints);
   fine_level.prescribed = fine_prescribed;
   fine_level.matrix     = &fine;
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  auto *fine_ptr = &fine;
+  fine_level.assemble_cells =
+    [fine_ptr](const typename TangentMueLu<dim, Number, Material>::CellAccess &access)
+  { fine_ptr->get_operator().add_linearized_matrix(access); };
+#endif
   levels.push_back(std::move(fine_level));
 
   const unsigned int n = levels.size();
@@ -242,6 +257,9 @@ TangentPMG<dim, Number, Material>::TangentPMG(
         std::make_unique<TangentMueLu<dim, Number, Material>>(levels[0].matrix->get_dof_handler(),
                                                               *levels[0].transfer_constraints,
                                                               material);
+      coarse_amg->cell_assembler   = levels[0].assemble_cells;
+      coarse_amg->cell_partitioner = solution[0].get_partitioner();
+      coarse_amg->assembly         = TangentMueLu<dim, Number, Material>::Assembly::cells;
 #else
       AssertThrow(false, ExcMessage("The AMG coarse solver needs deal.II with Tpetra + MueLu."));
 #endif
@@ -273,6 +291,25 @@ TangentPMG<dim, Number, Material>::set_coarse_deterministic(const bool determini
     coarse_amg->deterministic = deterministic;
 #else
   (void)deterministic;
+#endif
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentPMG<dim, Number, Material>::set_coarse_assembly(const std::string &assembly)
+{
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  using Assembly = typename TangentMueLu<dim, Number, Material>::Assembly;
+  AssertThrow(assembly == "cells" || assembly == "host" || assembly == "check",
+              ExcMessage("The AMG assembly must be cells, host or check."));
+  if (coarse_amg)
+    coarse_amg->assembly = (assembly == "cells") ? Assembly::cells :
+                           (assembly == "host")  ? Assembly::host :
+                                                   Assembly::check;
+#else
+  (void)assembly;
 #endif
 }
 
@@ -373,6 +410,11 @@ TangentPMG<dim, Number, Material>::add_coarser_levels(const Triangulation<dim> &
                                                  level.prescribed);
       CoarseOperator *op_ptr = op.get();
       level.linearize        = [op_ptr](const VectorType &u) { op_ptr->linearize(u); };
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+      level.assemble_cells =
+        [op_ptr](const typename TangentMueLu<dim, Number, Material>::CellAccess &access)
+      { op_ptr->get_operator().add_linearized_matrix(access); };
+#endif
       level.matrix           = op.get();
       level.owned_matrix     = std::move(op);
       level.transfer =

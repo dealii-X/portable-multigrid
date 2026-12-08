@@ -69,6 +69,9 @@
 // --stretch-field=device|host|check: the homogeneous deformation by a kernel
 // on the device (default, for a mesh of multilinear cells), by
 // VectorTools::interpolate() on the host, or both with their difference.
+// --amg-assembly=cells|host|check: the AMG matrix from the element matrices
+// of the degree 1 level operator on the device (default), by FEValues on the
+// host, or both with their largest difference.
 // --amg-deterministic asks MueLu for its deterministic aggregation.
 // --amg-eig-iterations=N sets the power iterations of MueLu's eigenvalue
 // estimates (default 30; with MueLu's own 10, N = 0, some hierarchies come
@@ -191,6 +194,7 @@ struct Options
 
   // --stretch-field: device, host or check
   std::string stretch_field = "device";
+  std::string amg_assembly  = "cells";
 };
 
 
@@ -340,6 +344,7 @@ run(const Options &options, const Material &material, const std::string &materia
                                                                 options.coarse_solver);
       pmg->set_coarse_timers(options.amg_timers);
       pmg->set_coarse_deterministic(options.amg_deterministic);
+      pmg->set_coarse_assembly(options.amg_assembly);
       pmg->set_coarse_eigenvalue_iterations(options.amg_eig_iterations);
       pmg->set_coarse_parameters(options.amg_parameters);
       pmg->report_smoother_eigenvalues    = options.smoother_eigenvalues;
@@ -888,6 +893,8 @@ main(int argc, char *argv[])
         options.amg_timers = true;
       else if (a == "--device-memory")
         options.device_memory = true;
+      else if (a.rfind("--amg-assembly=", 0) == 0)
+        options.amg_assembly = a.substr(15);
       else if (a.rfind("--stretch-field=", 0) == 0)
         {
           options.stretch_field = a.substr(16);
@@ -941,6 +948,7 @@ main(int argc, char *argv[])
                 << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
                 << " [--device-memory] [--stretch-field=device|host|check]"
+                << " [--amg-assembly=cells|host|check]"
                 << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"

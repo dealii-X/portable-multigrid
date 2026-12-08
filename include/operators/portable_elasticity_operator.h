@@ -218,6 +218,16 @@ namespace Portable
     void
     evaluate_residual(VectorType &residual, const VectorType &u) const;
 
+    // The element matrices of the operator linearized at the data stored by
+    // evaluate_residual_and_linearize(), added on the device:
+    // matrix.add(row, column, value) (DEAL_II_HOST_DEVICE, called
+    // concurrently) gets the DoF indices of the vectors of this operator,
+    // owned DoFs first, then ghosts. Rows and columns of constrained DoFs are
+    // left out. Owned cells only; no hanging nodes; not at storage level 0.
+    template <typename MatrixAccess>
+    void
+    add_linearized_matrix(const MatrixAccess &matrix) const;
+
     // the integrals over the domain of P = material.stress(grad u)
     // (row-major, dim * dim numbers), of 1 and of det(F), summed over the
     // ranks: for volume averages such as the macroscopic stress
@@ -411,6 +421,10 @@ namespace Portable
     // vmult_benchmark() and the BK3 kernels do not support them
     bool has_hanging_nodes = false;
 
+    // true if no cell on any rank has hanging-node constraints (collective)
+    bool
+    conforming_on_all_ranks() const;
+
     MatrixFree<dim, number> matrix_free;
 
     // cells per batch of all batched variants
@@ -565,6 +579,66 @@ namespace Portable
 
 
   template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  bool
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::conforming_on_all_ranks()
+    const
+  {
+    bool conforming = true;
+    for (unsigned int color = 0; color < colored_graph.size(); ++color)
+      {
+        const auto masks =
+          Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                              matrix_free.get_data(color).constraint_mask);
+        for (unsigned int i = 0; i < masks.size(); ++i)
+          conforming =
+            conforming &&
+            masks(i) == ::dealii::internal::MatrixFreeFunctions::ConstraintKinds::unconstrained;
+      }
+    return Utilities::MPI::min(conforming ? 1u : 0u,
+                               matrix_free.get_dof_handler().get_mpi_communicator()) == 1u;
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  template <typename MatrixAccess>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::add_linearized_matrix(
+    const MatrixAccess &matrix) const
+  {
+    using LocalOperator = LocalElasticityMatrixOperator<dim,
+                                                        fe_degree,
+                                                        n_q_points_1d,
+                                                        number,
+                                                        Material,
+                                                        BatchedFEEvaluation,
+                                                        MatrixAccess>;
+    AssertThrow(!linearization_from_solution,
+                ExcMessage(
+                  "add_linearized_matrix() reads the stored data: not at storage level 0."));
+    AssertThrow(conforming_on_all_ranks(),
+                ExcMessage("add_linearized_matrix() does not support hanging nodes."));
+    AssertThrow(
+      n_linearization_components == 0 || linearization_data.values.extent(0) == n_q_points_total,
+      ExcMessage("add_linearized_matrix() needs evaluate_residual_and_linearize() first"));
+
+    // the cell loop wants a source and a destination
+    VectorType unused_src, unused_dst;
+    initialize_dof_vector(unused_src);
+    initialize_dof_vector(unused_dst);
+    Copy::Portable::internal::batched::cell_loop(matrix_free,
+                                                 LocalOperator(material,
+                                                               linearization_data,
+                                                               matrix),
+                                                 unused_src,
+                                                 unused_dst,
+                                                 requested_batch_size);
+    Kokkos::fence();
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
   std::array<double, dim * dim + 2>
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::integrate_stress(
     const VectorType &u) const
@@ -635,29 +709,20 @@ namespace Portable
 
     // the kernel neither follows manifolds nor the hanging-node interpolation
     // of the matrix-free DoF indices
-    bool flat = true, conforming = true;
+    bool flat = true;
     for (unsigned int color = 0; color < colored_graph.size(); ++color)
-      {
-        for (const auto &cell : colored_graph[color])
-          {
-            flat = flat && cell->manifold_id() == numbers::flat_manifold_id;
-            for (const unsigned int f : cell->face_indices())
-              flat = flat && cell->face(f)->manifold_id() == numbers::flat_manifold_id;
-            for (const unsigned int l : cell->line_indices())
-              flat = flat && cell->line(l)->manifold_id() == numbers::flat_manifold_id;
-          }
-        const auto masks =
-          Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
-                                              matrix_free.get_data(color).constraint_mask);
-        for (unsigned int i = 0; i < masks.size(); ++i)
-          conforming =
-            conforming &&
-            masks(i) == ::dealii::internal::MatrixFreeFunctions::ConstraintKinds::unconstrained;
-      }
+      for (const auto &cell : colored_graph[color])
+        {
+          flat = flat && cell->manifold_id() == numbers::flat_manifold_id;
+          for (const unsigned int f : cell->face_indices())
+            flat = flat && cell->face(f)->manifold_id() == numbers::flat_manifold_id;
+          for (const unsigned int l : cell->line_indices())
+            flat = flat && cell->line(l)->manifold_id() == numbers::flat_manifold_id;
+        }
     const MPI_Comm comm = matrix_free.get_dof_handler().get_mpi_communicator();
     AssertThrow(Utilities::MPI::min(flat ? 1u : 0u, comm) == 1u,
                 ExcMessage("interpolate_linear_field() needs cells without manifolds."));
-    AssertThrow(Utilities::MPI::min(conforming ? 1u : 0u, comm) == 1u,
+    AssertThrow(conforming_on_all_ranks(),
                 ExcMessage("interpolate_linear_field() does not support hanging nodes."));
 
     dst = 0.;

@@ -2,8 +2,9 @@
 #define newton_elasticity_tangent_muelu_h
 
 // MueLu (Tpetra) AMG for the tangent on the degree 1 level of the polynomial
-// multigrid: the tangent at u is assembled on the host into a Tpetra matrix,
-// smoothed aggregation with Chebyshev smoothing and a direct coarse solve,
+// multigrid: the tangent at u is assembled into a Tpetra matrix, on the device
+// from the element matrices of the level operator or on the host, smoothed
+// aggregation with Chebyshev smoothing and a direct coarse solve,
 // near null space = rigid body modes of the reference configuration. Needs a
 // deal.II with Trilinos Tpetra + MueLu.
 
@@ -37,6 +38,7 @@
 #  include <Teuchos_oblackholestream.hpp>
 
 #  include <cstdlib>
+#  include <functional>
 #  include <memory>
 #  include <string>
 #  include <vector>
@@ -45,11 +47,99 @@
 
 DEAL_II_NAMESPACE_OPEN
 
+// Adds to the values of a CRS matrix on the device. rows(i) and columns(i):
+// the row and column of the matrix for the DoF index i of MatrixFree (owned
+// DoFs first, then ghosts); -1: left out (constrained DoF); -2: a row of
+// another rank or a column this rank does not have. Entries of rows of other
+// ranks are kept as (global row, global column, value) for the host to hand
+// them to the matrix, which sends them in compress() (as in deal.II PR 20460).
+template <typename RowPtrView, typename EntriesView, typename ValuesView>
+struct DeviceCrsAccess
+{
+  using Space      = MemorySpace::Default::kokkos_space;
+  using IndexView  = Kokkos::View<int *, Space>;
+  using GlobalView = Kokkos::View<types::global_dof_index *, Space>;
+
+  IndexView   rows, columns;
+  RowPtrView  row_ptr;
+  EntriesView entries;
+  ValuesView  values;
+
+  GlobalView                        global_index;
+  GlobalView                        other_rows, other_columns;
+  Kokkos::View<double *, Space>     other_values;
+  Kokkos::View<unsigned int, Space> n_other;
+  unsigned int                      other_capacity;
+
+  KOKKOS_INLINE_FUNCTION void
+  add(const unsigned int row_dof, const unsigned int column_dof, const double value) const
+  {
+    const int row    = rows(row_dof);
+    const int column = columns(column_dof);
+    if (row == -1 || column == -1)
+      return;
+    if (row == -2)
+      {
+        if (value == 0.)
+          return;
+        const unsigned int slot = Kokkos::atomic_fetch_add(&n_other(), 1u);
+        if (slot < other_capacity)
+          {
+            other_rows(slot)    = global_index(row_dof);
+            other_columns(slot) = global_index(column_dof);
+            other_values(slot)  = value;
+          }
+        return;
+      }
+    if (column < 0)
+      return;
+    for (auto k = row_ptr(row); k < row_ptr(row + 1); ++k)
+      if (static_cast<int>(entries(k)) == column)
+        {
+          Kokkos::atomic_add(&values(k), static_cast<typename ValuesView::value_type>(value));
+          return;
+        }
+  }
+};
+
+
+
 template <int dim, typename Number, typename Material>
 class TangentMueLu
 {
 public:
   using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
+
+private:
+  using MemorySpaceType = MemorySpace::Default;
+  using MatrixType      = LinearAlgebra::TpetraWrappers::SparseMatrix<Number, MemorySpaceType>;
+  using CrsMatrixType =
+    std::remove_reference_t<decltype(std::declval<MatrixType &>().trilinos_matrix())>;
+  using LocalMatrixType = typename CrsMatrixType::local_matrix_device_type;
+
+public:
+  // the matrix as the element matrices of the level operator see it
+  using CellAccess = DeviceCrsAccess<typename LocalMatrixType::row_map_type,
+                                     typename LocalMatrixType::index_type,
+                                     decltype(std::declval<CrsMatrixType &>().getLocalValuesDevice(
+                                       Tpetra::Access::OverwriteAll))>;
+
+  // cells: the element matrices of the level operator on the device (needs
+  // cell_assembler), the entries of rows of other ranks through the host;
+  // host: FEValues on the host; check: both, the largest difference printed
+  enum class Assembly
+  {
+    cells,
+    host,
+    check
+  };
+  Assembly assembly = Assembly::host;
+
+  // adds the element matrices of the level operator, linearized at the u of
+  // rebuild(), and the partitioner of its vectors: set by the owner of the
+  // operator, which knows its type
+  std::function<void(const CellAccess &)>            cell_assembler;
+  std::shared_ptr<const Utilities::MPI::Partitioner> cell_partitioner;
 
   // constraints: those of the level and the prescribed DoFs, all homogeneous
   TangentMueLu(const DoFHandler<dim>           &dof_handler,
@@ -82,8 +172,7 @@ public:
   double t_assemble = 0., t_setup = 0.;
 
 private:
-  using MemorySpaceType = MemorySpace::Default;
-  using MatrixType      = LinearAlgebra::TpetraWrappers::SparseMatrix<Number, MemorySpaceType>;
+  using DeviceSpace     = MemorySpaceType::kokkos_space;
   using TpetraVector    = LinearAlgebra::TpetraWrappers::Vector<Number, MemorySpaceType>;
   using AMGType = LinearAlgebra::TpetraWrappers::PreconditionAMGMueLu<Number, MemorySpaceType>;
   using MultiVector =
@@ -108,6 +197,26 @@ private:
   // 1 on the free DoFs, 0 on the constrained ones
   VectorType         free_mask;
   mutable VectorType masked_src;
+
+  void
+  assemble_on_host(const VectorType &u);
+
+  // the index tables of CellAccess and the diagonal entries of the
+  // constrained rows, once
+  void
+  setup_cells();
+
+  void
+  assemble_by_cells();
+
+  typename CellAccess::IndexView           cell_rows, cell_columns;
+  typename CellAccess::GlobalView          cell_global_index;
+  typename CellAccess::GlobalView          other_rows, other_columns;
+  Kokkos::View<double *, DeviceSpace>      other_values;
+  Kokkos::View<unsigned int, DeviceSpace>  n_other;
+  unsigned int                             other_capacity = 0;
+  Kokkos::View<std::size_t *, DeviceSpace> constrained_diagonal;
+  bool                                     cells_ready = false;
 };
 
 
@@ -154,11 +263,8 @@ TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>         
 
 template <int dim, typename Number, typename Material>
 void
-TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
+TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
 {
-  Timer timer;
-  auto  timing = std::make_unique<SolverTimings::Scope>("update: AMG assembly (host)");
-
   // 1. u with ghost values on the host
   LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
   rw.import_elements(u, VectorOperation::insert);
@@ -202,10 +308,219 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
         constraints.distribute_local_to_global(cell_matrix, dof_indices, matrix);
       }
   matrix.compress(VectorOperation::add);
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::setup_cells()
+{
+  AssertThrow(cell_assembler && cell_partitioner,
+              ExcMessage("Assembly by cells needs the cell assembler and its partitioner."));
+
+  const auto &crs     = matrix.trilinos_matrix();
+  const auto  row_map = crs.getRowMap();
+  const auto  col_map = crs.getColMap();
+
+  // DoF indices of MatrixFree: those of the vectors of the level operator
+  const auto        &partitioner = *cell_partitioner;
+  const unsigned int n_owned     = partitioner.locally_owned_size();
+  const unsigned int n_local     = n_owned + partitioner.n_ghost_indices();
+
+  cell_rows            = typename CellAccess::IndexView("TangentMueLu cell rows", n_local);
+  cell_columns         = typename CellAccess::IndexView("TangentMueLu cell columns", n_local);
+  cell_global_index    = typename CellAccess::GlobalView("TangentMueLu cell global index", n_local);
+  auto       rows_host = Kokkos::create_mirror_view(cell_rows);
+  auto       columns_host = Kokkos::create_mirror_view(cell_columns);
+  auto       global_host  = Kokkos::create_mirror_view(cell_global_index);
+  const auto invalid =
+    Teuchos::OrdinalTraits<typename CrsMatrixType::local_ordinal_type>::invalid();
+  for (unsigned int i = 0; i < n_local; ++i)
+    {
+      const types::global_dof_index global = partitioner.local_to_global(i);
+      global_host(i)                       = global;
+      rows_host(i)                         = -1;
+      columns_host(i)                      = -1;
+      if (constraints.is_constrained(global))
+        continue;
+      rows_host(i)      = (i < n_owned) ? static_cast<int>(row_map->getLocalElement(global)) : -2;
+      const auto column = col_map->getLocalElement(global);
+      columns_host(i)   = (column != invalid) ? static_cast<int>(column) : -2;
+    }
+  Kokkos::deep_copy(cell_rows, rows_host);
+  Kokkos::deep_copy(cell_columns, columns_host);
+  Kokkos::deep_copy(cell_global_index, global_host);
+
+  // an upper bound for the entries of rows of other ranks: per owned cell,
+  // its free DoFs of other ranks times its free DoFs
+  {
+    std::vector<types::global_dof_index> dof_indices(dof_handler.get_fe().n_dofs_per_cell());
+    std::size_t                          capacity = 0;
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned())
+        {
+          cell->get_dof_indices(dof_indices);
+          unsigned int n_free = 0, n_free_other = 0;
+          for (const auto index : dof_indices)
+            if (!constraints.is_constrained(index))
+              {
+                ++n_free;
+                if (!locally_owned_dofs.is_element(index))
+                  ++n_free_other;
+              }
+          capacity += static_cast<std::size_t>(n_free) * n_free_other;
+        }
+    AssertThrow(capacity < numbers::invalid_unsigned_int, ExcNotImplemented());
+    other_capacity = capacity;
+    other_rows     = typename CellAccess::GlobalView("TangentMueLu other rows", capacity);
+    other_columns  = typename CellAccess::GlobalView("TangentMueLu other columns", capacity);
+    other_values   = Kokkos::View<double *, DeviceSpace>("TangentMueLu other values", capacity);
+    n_other        = Kokkos::View<unsigned int, DeviceSpace>("TangentMueLu n_other");
+  }
+
+  // constrained rows: a unit diagonal, as in the level operator
+  const auto               local   = crs.getLocalMatrixHost();
+  const auto               row_ptr = local.graph.row_map;
+  const auto               columns = local.graph.entries;
+  std::vector<std::size_t> diagonal;
+  for (unsigned int r = 0; r < static_cast<unsigned int>(local.numRows()); ++r)
+    {
+      const auto global = row_map->getGlobalElement(r);
+      if (!constraints.is_constrained(global))
+        continue;
+      for (auto k = row_ptr(r); k < row_ptr(r + 1); ++k)
+        if (col_map->getGlobalElement(columns(k)) == global)
+          diagonal.push_back(k);
+    }
+  Kokkos::View<std::size_t *, Kokkos::HostSpace> diagonal_host("constrained diagonal host",
+                                                               diagonal.size());
+  for (std::size_t i = 0; i < diagonal.size(); ++i)
+    diagonal_host(i) = diagonal[i];
+  constrained_diagonal = Kokkos::create_mirror_view_and_copy(DeviceSpace(), diagonal_host);
+  cells_ready          = true;
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::assemble_by_cells()
+{
+  if (!cells_ready)
+    setup_cells();
+
+  auto &crs = matrix.trilinos_matrix();
+  Kokkos::deep_copy(n_other, 0u);
+  {
+    const auto local  = crs.getLocalMatrixDevice();
+    auto       values = crs.getLocalValuesDevice(Tpetra::Access::OverwriteAll);
+    Kokkos::deep_copy(values, 0.);
+
+    cell_assembler(CellAccess{cell_rows,
+                              cell_columns,
+                              local.graph.row_map,
+                              local.graph.entries,
+                              values,
+                              cell_global_index,
+                              other_rows,
+                              other_columns,
+                              other_values,
+                              n_other,
+                              other_capacity});
+
+    const auto diagonal = constrained_diagonal;
+    Kokkos::parallel_for(
+      "TangentMueLu constrained diagonal",
+      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, diagonal.extent(0)),
+      KOKKOS_LAMBDA(const std::size_t i) { values(diagonal(i)) = 1.; });
+    Kokkos::fence();
+  }
+
+  // the entries of rows of other ranks: to the matrix on the host, which
+  // sends them in compress()
+  if (Utilities::MPI::n_mpi_processes(comm) > 1)
+    {
+      const unsigned int n = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), n_other)();
+      AssertThrow(n <= other_capacity, ExcInternalError());
+      const auto range = Kokkos::make_pair(0u, n);
+      const auto rows  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                            Kokkos::subview(other_rows, range));
+      const auto columns =
+        Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                            Kokkos::subview(other_columns, range));
+      const auto values = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                              Kokkos::subview(other_values, range));
+      for (unsigned int k = 0; k < n; ++k)
+        {
+          const types::global_dof_index column = columns(k);
+          const Number                  value  = values(k);
+          matrix.add(rows(k), 1, &column, &value, false);
+        }
+      matrix.compress(VectorOperation::add);
+    }
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
+{
+  Timer timer;
+  if (assembly != Assembly::cells)
+    {
+      const SolverTimings::Scope timing("update: AMG assembly (host)");
+      assemble_on_host(u);
+    }
+  if (assembly != Assembly::host)
+    {
+      // check: keep the values of the host assembly
+      std::vector<Number> host_values;
+      if (assembly == Assembly::check)
+        {
+          const auto values = matrix.trilinos_matrix().getLocalValuesHost(Tpetra::Access::ReadOnly);
+          host_values.assign(values.data(), values.data() + values.extent(0));
+        }
+      {
+        const SolverTimings::Scope timing("update: AMG assembly (cells)");
+        assemble_by_cells();
+      }
+      if (assembly == Assembly::check)
+        {
+          // the constrained rows hold their diagonal only, scaled differently
+          const auto  &crs            = matrix.trilinos_matrix();
+          const auto   local          = crs.getLocalMatrixHost();
+          const auto   values         = crs.getLocalValuesHost(Tpetra::Access::ReadOnly);
+          const auto   row_map        = crs.getRowMap();
+          double       max_difference = 0., max_value = 0.;
+          unsigned int n_constrained_rows = 0;
+          for (unsigned int r = 0; r < static_cast<unsigned int>(local.numRows()); ++r)
+            {
+              if (constraints.is_constrained(row_map->getGlobalElement(r)))
+                {
+                  ++n_constrained_rows;
+                  continue;
+                }
+              for (auto k = local.graph.row_map(r); k < local.graph.row_map(r + 1); ++k)
+                {
+                  max_difference =
+                    std::max(max_difference, std::abs(double(values(k)) - host_values[k]));
+                  max_value = std::max(max_value, std::abs(double(host_values[k])));
+                }
+            }
+          max_difference     = Utilities::MPI::max(max_difference, comm);
+          max_value          = Utilities::MPI::max(max_value, comm);
+          n_constrained_rows = Utilities::MPI::sum(n_constrained_rows, comm);
+          if (Utilities::MPI::this_mpi_process(comm) == 0)
+            std::cout << "  AMG matrix, cells against host assembly: largest entry " << max_value
+                      << ", largest difference " << max_difference << " (" << n_constrained_rows
+                      << " constrained rows left out)" << std::endl;
+        }
+    }
   t_assemble += timer.wall_time();
-  timing.reset();
   SolverTimings::memory("before the AMG setup");
-  timing = std::make_unique<SolverTimings::Scope>("update: AMG setup");
+  const SolverTimings::Scope timing("update: AMG setup");
 
   // 3. hierarchy: dim DoFs per node, rigid body modes as near null space
   timer.restart();
@@ -281,7 +596,6 @@ template <int dim, typename Number, typename Material>
 void
 TangentMueLu<dim, Number, Material>::vmult(VectorType &dst, const VectorType &src) const
 {
-  using DeviceSpace    = MemorySpaceType::kokkos_space;
   const unsigned int n = src.locally_owned_size();
 
   // an aggregate holds whole nodes, so without the mask the V-cycle would
