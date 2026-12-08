@@ -1252,6 +1252,109 @@ namespace Portable
 
 
 
+  // The element matrices of the operator linearized at the stored data, added
+  // to a matrix: for each local DoF j, the cells of a batch get its shape
+  // function as source, and the result, as in
+  // LocalElasticityLinearizationOperator, is column j of their element
+  // matrices. matrix.add(row, column, value) takes the DoF indices of
+  // MatrixFree (owned DoFs first, then ghosts); Dirichlet constrained DoFs are
+  // left out. No hanging nodes.
+  template <int dim,
+            int fe_degree,
+            int n_q_points_1d,
+            typename Number,
+            typename Material,
+            typename FEEvaluationType,
+            typename MatrixAccess>
+  class LocalElasticityMatrixOperator
+  {
+  public:
+    static constexpr unsigned int n_scalar_dofs = Utilities::pow(fe_degree + 1, dim);
+    static constexpr unsigned int n_local_dofs  = dim * n_scalar_dofs;
+    static constexpr unsigned int n_q_points    = Utilities::pow(n_q_points_1d, dim);
+
+    using Linearization = MaterialLinearization<dim, Number, Material>;
+    using StoredData    = QuadraturePointData<Number, typename Linearization::Data>;
+
+    LocalElasticityMatrixOperator(const Material     &material,
+                                  const StoredData   &stored,
+                                  const MatrixAccess &matrix)
+      : material(material)
+      , stored(stored)
+      , matrix(matrix)
+    {}
+
+    DEAL_II_HOST_DEVICE void
+    operator()(const typename FEEvaluationType::data_type *data,
+               const DeviceVector<Number> &,
+               DeviceVector<Number> &) const
+    {
+      FEEvaluationType fe_eval(data);
+
+      const auto &precomputed  = data->precomputed_data[0];
+      const auto &values       = data->shared_data[0].values;
+      const int   first_cell   = data->cell_range.first;
+      const int   n_batch_dofs = data->batch_size() * static_cast<int>(n_scalar_dofs);
+
+      for (unsigned int j = 0; j < n_local_dofs; ++j)
+        {
+          const int          j_scalar    = j % n_scalar_dofs;
+          const unsigned int j_component = j / n_scalar_dofs;
+
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(data->team_member, n_batch_dofs),
+                               [&](const int &t)
+                               {
+                                 for (unsigned int c = 0; c < dim; ++c)
+                                   values(t, c) =
+                                     (t % static_cast<int>(n_scalar_dofs) == j_scalar &&
+                                      c == j_component) ?
+                                       Number(1.) :
+                                       Number(0.);
+                               });
+          data->team_member.team_barrier();
+
+          fe_eval.evaluate(EvaluationFlags::gradients);
+          data->for_each_quad_point(
+            [&](const int &q_point)
+            {
+              const std::size_t point =
+                static_cast<std::size_t>(fe_eval.get_current_cell_index(q_point)) * n_q_points +
+                q_point % n_q_points;
+              fe_eval.submit_gradient(Linearization::linearized_stress(
+                                        material, stored.get(point), fe_eval.get_gradient(q_point)),
+                                      q_point);
+            });
+          fe_eval.integrate(EvaluationFlags::gradients);
+
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(data->team_member, n_batch_dofs),
+                               [&](const int &t)
+                               {
+                                 const int  cell = first_cell + t / static_cast<int>(n_scalar_dofs);
+                                 const int  i    = t % static_cast<int>(n_scalar_dofs);
+                                 const auto column = precomputed.local_to_global(j, cell);
+                                 if (column == numbers::invalid_unsigned_int)
+                                   return;
+                                 for (unsigned int c = 0; c < dim; ++c)
+                                   {
+                                     const auto row =
+                                       precomputed.local_to_global(i + n_scalar_dofs * c, cell);
+                                     if (row != numbers::invalid_unsigned_int)
+                                       matrix.add(row, column, values(t, c));
+                                   }
+                               });
+          // the next column overwrites the values
+          data->team_member.team_barrier();
+        }
+    }
+
+  private:
+    Material     material;
+    StoredData   stored;
+    MatrixAccess matrix;
+  };
+
+
+
   // The operator linearized at u as LocalElasticityLinearizationOperator, but
   // with grad u recomputed from u in every application: u is evaluated with
   // the team memory of dof handler 1, set up for the same DoFHandler as 0. The
