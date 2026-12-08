@@ -433,11 +433,12 @@ namespace BK3
 
 
     // Geometry entry i on side `side` of a face: inner faces store both
-    // sides (View *[2]), boundary faces one.
+    // sides (View *[2]), boundary faces one. size_t: Kokkos computes the
+    // LayoutLeft offset i + extent(0) * side in the type of the indices.
     template <typename Number>
     DEAL_II_HOST_DEVICE inline Number
     side_entry(const Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> &view,
-               const int                                                            i,
+               const std::size_t                                                    i,
                const int                                                            side)
     {
       return view(i, side);
@@ -446,7 +447,7 @@ namespace BK3
     template <typename Number>
     DEAL_II_HOST_DEVICE inline Number
     side_entry(const Kokkos::View<Number *, MemorySpace::Default::kokkos_space> &view,
-               const int                                                         i,
+               const std::size_t                                                 i,
                const int)
     {
       return view(i);
