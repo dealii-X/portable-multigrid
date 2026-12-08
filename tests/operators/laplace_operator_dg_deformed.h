@@ -1,5 +1,5 @@
 // Portable::LaplaceOperatorDG (SIPG, FE_DGQ) on a curved, sheared mesh or
-// on the axis-aligned unit cube: vmult, Tvmult and compute_diagonal()
+// on the axis-aligned unit cube: vmult, vmult_abstracted, Tvmult and compute_diagonal()
 // against a CPU FEValues/FEInterfaceValues assembly of the SIPG operator.
 // compute_diagonal() returns the diagonal of the cell terms only, which is
 // what it is compared with.
@@ -279,6 +279,11 @@ test(const bool overlap, const bool deformed)
   op.vmult(dst, src);
   Kokkos::fence();
   report("vmult", relative_l2_difference(dst, dst_ref), tolerance);
+
+  dst = 0.;
+  op.vmult_abstracted(dst, src);
+  Kokkos::fence();
+  report("vmult_abstracted", relative_l2_difference(dst, dst_ref), tolerance);
 
   dst = 0.;
   op.Tvmult(dst, src);
