@@ -1,0 +1,824 @@
+// Newton's method for hyperelasticity (Saint Venant-Kirchhoff or Ogden) on
+// tetrahedra, with Portable::TetElasticityOperator: the driver of
+// source/newton_elasticity for the beam [0, 4] x [0, 1] x [0, 1] with 5
+// tetrahedra per cell of a 4 n x n x n grid, on a
+// parallel::fullydistributed::Triangulation (slabs in x per rank). Clamped at
+// x = 0, under the body force (0, 0, -g), in load steps lambda = 1/n, ..., 1.
+//
+//   ./program [degree in [1, 3] (default 2)] [n_subdivisions (default 4)]
+//             [n_load_steps (default 4)] [g (default 3e-3)]
+//             [cg_tolerance (default 1e-10, relative)]
+//             [--stretch=d or dx,dy,dz] [--no-predictor] [options]
+//
+// --stretch=dx,dy,dz (one value: the same in all directions) replaces the
+// clamping by symmetry conditions, u_d = 0 on the face at the lower bound in
+// direction d, and prescribes u_d = d_d on the face at the upper bound: the
+// macroscopic deformation gradient F = I + diag(d / L). In load steps, each
+// added to all of u as the homogeneous deformation (--no-predictor: to the
+// prescribed DoFs only); Newton then stops relative to |R_0| of the step. On
+// this box the homogeneous deformation is the solution unless g != 0.
+//
+// The materials, the stopping criteria and the options of the solver: see
+// source/newton_elasticity; not here: --mesh, the output, --macroscopic,
+// --stretch-field and --amg-assembly (the stretch field and the matrix of
+// the AMG are set up on the host). --pmg is the polynomial multigrid of
+// tangent_pmg_tet.h with the degrees p, p - 1, ..., 1.
+
+#include <deal.II/base/conditional_ostream.h>
+#include <deal.II/base/function.h>
+#include <deal.II/base/mpi.h>
+#include <deal.II/base/quadrature_lib.h>
+#include <deal.II/base/timer.h>
+
+#include <deal.II/distributed/fully_distributed_tria.h>
+
+#include <deal.II/dofs/dof_handler.h>
+#include <deal.II/dofs/dof_tools.h>
+
+#include <deal.II/fe/fe_simplex_p.h>
+#include <deal.II/fe/fe_system.h>
+#include <deal.II/fe/mapping_fe.h>
+
+#include <deal.II/grid/grid_generator.h>
+#include <deal.II/grid/grid_tools.h>
+#include <deal.II/grid/tria.h>
+#include <deal.II/grid/tria_description.h>
+
+#include <deal.II/lac/affine_constraints.h>
+#include <deal.II/lac/la_parallel_vector.h>
+#include <deal.II/lac/precondition.h>
+#include <deal.II/lac/read_write_vector.h>
+#include <deal.II/lac/solver_cg.h>
+#include <deal.II/lac/solver_control.h>
+
+#include <deal.II/numerics/vector_tools.h>
+
+#include <Kokkos_Core.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "../newton_elasticity/tangent_pmg_tet.h"
+
+using namespace dealii;
+
+using Number     = double;
+using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
+
+constexpr int dim = 3;
+
+// E = 1, nu = 0.3
+constexpr double nu = 0.3;
+
+
+
+struct Options
+{
+  unsigned int   n_subdivisions  = 4;
+  unsigned int   n_load_steps    = 4;
+  double         g               = 3e-3;
+  double         cg_tolerance    = 1e-10;
+  double         cg_absolute     = 0.;
+  double         newton_relative = 1e-10;
+  double         newton_absolute = 0.;
+  double         youngs_modulus  = 1.;
+  unsigned int   cg_monitor      = 0;
+  Tensor<1, dim> stretch;
+  bool           predictor = true;
+  std::string    material  = "svk";
+  std::string    ogden_parameters;
+  bool           pmg                  = false;
+  bool           flexible_cg          = true;
+  double         coarse_tolerance     = 1e-3;
+  CoarseSolver   coarse_solver        = CoarseSolver::cg;
+  unsigned int   amg_every            = 1;
+  double         first_step           = 1.;
+  bool           extrapolate          = false;
+  double         amg_adaptive         = 0.;
+  bool           amg_timers           = false;
+  bool           device_memory        = false;
+  bool           amg_deterministic    = false;
+  bool           smoother_eigenvalues = false;
+  unsigned int   amg_eig_iterations   = 30;
+  unsigned int   smoothing_degree     = 5;
+
+  // the Chebyshev smoothers; --amg-param in the order given
+  unsigned int             smoother_eig_iterations = 15;
+  double                   smoothing_range         = 15.;
+  std::vector<std::string> amg_parameters;
+};
+
+
+
+template <int degree, typename Material>
+int
+run(const Options &options, const Material &material, const std::string &material_description)
+{
+  using Levels    = TetTangentLevels<Number, Material>;
+  using FineLevel = typename Levels::template Operator<degree>;
+
+  const unsigned int    n_subdivisions = options.n_subdivisions;
+  const unsigned int    n_load_steps   = options.n_load_steps;
+  const double          g              = options.g;
+  const double          cg_tolerance   = options.cg_tolerance;
+  const unsigned int    cg_monitor     = options.cg_monitor;
+  const Tensor<1, dim> &stretch        = options.stretch;
+
+  // with --stretch: symmetry, the faces at the upper bounds are prescribed
+  const bool has_stretch = stretch.norm() != 0.;
+
+  const MPI_Comm     comm = MPI_COMM_WORLD;
+  ConditionalOStream pcout(std::cout, Utilities::MPI::this_mpi_process(comm) == 0);
+
+  // the whole run; time_setup: up to the first load step
+  Timer  total_timer;
+  double time_setup = 0.;
+
+  // the parts of the setup, one after the other
+  std::optional<SolverTimings::Scope> setup_timing(std::in_place, "setup"), setup_part;
+
+  // 5 tetrahedra per cell of the grid; boundary ids 0/1 at x_min/x_max, 2/3
+  // y, 4/5 z
+  setup_part.emplace("setup: distributed triangulation");
+  const BoundingBox<dim> box({Point<dim>(), Point<dim>(4., 1., 1.)});
+  Triangulation<dim>     serial;
+  GridGenerator::subdivided_hyper_rectangle_with_simplices(serial,
+                                                           {4 * n_subdivisions,
+                                                            n_subdivisions,
+                                                            n_subdivisions},
+                                                           box.get_boundary_points().first,
+                                                           box.get_boundary_points().second,
+                                                           /*colorize*/ true);
+
+  // slabs in x with the same number of cells per rank
+  {
+    const unsigned int                           n_ranks = Utilities::MPI::n_mpi_processes(comm);
+    std::vector<std::pair<double, unsigned int>> cells;
+    for (const auto &cell : serial.active_cell_iterators())
+      cells.emplace_back(cell->center()[0], cell->active_cell_index());
+    std::sort(cells.begin(), cells.end());
+    std::vector<types::subdomain_id> subdomain(cells.size());
+    for (std::size_t i = 0; i < cells.size(); ++i)
+      subdomain[cells[i].second] = i * n_ranks / cells.size();
+    for (const auto &cell : serial.active_cell_iterators())
+      cell->set_subdomain_id(subdomain[cell->active_cell_index()]);
+  }
+  parallel::fullydistributed::Triangulation<dim> tria(comm);
+  tria.create_triangulation(
+    TriangulationDescription::Utilities::create_description_from_triangulation(serial, comm));
+
+  setup_part.emplace("setup: DoFs and constraints");
+  const FESystem<dim>  fe(FE_SimplexP<dim>{degree}, dim);
+  const MappingFE<dim> mapping(FE_SimplexP<dim>{1});
+  DoFHandler<dim>      dof_handler(tria);
+  dof_handler.distribute_dofs(fe);
+
+  const IndexSet locally_owned_dofs    = dof_handler.locally_owned_dofs();
+  const IndexSet locally_relevant_dofs = DoFTools::extract_locally_relevant_dofs(dof_handler);
+
+  // clamped at x = 0; with --stretch symmetry, u_d = 0 on the face at the
+  // lower bound in direction d, and u_d prescribed on the face at the upper
+  // bound, by the driver. The same for every multigrid level.
+  const auto level_setup = [&](const DoFHandler<dim>     &level_dof_handler,
+                               AffineConstraints<Number> &level_constraints,
+                               IndexSet                  &prescribed)
+  {
+    level_constraints.reinit(level_dof_handler.locally_owned_dofs(),
+                             DoFTools::extract_locally_relevant_dofs(level_dof_handler));
+    prescribed = IndexSet(level_dof_handler.n_dofs());
+    if (!has_stretch)
+      VectorTools::interpolate_boundary_values(mapping,
+                                               level_dof_handler,
+                                               0,
+                                               Functions::ZeroFunction<dim, Number>(dim),
+                                               level_constraints);
+    else
+      for (unsigned int d = 0; d < dim; ++d)
+        {
+          ComponentMask mask(dim, false);
+          mask.set(d, true);
+          VectorTools::interpolate_boundary_values(mapping,
+                                                   level_dof_handler,
+                                                   2 * d,
+                                                   Functions::ZeroFunction<dim, Number>(dim),
+                                                   level_constraints,
+                                                   mask);
+          std::map<types::global_dof_index, Number> values;
+          VectorTools::interpolate_boundary_values(mapping,
+                                                   level_dof_handler,
+                                                   2 * d + 1,
+                                                   Functions::ConstantFunction<dim, Number>(1.,
+                                                                                            dim),
+                                                   values,
+                                                   mask);
+          for (const auto &[i, value] : values)
+            prescribed.add_index(i);
+        }
+    level_constraints.close();
+  };
+
+  AffineConstraints<Number> constraints;
+  IndexSet                  prescribed;
+  level_setup(dof_handler, constraints, prescribed);
+
+  SolverTimings::report_memory = options.device_memory;
+  SolverTimings::memory("start");
+  setup_part.emplace("setup: fine level operator");
+  FineLevel fine_level(dof_handler, constraints, material, prescribed);
+  SolverTimings::memory("after the fine level operator");
+
+  setup_part.emplace("setup: p-multigrid");
+  std::unique_ptr<TetTangentPMG<Number, Material>> pmg;
+  if (options.pmg)
+    {
+      pmg = std::make_unique<TetTangentPMG<Number, Material>>(fine_level,
+                                                              constraints,
+                                                              prescribed,
+                                                              material,
+                                                              level_setup,
+                                                              options.smoothing_degree,
+                                                              options.coarse_tolerance,
+                                                              options.coarse_solver);
+      pmg->set_coarse_timers(options.amg_timers);
+      pmg->set_coarse_deterministic(options.amg_deterministic);
+      pmg->set_coarse_eigenvalue_iterations(options.amg_eig_iterations);
+      pmg->set_coarse_parameters(options.amg_parameters);
+      pmg->report_smoother_eigenvalues    = options.smoother_eigenvalues;
+      pmg->smoother_eigenvalue_iterations = options.smoother_eig_iterations;
+      pmg->smoothing_range                = options.smoothing_range;
+      pcout << "p-multigrid: degrees";
+      for (unsigned int l = pmg->n_levels(); l-- > 0;)
+        pcout << " " << pmg->degree(l);
+      pcout << ", Chebyshev degree " << options.smoothing_degree << ", coarse "
+            << (options.coarse_solver == CoarseSolver::cg ?
+                  "CG to " + std::to_string(options.coarse_tolerance) :
+                options.coarse_solver == CoarseSolver::amg_cg ?
+                  "CG + MueLu to " + std::to_string(options.coarse_tolerance) :
+                  std::string("MueLu V-cycle"))
+            << ", outer " << (options.flexible_cg ? "FCG" : "CG") << std::endl;
+    }
+
+  SolverTimings::memory("after the p-multigrid setup");
+  setup_part.emplace("setup: vectors and masks");
+  VectorType u, residual, du, force, free_mask, stretch_direction, u_previous, du_step;
+  for (VectorType *v :
+       {&u, &residual, &du, &force, &free_mask, &stretch_direction, &u_previous, &du_step})
+    fine_level.initialize_dof_vector(*v);
+
+  // stretch_direction: 1 on the DoFs of u_d at the upper bound in direction d;
+  // free_mask: 0 on these and the constrained DoFs (the residual rows
+  // evaluate_residual_and_linearize() sets to u)
+  {
+    LinearAlgebra::ReadWriteVector<Number> rw_mask(locally_owned_dofs),
+      rw_stretch(locally_owned_dofs);
+    for (const auto i : locally_owned_dofs)
+      {
+        const bool is_prescribed = prescribed.is_element(i);
+        rw_mask(i)               = (constraints.is_constrained(i) || is_prescribed) ? 0. : 1.;
+        rw_stretch(i)            = is_prescribed ? 1. : 0.;
+      }
+    free_mask.import_elements(rw_mask, VectorOperation::insert);
+    stretch_direction.import_elements(rw_stretch, VectorOperation::insert);
+  }
+
+  // the stretch at load factor 1, the homogeneous deformation
+  // u_d = d_d (x_d - x_min,d) / L_d: 0 on the symmetry faces, d_d on
+  // the stretched ones; prescribing it on the faces only puts the whole
+  // increment into the first layer of cells (--no-predictor)
+  setup_part.emplace("setup: stretch field");
+  VectorType stretch_increment;
+  fine_level.initialize_dof_vector(stretch_increment);
+  if (has_stretch)
+    {
+      Tensor<1, dim> slope;
+      for (unsigned int d = 0; d < dim; ++d)
+        slope[d] = stretch[d] / box.side_length(d);
+
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(locally_owned_dofs,
+                                                                         locally_relevant_dofs,
+                                                                         comm);
+      VectorTools::interpolate(mapping,
+                               dof_handler,
+                               VectorFunctionFromTensorFunctionObject<dim, Number>(
+                                 [&](const Point<dim> &x)
+                                 {
+                                   Tensor<1, dim, Number> value;
+                                   for (unsigned int d = 0; d < dim; ++d)
+                                     value[d] = slope[d] * (x[d] - box.lower_bound(d));
+                                   return value;
+                                 }),
+                               host);
+      constraints.set_zero(host);
+      LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+      rw.import_elements(host, VectorOperation::insert);
+      stretch_increment.import_elements(rw, VectorOperation::insert);
+      if (!options.predictor)
+        stretch_increment.scale(stretch_direction);
+    }
+
+  // F = (v, (0, 0, -g)), zero on the constrained DoFs
+  setup_part.emplace("setup: body force");
+  if (g != 0.)
+    {
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> force_host(
+        locally_owned_dofs, locally_relevant_dofs, comm);
+      Vector<Number> body_force(dim);
+      body_force[dim - 1] = -g;
+      VectorTools::create_right_hand_side(mapping,
+                                          dof_handler,
+                                          QGaussSimplex<dim>(degree + 1),
+                                          Functions::ConstantFunction<dim, Number>(body_force),
+                                          force_host,
+                                          constraints);
+      force_host.compress(VectorOperation::add);
+      constraints.set_zero(force_host);
+      LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+      rw.import_elements(force_host, VectorOperation::insert);
+      force.import_elements(rw, VectorOperation::insert);
+    }
+  const double force_norm = force.l2_norm();
+
+  pcout << "Newton: " << material_description << " tetrahedra, degree=" << degree
+        << " cells=" << tria.n_global_active_cells() << " dofs=" << dof_handler.n_dofs()
+        << " ranks=" << Utilities::MPI::n_mpi_processes(comm) << " g=" << g
+        << " stretch=" << stretch << (options.predictor ? "" : " (no predictor)")
+        << " load_steps=" << n_load_steps << " first_step=" << options.first_step
+        << (options.extrapolate ? " (extrapolated guess)" : "") << " cg_tolerance=" << cg_tolerance
+        << " cg_absolute=" << options.cg_absolute << " newton=" << options.newton_relative
+        << " (relative), " << options.newton_absolute << " (absolute)" << std::endl;
+
+  const PreconditionIdentity identity;
+
+  double       time_residual = 0., time_cg = 0.;
+  unsigned int n_newton_total = 0, n_cg_total = 0, n_coarse_total = 0, n_step_cuts = 0;
+
+  // --amg-adaptive: CG iterations per digit of the first solve after the last
+  // rebuild of the AMG hierarchy (0: none yet), and whether to rebuild next
+  double       amg_reference_rate = 0.;
+  bool         amg_rebuild_next   = true;
+  unsigned int n_amg_rebuilds     = 0;
+
+  constexpr unsigned int max_newton    = 30;
+  constexpr unsigned int max_step_cuts = 10;
+
+  // R(u) - load F on the free DoFs; NaN where J <= 0 (Ogden)
+  const auto compute_residual = [&](const double load)
+  {
+    const SolverTimings::Scope timing("residual + linearize");
+    Timer                      timer;
+    fine_level.linearize(residual, u);
+    residual.add(-load, force);
+    residual.scale(free_mask);
+    const double norm = residual.l2_norm();
+    Kokkos::fence();
+    time_residual += timer.wall_time();
+    return norm;
+  };
+
+  // load factors 1/n, ..., 1; --first-step=f < 1 puts f/n in front (as the
+  // quasi-static driver of ExaDG with f = 0.01)
+  std::vector<double> loads;
+  if (options.first_step < 1.)
+    loads.push_back(options.first_step / n_load_steps);
+  for (unsigned int step = 1; step <= n_load_steps; ++step)
+    loads.push_back(static_cast<double>(step) / n_load_steps);
+
+  // per load step, for the table at the end: the counters and times at its
+  // start, closed at the start of the next step and after the last one
+  struct StepRecord
+  {
+    double       load;
+    unsigned int n_newton, n_cg, n_amg;
+    double       time_solve, time_total;
+  };
+  std::vector<StepRecord> step_records;
+  StepRecord              step_start{};
+  const auto              step_counters = [&](const double load)
+  {
+    return StepRecord{load,
+                      n_newton_total,
+                      n_cg_total,
+                      n_amg_rebuilds,
+                      time_residual + time_cg,
+                      total_timer.wall_time()};
+  };
+  const auto close_step = [&]()
+  {
+    const StepRecord now = step_counters(step_start.load);
+    step_records.push_back({step_start.load,
+                            now.n_newton - step_start.n_newton,
+                            now.n_cg - step_start.n_cg,
+                            now.n_amg - step_start.n_amg,
+                            now.time_solve - step_start.time_solve,
+                            now.time_total - step_start.time_total});
+  };
+
+  setup_part.reset();
+  setup_timing.reset();
+  SolverTimings::memory("end of the setup");
+  time_setup = total_timer.wall_time();
+  for (unsigned int step = 1; step <= loads.size(); ++step)
+    {
+      const double load = loads[step - 1];
+      if (step > 1)
+        close_step();
+      step_start = step_counters(load);
+      pcout << "load step " << step << ", lambda = " << load << std::endl;
+
+      // initial guess: the homogeneous deformation of the load increment, or
+      // (--extrapolate, from the second step on) the last displacement
+      // increment scaled by the ratio of the load increments; both give the
+      // prescribed DoFs their new values
+      const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
+      if (options.extrapolate && step > 1)
+        {
+          const double last_increment = loads[step - 2] - (step > 2 ? loads[step - 3] : 0.);
+          du_step.sadd(-1., 1., u); // u_n - u_{n-1}
+          u_previous = u;
+          u.add(load_increment / last_increment, du_step);
+        }
+      else
+        {
+          u_previous = u;
+          u.add(load_increment, stretch_increment);
+        }
+      du_step = u_previous;
+      // the tolerance of the small first step is that of a regular step: its
+      // own would be below round-off
+      const double step_scale     = (1. / n_load_steps) / load_increment;
+      double       reference_norm = step_scale * load * force_norm;
+
+      double residual_norm = compute_residual(load);
+      AssertThrow(std::isfinite(residual_norm),
+                  ExcMessage("J <= 0 at the start of load step " + std::to_string(step) +
+                             ": more load steps needed"));
+      if (has_stretch)
+        reference_norm = std::max(reference_norm, step_scale * residual_norm);
+
+      double       previous_norm = 0.;
+      bool         converged     = false;
+      unsigned int it            = 0;
+      for (; it <= max_newton; ++it)
+        {
+          pcout << "  it " << std::setw(2) << it << "  |R| = " << std::scientific
+                << std::setprecision(3) << residual_norm;
+          if (it > 0)
+            pcout << "  |R|/|R_prev|^2 = " << residual_norm / (previous_norm * previous_norm);
+          pcout << std::defaultfloat;
+
+          const double newton_target =
+            std::max(options.newton_relative * reference_norm, options.newton_absolute);
+          if (residual_norm <= newton_target)
+            {
+              pcout << std::endl;
+              converged = true;
+              break;
+            }
+
+          residual *= -1.;
+          // no more accuracy than Newton's stopping criterion needs
+          SolverControl control(
+            100000,
+            std::max({cg_tolerance * residual_norm, options.cg_absolute, 0.1 * newton_target}));
+          SolverCG<VectorType>         cg(control);
+          SolverFlexibleCG<VectorType> fcg(control);
+          SolverBase<VectorType>      &solver =
+            (pmg && options.flexible_cg) ? static_cast<SolverBase<VectorType> &>(fcg) : cg;
+          if (cg_monitor > 0)
+            solver.connect(
+              [&](const unsigned int i, const double r, const VectorType &)
+              {
+                if (i % cg_monitor == 0)
+                  pcout << std::endl
+                        << "      CG " << std::setw(6) << i << "  |r| = " << std::scientific
+                        << std::setprecision(3) << r << "  |r|/|r_0| = " << r / residual_norm
+                        << std::defaultfloat;
+                return SolverControl::success;
+              });
+          du = 0.;
+          Timer timer;
+          // the fine tangent as CG applies it, timed
+          struct TimedTangent
+          {
+            const FineLevel &tangent;
+
+            void
+            vmult(VectorType &dst, const VectorType &src) const
+            {
+              const SolverTimings::Scope timing("CG: tangent, fine level");
+              tangent.vmult(dst, src);
+            }
+          };
+          const TimedTangent timed_tangent{fine_level};
+          bool               rebuild_amg = false;
+          if (pmg)
+            {
+              rebuild_amg =
+                options.amg_adaptive > 0. ? amg_rebuild_next : (it % options.amg_every == 0);
+              {
+                const SolverTimings::Scope timing("update");
+                pmg->update(u, rebuild_amg);
+              }
+              if (n_cg_total == 0)
+                SolverTimings::memory("after the first update of the preconditioner");
+              if (rebuild_amg)
+                {
+                  amg_reference_rate = 0.;
+                  amg_rebuild_next   = false;
+                  ++n_amg_rebuilds;
+                }
+              pmg->n_coarse_iterations = 0;
+              const SolverTimings::Scope timing("CG");
+              if (options.flexible_cg)
+                fcg.solve(timed_tangent, du, residual, *pmg);
+              else
+                cg.solve(timed_tangent, du, residual, *pmg);
+            }
+          else
+            {
+              const SolverTimings::Scope timing("CG");
+              cg.solve(timed_tangent, du, residual, identity);
+            }
+          Kokkos::fence();
+          time_cg += timer.wall_time();
+
+          pcout << "  CG " << control.last_step();
+          if (pmg && options.amg_adaptive > 0.)
+            {
+              const double digits =
+                std::log10(control.initial_value() / std::max(control.last_value(), 1e-300));
+              const double rate = control.last_step() / std::max(digits, 1e-3);
+              if (digits >= 3.)
+                {
+                  if (amg_reference_rate == 0.)
+                    amg_reference_rate = rate;
+                  else if (rate > options.amg_adaptive * amg_reference_rate)
+                    amg_rebuild_next = true;
+                }
+              pcout << " [" << std::setprecision(3) << rate << " per digit"
+                    << (rebuild_amg ? ", AMG rebuilt" : "") << "]" << std::setprecision(6);
+            }
+          if (pmg)
+            {
+              pcout << " (coarse CG " << pmg->n_coarse_iterations << ")";
+              if (options.smoother_eigenvalues)
+                {
+                  pcout << " (smoother lambda_max";
+                  for (unsigned int l = pmg->smoother_max_eigenvalue.size(); l-- > 1;)
+                    pcout << " " << std::setprecision(8) << pmg->smoother_max_eigenvalue[l];
+                  pcout << ")" << std::setprecision(6);
+                }
+              n_coarse_total += pmg->n_coarse_iterations;
+            }
+          pcout << std::endl;
+          if (n_cg_total == 0)
+            SolverTimings::memory("after the first linear solve");
+          n_cg_total += control.last_step();
+          ++n_newton_total;
+          previous_norm = residual_norm;
+
+          // u + s du with s = 1, 1/2, ... until J > 0 everywhere
+          u += du;
+          double step_length = 1.;
+          residual_norm      = compute_residual(load);
+          for (unsigned int cut = 0; !std::isfinite(residual_norm); ++cut)
+            {
+              AssertThrow(cut < max_step_cuts,
+                          ExcMessage("J <= 0 after " + std::to_string(max_step_cuts) +
+                                     " step cuts"));
+              step_length *= 0.5;
+              u.add(-step_length, du);
+              residual_norm = compute_residual(load);
+              ++n_step_cuts;
+              pcout << "        J <= 0: step length " << step_length << std::endl;
+            }
+        }
+      AssertThrow(converged, ExcMessage("Newton did not converge"));
+    }
+  if (!loads.empty())
+    close_step();
+
+  pcout << "max |u| = " << u.linfty_norm() << ", Newton iterations " << n_newton_total
+        << ", CG iterations " << n_cg_total;
+  if (pmg)
+    pcout << ", coarse CG iterations " << n_coarse_total;
+  if (pmg && options.coarse_solver != CoarseSolver::cg)
+    pcout << ", coarse AMG assembly " << pmg->coarse_assemble_time() << " s, setup "
+          << pmg->coarse_setup_time() << " s";
+  pcout << ", step cuts " << n_step_cuts << std::endl
+        << "time: residual " << time_residual << " s, CG " << time_cg << " s ("
+        << (n_cg_total > 0 ? 1e3 * time_cg / n_cg_total : 0.) << " ms per CG iteration)"
+        << std::endl;
+  {
+    // solve: the Newton iterations, i.e. the residuals and the linear solves
+    // with the update of the preconditioner (the AMG setup included); other:
+    // what the load steps do besides
+    const double time_total = total_timer.wall_time();
+    const double time_solve = time_residual + time_cg;
+    pcout << std::setprecision(4) << "time: total " << time_total << " s = setup " << time_setup
+          << " s + solve " << time_solve << " s + other " << time_total - time_setup - time_solve
+          << " s" << std::setprecision(6) << std::endl;
+  }
+  SolverTimings::print(pcout);
+
+  // per load step; solve: residuals and linear solves with the update of the
+  // preconditioner, other: the rest of the step
+  pcout << "load steps:" << std::endl
+        << "  step    lambda  Newton      CG  AMG built   solve [s]   other [s]" << std::endl;
+  for (unsigned int i = 0; i < step_records.size(); ++i)
+    {
+      const StepRecord &r = step_records[i];
+      pcout << std::setw(6) << i + 1 << std::setw(10) << std::setprecision(4) << r.load
+            << std::setw(8) << r.n_newton << std::setw(8) << r.n_cg << std::setw(11) << r.n_amg
+            << std::setw(12) << r.time_solve << std::setw(12) << r.time_total - r.time_solve
+            << std::endl;
+    }
+  pcout << std::setprecision(6);
+  if (pmg && options.coarse_solver != CoarseSolver::cg)
+    {
+      pcout << "AMG hierarchies built: " << n_amg_rebuilds << std::endl;
+      // collective; only rank 0 writes
+      if (options.amg_timers)
+        pmg->print_coarse_timers(std::cout);
+    }
+
+  return 0;
+}
+
+
+
+int
+main(int argc, char *argv[])
+{
+  Utilities::MPI::MPI_InitFinalize mpi_init(argc, argv, 1);
+
+  Options             options;
+  std::vector<char *> args;
+  for (int i = 0; i < argc; ++i)
+    {
+      const std::string a = argv[i];
+      if (a.rfind("--stretch=", 0) == 0)
+        {
+          std::vector<double> d;
+          std::stringstream   stream(a.substr(10));
+          for (std::string item; std::getline(stream, item, ',');)
+            d.push_back(std::stod(item));
+          AssertThrow(d.size() == 1 || d.size() == 3,
+                      ExcMessage("--stretch needs one or three values"));
+          for (unsigned int i = 0; i < dim; ++i)
+            options.stretch[i] = d[d.size() == 1 ? 0 : i];
+        }
+      else if (a == "--no-predictor")
+        options.predictor = false;
+      else if (a.rfind("--cg-monitor=", 0) == 0)
+        options.cg_monitor = std::stoi(a.substr(13));
+      else if (a.rfind("--material=", 0) == 0)
+        options.material = a.substr(11);
+      else if (a.rfind("--ogden=", 0) == 0)
+        options.ogden_parameters = a.substr(8);
+      else if (a.rfind("--youngs=", 0) == 0)
+        options.youngs_modulus = std::stod(a.substr(9));
+      else if (a.rfind("--newton-rel=", 0) == 0)
+        options.newton_relative = std::stod(a.substr(13));
+      else if (a.rfind("--newton-abs=", 0) == 0)
+        options.newton_absolute = std::stod(a.substr(13));
+      else if (a.rfind("--cg-abs=", 0) == 0)
+        options.cg_absolute = std::stod(a.substr(9));
+      else if (a.rfind("--first-step=", 0) == 0)
+        options.first_step = std::stod(a.substr(13));
+      else if (a == "--extrapolate")
+        options.extrapolate = true;
+      else if (a == "--pmg")
+        options.pmg = true;
+      else if (a == "--outer=cg")
+        options.flexible_cg = false;
+      else if (a == "--outer=fcg")
+        options.flexible_cg = true;
+      else if (a == "--coarse=cg")
+        options.coarse_solver = CoarseSolver::cg;
+      else if (a == "--coarse=amg-cg")
+        options.coarse_solver = CoarseSolver::amg_cg;
+      else if (a == "--coarse=amg")
+        options.coarse_solver = CoarseSolver::amg_vcycle;
+      else if (a.rfind("--amg-every=", 0) == 0)
+        options.amg_every = std::stoi(a.substr(12));
+      else if (a.rfind("--amg-adaptive=", 0) == 0)
+        options.amg_adaptive = std::stod(a.substr(15));
+      else if (a == "--amg-timers")
+        options.amg_timers = true;
+      else if (a == "--device-memory")
+        options.device_memory = true;
+      else if (a == "--amg-deterministic")
+        options.amg_deterministic = true;
+      else if (a.rfind("--amg-eig-iterations=", 0) == 0)
+        options.amg_eig_iterations = std::stoi(a.substr(21));
+      else if (a.rfind("--amg-param=", 0) == 0)
+        options.amg_parameters.push_back(a.substr(12));
+      else if (a == "--smoother-eigenvalues")
+        options.smoother_eigenvalues = true;
+      else if (a.rfind("--smoother-eig-iterations=", 0) == 0)
+        options.smoother_eig_iterations = std::stoi(a.substr(26));
+      else if (a.rfind("--smoothing-range=", 0) == 0)
+        options.smoothing_range = std::stod(a.substr(18));
+      else if (a.rfind("--coarse-tol=", 0) == 0)
+        options.coarse_tolerance = std::stod(a.substr(13));
+      else if (a.rfind("--smoothing-degree=", 0) == 0)
+        options.smoothing_degree = std::stoi(a.substr(19));
+      else
+        args.push_back(argv[i]);
+    }
+  argc = args.size();
+  argv = args.data();
+
+  const int degree = (argc > 1) ? std::atoi(argv[1]) : 2;
+  if (argc > 2)
+    options.n_subdivisions = std::atoi(argv[2]);
+  if (argc > 3)
+    options.n_load_steps = std::atoi(argv[3]);
+  if (argc > 4)
+    options.g = std::atof(argv[4]);
+  if (argc > 5)
+    options.cg_tolerance = std::atof(argv[5]);
+
+  const auto usage = [&]()
+  {
+    if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+      std::cerr << "usage: " << argv[0]
+                << " [degree in [1, 3] (default 2)] [n_subdivisions (default 4)]"
+                << " [n_load_steps (default 4)] [g (default 3e-3)]"
+                << " [cg_tolerance (default 1e-10)]"
+                << " [--stretch=d or dx,dy,dz] [--no-predictor]"
+                << " [--cg-monitor=N] [--material=svk|ogden]"
+                << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
+                << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
+                << " [--device-memory]"
+                << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
+                << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
+                << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
+                << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
+                << std::endl;
+    return 1;
+  };
+
+  const auto run_degree = [&](const auto &material, const std::string &description)
+  {
+    using Material = std::decay_t<decltype(material)>;
+    switch (degree)
+      {
+        case 1:
+          return run<1, Material>(options, material, description);
+        case 2:
+          return run<2, Material>(options, material, description);
+        case 3:
+          return run<3, Material>(options, material, description);
+        default:
+          return usage();
+      }
+  };
+
+  if (options.material == "svk")
+    {
+      const double E           = options.youngs_modulus;
+      const double lame_lambda = E * nu / ((1. + nu) * (1. - 2. * nu)),
+                   lame_mu     = E / (2. * (1. + nu));
+      const Portable::SaintVenantKirchhoffMaterial<dim, Number> material{lame_lambda, lame_mu};
+      return run_degree(material,
+                        "SVK lambda=" + std::to_string(lame_lambda) +
+                          " mu=" + std::to_string(lame_mu));
+    }
+  else if (options.material == "ogden")
+    {
+      Portable::OgdenMaterial<dim,
+                              Number,
+                              Portable::EigenSolver::closed_form,
+                              Portable::OgdenLinearization::folded>
+        material{6.24, 16.714, 935., 4.456, 2.1e4};
+      if (!options.ogden_parameters.empty())
+        {
+          std::vector<double> p;
+          std::stringstream   stream(options.ogden_parameters);
+          for (std::string item; std::getline(stream, item, ',');)
+            p.push_back(std::stod(item));
+          if (p.size() != 5)
+            return usage();
+          material = {p[0], p[1], p[2], p[3], p[4]};
+        }
+      std::ostringstream description;
+      description << "Ogden mu1=" << material.mu1 << " alpha1=" << material.alpha1
+                  << " mu2=" << material.mu2 << " alpha2=" << material.alpha2
+                  << " kappa=" << material.kappa;
+      return run_degree(material, description.str());
+    }
+  else
+    return usage();
+}

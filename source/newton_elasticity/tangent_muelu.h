@@ -19,7 +19,7 @@
 #  include <deal.II/dofs/dof_tools.h>
 
 #  include <deal.II/fe/fe_values.h>
-#  include <deal.II/fe/mapping_q.h>
+#  include <deal.II/fe/mapping.h>
 
 #  include <deal.II/lac/affine_constraints.h>
 #  include <deal.II/lac/dynamic_sparsity_pattern.h>
@@ -142,9 +142,12 @@ public:
   std::shared_ptr<const Utilities::MPI::Partitioner> cell_partitioner;
 
   // constraints: those of the level and the prescribed DoFs, all homogeneous
+  // mapping, quadrature: of the assembly on the host
   TangentMueLu(const DoFHandler<dim>           &dof_handler,
                const AffineConstraints<Number> &constraints,
-               const Material                  &material);
+               const Material                  &material,
+               const Mapping<dim>              &mapping,
+               const Quadrature<dim>           &quadrature);
 
   // let MueLu time the parts of its setup (Teuchos::TimeMonitor)
   bool timers = false;
@@ -172,20 +175,21 @@ public:
   double t_assemble = 0., t_setup = 0.;
 
 private:
-  using DeviceSpace     = MemorySpaceType::kokkos_space;
-  using TpetraVector    = LinearAlgebra::TpetraWrappers::Vector<Number, MemorySpaceType>;
-  using AMGType = LinearAlgebra::TpetraWrappers::PreconditionAMGMueLu<Number, MemorySpaceType>;
+  using DeviceSpace  = MemorySpaceType::kokkos_space;
+  using TpetraVector = LinearAlgebra::TpetraWrappers::Vector<Number, MemorySpaceType>;
+  using AMGType      = LinearAlgebra::TpetraWrappers::PreconditionAMGMueLu<Number, MemorySpaceType>;
   using MultiVector =
     LinearAlgebra::TpetraWrappers::TpetraTypes::MultiVectorType<Number, MemorySpaceType>;
 
-  const DoFHandler<dim>           &dof_handler;
-  const AffineConstraints<Number> &constraints;
-  const Material                   material;
-  const MappingQ<dim>              mapping;
-  const QGauss<dim>                quadrature;
-  const MPI_Comm                   comm;
-  const IndexSet                   locally_owned_dofs;
-  const IndexSet                   locally_relevant_dofs;
+  const DoFHandler<dim>              &dof_handler;
+  const AffineConstraints<Number>    &constraints;
+  const Material                      material;
+  const std::unique_ptr<Mapping<dim>> mapping_ptr;
+  const Mapping<dim>                 &mapping;
+  const Quadrature<dim>               quadrature;
+  const MPI_Comm                      comm;
+  const IndexSet                      locally_owned_dofs;
+  const IndexSet                      locally_relevant_dofs;
 
   // rigid body modes on the locally owned DoFs
   std::vector<std::vector<double>> modes;
@@ -224,12 +228,15 @@ private:
 template <int dim, typename Number, typename Material>
 TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>           &dof_handler,
                                                   const AffineConstraints<Number> &constraints,
-                                                  const Material                  &material)
+                                                  const Material                  &material,
+                                                  const Mapping<dim>              &mapping,
+                                                  const Quadrature<dim>           &quadrature)
   : dof_handler(dof_handler)
   , constraints(constraints)
   , material(material)
-  , mapping(dof_handler.get_fe().degree)
-  , quadrature(dof_handler.get_fe().degree + 1)
+  , mapping_ptr(mapping.clone())
+  , mapping(*mapping_ptr)
+  , quadrature(quadrature)
   , comm(dof_handler.get_mpi_communicator())
   , locally_owned_dofs(dof_handler.locally_owned_dofs())
   , locally_relevant_dofs(DoFTools::extract_locally_relevant_dofs(dof_handler))
@@ -256,7 +263,7 @@ TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>         
   // node (symmetry), an aggregate could get a zero null space column
   timing = nullptr;
   timing = std::make_unique<SolverTimings::Scope>("setup: p-multigrid: rigid body modes");
-  modes = DoFTools::extract_rigid_body_modes(mapping, dof_handler);
+  modes  = DoFTools::extract_rigid_body_modes(mapping, dof_handler);
 }
 
 

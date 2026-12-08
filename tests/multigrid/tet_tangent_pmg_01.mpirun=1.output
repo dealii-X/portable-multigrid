@@ -1,0 +1,13 @@
+
+DEAL::svk, degrees 2 1, cells = 320, dofs = 1995
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, degrees 3 2 1, cells = 320, dofs = 5823
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::ogden folded, degrees 2 1, cells = 320, dofs = 1995
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::ogden folded, degrees 3 2 1, cells = 320, dofs = 5823
+DEAL::iterations OK
+DEAL::solution OK

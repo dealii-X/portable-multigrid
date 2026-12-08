@@ -1,0 +1,43 @@
+
+DEAL::svk, amg cg, degrees 1, cells = 320, dofs = 375
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg cg, degrees 2 1, cells = 320, dofs = 1995
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg cg, degrees 3 2 1, cells = 320, dofs = 5823
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::ogden folded, amg cg, degrees 2 1, cells = 320, dofs = 1995
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::ogden folded, amg cg, degrees 3 2 1, cells = 320, dofs = 5823
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg cg, degrees 1, cells = 2560, dofs = 2187
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg cg, degrees 2 1, cells = 2560, dofs = 13203
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg v-cycle, degrees 1, cells = 320, dofs = 375
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg v-cycle, degrees 2 1, cells = 320, dofs = 1995
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg v-cycle, degrees 3 2 1, cells = 320, dofs = 5823
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::ogden folded, amg v-cycle, degrees 2 1, cells = 320, dofs = 1995
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::ogden folded, amg v-cycle, degrees 3 2 1, cells = 320, dofs = 5823
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg v-cycle, degrees 1, cells = 2560, dofs = 2187
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::svk, amg v-cycle, degrees 2 1, cells = 2560, dofs = 13203
+DEAL::iterations OK
+DEAL::solution OK
