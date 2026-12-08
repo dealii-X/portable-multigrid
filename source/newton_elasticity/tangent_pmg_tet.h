@@ -3,9 +3,12 @@
 
 // TangentPMG on tetrahedra: levels of degree p, p - 1, ..., 1, each a
 // TetElasticityTangentLevelOperator, TetPolynomialTransfer between them,
-// No AMG on degree 1 yet.
+// The matrix of the AMG on degree 1 is assembled on the host.
+
+#include <deal.II/base/quadrature_lib.h>
 
 #include <deal.II/fe/fe_simplex_p.h>
+#include <deal.II/fe/mapping_fe.h>
 
 #include "multigrid/portable_tet_polynomial_transfer.h"
 #include "operators/portable_tet_elasticity_tangent_level_operator.h"
@@ -42,7 +45,21 @@ struct TetTangentLevels
     return std::make_unique<FESystem<dim>>(FE_SimplexP<dim>(fe_degree), dim);
   }
 
-  static constexpr bool has_amg = false;
+  static constexpr bool cell_assembly = false;
+
+  // of the assembly of the AMG matrix: the gradients and the tangent are
+  // constant on a cell
+  static std::unique_ptr<Mapping<dim>>
+  make_mapping()
+  {
+    return std::make_unique<MappingFE<dim>>(FE_SimplexP<dim>(1));
+  }
+
+  static Quadrature<dim>
+  make_quadrature()
+  {
+    return QGaussSimplex<dim>(1);
+  }
 };
 
 

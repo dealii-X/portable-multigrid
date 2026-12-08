@@ -12,9 +12,11 @@
 // (tangent_pmg_tet.h) with the degrees p, p - 1, ..., 1.
 
 #include <deal.II/base/mg_level_object.h>
+#include <deal.II/base/quadrature_lib.h>
 
 #include <deal.II/fe/fe_q.h>
 #include <deal.II/fe/fe_system.h>
+#include <deal.II/fe/mapping_q.h>
 
 #include <deal.II/lac/precondition.h>
 #include <deal.II/lac/solver_cg.h>
@@ -70,7 +72,22 @@ struct HexTangentLevels
     return std::make_unique<FESystem<dim>>(FE_Q<dim>(fe_degree), dim);
   }
 
-  static constexpr bool has_amg = true;
+  // the AMG matrix on degree 1 from the element matrices of the operator on
+  // the device (add_linearized_matrix())
+  static constexpr bool cell_assembly = true;
+
+  // of its assembly on the host
+  static std::unique_ptr<Mapping<dim>>
+  make_mapping()
+  {
+    return std::make_unique<MappingQ<dim>>(1);
+  }
+
+  static Quadrature<dim>
+  make_quadrature()
+  {
+    return QGauss<dim>(2);
+  }
 };
 
 
@@ -245,7 +262,7 @@ TangentPMG<dim, Number, Material, Levels>::TangentPMG(
   fine_level.prescribed = fine_prescribed;
   fine_level.matrix     = &fine;
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
-  if constexpr (Levels::has_amg)
+  if constexpr (Levels::cell_assembly)
     {
       auto *fine_ptr = &fine;
       fine_level.assemble_cells =
@@ -294,16 +311,20 @@ TangentPMG<dim, Number, Material, Levels>::TangentPMG(
   if (coarse_solver != CoarseSolver::cg)
     {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
-      AssertThrow(Levels::has_amg, ExcMessage("No AMG coarse solver for these levels."));
       AssertThrow(levels[0].degree == 1,
                   ExcMessage("The AMG coarse solver needs a level of degree 1."));
       coarse_amg =
         std::make_unique<TangentMueLu<dim, Number, Material>>(levels[0].matrix->get_dof_handler(),
                                                               *levels[0].transfer_constraints,
-                                                              material);
-      coarse_amg->cell_assembler   = levels[0].assemble_cells;
-      coarse_amg->cell_partitioner = solution[0].get_partitioner();
-      coarse_amg->assembly         = TangentMueLu<dim, Number, Material>::Assembly::cells;
+                                                              material,
+                                                              *Levels::make_mapping(),
+                                                              Levels::make_quadrature());
+      if (Levels::cell_assembly)
+        {
+          coarse_amg->cell_assembler   = levels[0].assemble_cells;
+          coarse_amg->cell_partitioner = solution[0].get_partitioner();
+          coarse_amg->assembly         = TangentMueLu<dim, Number, Material>::Assembly::cells;
+        }
 #else
       AssertThrow(false, ExcMessage("The AMG coarse solver needs deal.II with Tpetra + MueLu."));
 #endif
@@ -348,6 +369,8 @@ TangentPMG<dim, Number, Material, Levels>::set_coarse_assembly(const std::string
   using Assembly = typename TangentMueLu<dim, Number, Material>::Assembly;
   AssertThrow(assembly == "cells" || assembly == "host" || assembly == "check",
               ExcMessage("The AMG assembly must be cells, host or check."));
+  AssertThrow(Levels::cell_assembly || assembly == "host",
+              ExcMessage("These levels assemble the AMG matrix on the host only."));
   if (coarse_amg)
     coarse_amg->assembly = (assembly == "cells") ? Assembly::cells :
                            (assembly == "host")  ? Assembly::host :
@@ -456,7 +479,7 @@ TangentPMG<dim, Number, Material, Levels>::add_coarser_levels(
       CoarseOperator *op_ptr = op.get();
       level.linearize        = [op_ptr](const VectorType &u) { op_ptr->linearize(u); };
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
-      if constexpr (Levels::has_amg)
+      if constexpr (Levels::cell_assembly)
         level.assemble_cells =
           [op_ptr](const typename TangentMueLu<dim, Number, Material>::CellAccess &access)
         { op_ptr->get_operator().add_linearized_matrix(access); };
