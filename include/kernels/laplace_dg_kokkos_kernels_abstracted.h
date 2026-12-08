@@ -291,10 +291,17 @@ namespace BK3
 
       const int shmem_size = ssize * sizeof(Number);
 
-      // lowest spill-free register count, nvcc 13.0 sm_90, 3D, nm = nq <= 5;
-      // no bounds elsewhere
+      // lowest spill-free register count, nvcc 13.0 sm_90 and sm_80, 3D,
+      // nm = nq <= 5; no bounds elsewhere
+#ifdef KOKKOS_ARCH_AMPERE80
+      constexpr int registers_double_nq4 = 72;
+#else
+      constexpr int registers_double_nq4 = 64;
+#endif
       constexpr int registers = (dim == 3 && nm == nq && nq <= 5) ?
-                                  (sizeof(Number) == 8 ? 32 + 8 * nq : (nq <= 4 ? 40 : 48)) :
+                                  (sizeof(Number) == 8 ?
+                                     (nq == 4 ? registers_double_nq4 : 32 + 8 * nq) :
+                                     (nq <= 4 ? 40 : 48)) :
                                   0;
       using Bounds            = BatchedLaunchBounds<Number,
                                          n_scratch_arrays * nq_total,
