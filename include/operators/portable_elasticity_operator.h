@@ -224,6 +224,15 @@ namespace Portable
     std::array<double, dim * dim + 2>
     integrate_stress(const VectorType &u) const;
 
+    // dst_d = slope_d (x_d - origin_d) at the nodes, zero on the constrained
+    // DoFs. The nodes are placed multilinearly between the vertices; throws
+    // on all ranks if a cell, face or line has a manifold other than the flat
+    // one, or if there are hanging nodes.
+    void
+    interpolate_linear_field(VectorType           &dst,
+                             const Point<dim>     &origin,
+                             const Tensor<1, dim> &slope) const;
+
     void
     evaluate_residual_fused(VectorType &residual, const VectorType &u) const;
 
@@ -592,6 +601,132 @@ namespace Portable
     for (double &value : result)
       value = Utilities::MPI::sum(value, matrix_free.get_dof_handler().get_mpi_communicator());
     return result;
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::interpolate_linear_field(
+    VectorType           &dst,
+    const Point<dim>     &origin,
+    const Tensor<1, dim> &slope) const
+  {
+    using MemorySpaceType                = MemorySpace::Default::kokkos_space;
+    constexpr unsigned int n_1d          = fe_degree + 1;
+    constexpr unsigned int n_scalar_dofs = Utilities::pow(n_1d, dim);
+    constexpr unsigned int n_vertices    = GeometryInfo<dim>::vertices_per_cell;
+
+    // the nodes of FE_Q in 1d
+    const QGaussLobatto<1>                  nodes_1d(n_1d);
+    Kokkos::View<double *, MemorySpaceType> nodes("ElasticityOperator nodes", n_1d);
+    {
+      const auto host = Kokkos::create_mirror_view(nodes);
+      for (unsigned int i = 0; i < n_1d; ++i)
+        host(i) = nodes_1d.point(i)[0];
+      Kokkos::deep_copy(nodes, host);
+    }
+    Kokkos::Array<double, dim> x0, factor;
+    for (unsigned int d = 0; d < dim; ++d)
+      {
+        x0[d]     = origin[d];
+        factor[d] = slope[d];
+      }
+
+    // the kernel neither follows manifolds nor the hanging-node interpolation
+    // of the matrix-free DoF indices
+    bool flat = true, conforming = true;
+    for (unsigned int color = 0; color < colored_graph.size(); ++color)
+      {
+        for (const auto &cell : colored_graph[color])
+          {
+            flat = flat && cell->manifold_id() == numbers::flat_manifold_id;
+            for (const unsigned int f : cell->face_indices())
+              flat = flat && cell->face(f)->manifold_id() == numbers::flat_manifold_id;
+            for (const unsigned int l : cell->line_indices())
+              flat = flat && cell->line(l)->manifold_id() == numbers::flat_manifold_id;
+          }
+        const auto masks =
+          Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                              matrix_free.get_data(color).constraint_mask);
+        for (unsigned int i = 0; i < masks.size(); ++i)
+          conforming =
+            conforming &&
+            masks(i) == ::dealii::internal::MatrixFreeFunctions::ConstraintKinds::unconstrained;
+      }
+    const MPI_Comm comm = matrix_free.get_dof_handler().get_mpi_communicator();
+    AssertThrow(Utilities::MPI::min(flat ? 1u : 0u, comm) == 1u,
+                ExcMessage("interpolate_linear_field() needs cells without manifolds."));
+    AssertThrow(Utilities::MPI::min(conforming ? 1u : 0u, comm) == 1u,
+                ExcMessage("interpolate_linear_field() does not support hanging nodes."));
+
+    dst = 0.;
+    const DeviceVector<number> values(dst.get_values(), dst.locally_owned_size());
+    const unsigned int         n_owned = dst.locally_owned_size();
+    for (unsigned int color = 0; color < colored_graph.size(); ++color)
+      {
+        const auto         data    = matrix_free.get_data(color);
+        const unsigned int n_cells = data.n_cells;
+        if (n_cells == 0)
+          continue;
+        AssertDimension(n_cells, colored_graph[color].size());
+
+        Kokkos::View<double **, MemorySpaceType> vertices("ElasticityOperator vertices",
+                                                          n_cells,
+                                                          n_vertices * dim);
+        {
+          const auto host = Kokkos::create_mirror_view(vertices);
+          for (unsigned int cell = 0; cell < n_cells; ++cell)
+            {
+              for (unsigned int v = 0; v < n_vertices; ++v)
+                for (unsigned int d = 0; d < dim; ++d)
+                  host(cell, v * dim + d) = colored_graph[color][cell]->vertex(v)[d];
+            }
+          Kokkos::deep_copy(vertices, host);
+        }
+
+        const auto local_to_global = data.local_to_global;
+        Kokkos::parallel_for(
+          "ElasticityOperator linear field",
+          Kokkos::RangePolicy<MemorySpaceType::execution_space>(0,
+                                                                static_cast<std::size_t>(n_cells) *
+                                                                  n_scalar_dofs),
+          KOKKOS_LAMBDA(const std::size_t t) {
+            const unsigned int cell = t / n_scalar_dofs;
+            const unsigned int i    = t % n_scalar_dofs;
+
+            // the reference coordinates of node i, lexicographic
+            double       xi[dim];
+            unsigned int rest = i;
+            for (unsigned int d = 0; d < dim; ++d)
+              {
+                xi[d] = nodes(rest % n_1d);
+                rest /= n_1d;
+              }
+
+            double x[dim];
+            for (unsigned int d = 0; d < dim; ++d)
+              x[d] = 0.;
+            for (unsigned int v = 0; v < n_vertices; ++v)
+              {
+                double weight = 1.;
+                for (unsigned int d = 0; d < dim; ++d)
+                  weight *= ((v >> d) & 1u) ? xi[d] : 1. - xi[d];
+                for (unsigned int d = 0; d < dim; ++d)
+                  x[d] += weight * vertices(cell, v * dim + d);
+              }
+
+            // cells sharing a node write the same value
+            for (unsigned int c = 0; c < dim; ++c)
+              {
+                const auto index = local_to_global(i + n_scalar_dofs * c, cell);
+                if (index != numbers::invalid_unsigned_int && index < n_owned)
+                  values(index) = static_cast<number>(factor[c] * (x[c] - x0[c]));
+              }
+          });
+      }
+    matrix_free.set_constrained_values(number(0.), dst);
+    Kokkos::fence();
   }
 
 
