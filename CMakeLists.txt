@@ -56,6 +56,7 @@ set(_benchmarks
   elasticity_residual
   hanging_nodes_comparison
   hanging_nodes_operator
+  laplace_dg_vmult
   mg_transfer_comparison
   performance
   poisson_cube
