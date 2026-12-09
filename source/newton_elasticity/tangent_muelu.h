@@ -174,6 +174,10 @@ public:
 
   double t_assemble = 0., t_setup = 0.;
 
+  // public for nvcc: it has a kernel
+  void
+  assemble_by_cells();
+
 private:
   using DeviceSpace  = MemorySpaceType::kokkos_space;
   using TpetraVector = LinearAlgebra::TpetraWrappers::Vector<Number, MemorySpaceType>;
@@ -209,9 +213,6 @@ private:
   // constrained rows, once
   void
   setup_cells();
-
-  void
-  assemble_by_cells();
 
   typename CellAccess::IndexView           cell_rows, cell_columns;
   typename CellAccess::GlobalView          cell_global_index;
@@ -380,8 +381,8 @@ TangentMueLu<dim, Number, Material>::setup_cells()
         }
     AssertThrow(capacity < numbers::invalid_unsigned_int, ExcNotImplemented());
     other_capacity = capacity;
-    other_rows     = typename CellAccess::GlobalView("TangentMueLu other rows", capacity);
-    other_columns  = typename CellAccess::GlobalView("TangentMueLu other columns", capacity);
+    other_rows     = decltype(other_rows)("TangentMueLu other rows", capacity);
+    other_columns  = decltype(other_columns)("TangentMueLu other columns", capacity);
     other_values   = Kokkos::View<double *, DeviceSpace>("TangentMueLu other values", capacity);
     n_other        = Kokkos::View<unsigned int, DeviceSpace>("TangentMueLu n_other");
   }
