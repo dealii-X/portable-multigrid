@@ -92,7 +92,8 @@ namespace BK3
     // quad_to_boundary: 4 x nq, rows value at x=0, value at x=1, derivative at
     // x=0, derivative at x=1. Face point m enumerates the tangential
     // directions lexicographically. A thread per face point and the line of
-    // cell points through it along the direction.
+    // cell points through it along the direction. size_t cell: Kokkos
+    // computes the LayoutLeft offset in the type of the indices.
     template <int dim, int nq, bool transpose, typename Number>
     DEAL_II_HOST_DEVICE inline void
     interpolate_faces(
@@ -101,7 +102,7 @@ namespace BK3
       Number                                                             *values,
       const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> &face_values,
       const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> &face_normal_derivatives,
-      const int                                                           first_cell,
+      const std::size_t                                                   first_cell,
       const int                                                           n_cells_in_batch,
       const int                                                           thread_id,
       const int                                                           block_size)
@@ -116,7 +117,7 @@ namespace BK3
             {
               const int e    = tid / nq_total_face;
               const int m    = tid % nq_total_face;
-              const int cell = first_cell + e;
+              const std::size_t cell = first_cell + e;
 
               int stride = 1;
               for (int d = 0; d < dim; ++d)
@@ -149,7 +150,7 @@ namespace BK3
                 {
                   const int e    = tid / nq_total_face;
                   const int m    = tid % nq_total_face;
-                  const int cell = first_cell + e;
+                  const std::size_t cell = first_cell + e;
 
                   const int offset = e * nq_total + (m / stride) * stride * nq + m % stride;
 

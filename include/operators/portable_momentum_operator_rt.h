@@ -399,19 +399,201 @@ namespace Portable
             //       std::cout << interpolate_quad_to_boundary_host(i, j, k) << "  ";
             // std::cout << std::endl;
           }
-
-          quad_values = Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>(
-            Kokkos::view_alloc("quad_values", Kokkos::WithoutInitializing),
-            Utilities::pow(quadrature.size(), dim),
-            dim,
-            n_cells);
         }
 
         compute_geometric_tensors(mapping, quadrature, dof_handler, n_cells);
+        compute_face_info(mapping, dof_handler, quadrature);
 
         // Kokkos::Array<DeviceVector<Number>, 2> shape_values;
         shape_values[0] = shape_info[0].shape_values;
         shape_values[1] = shape_info[1].shape_values;
+      }
+
+      // Face lists and the geometry of the face integrals: J^{-1} n, JxW,
+      // penalty, Piola matrix. Affine cells, standard orientation, one MPI
+      // rank.
+      void
+      compute_face_info(const Mapping<dim>    &mapping,
+                        const DoFHandler<dim> &dof_handler,
+                        const Quadrature<1>   &quadrature)
+      {
+        AssertThrow(Utilities::MPI::n_mpi_processes(dof_handler.get_mpi_communicator()) == 1,
+                    ExcNotImplemented());
+
+        const unsigned int n_q_face = Utilities::pow(quadrature.size(), dim - 1);
+
+        face_values_at_quads = Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>(
+          Kokkos::view_alloc("face_values_at_quads", Kokkos::WithoutInitializing),
+          n_q_face,
+          2 * dim,
+          std::size_t(dim) * n_cells);
+        face_normal_derivatives_at_quads =
+          Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("face_normal_derivatives_at_quads", Kokkos::WithoutInitializing),
+            n_q_face,
+            2 * dim,
+            std::size_t(dim) * n_cells);
+
+        std::vector<typename DoFHandler<dim>::active_cell_iterator> local_cells;
+        std::vector<unsigned int> active_to_local(dof_handler.get_triangulation().n_active_cells(),
+                                                  numbers::invalid_unsigned_int);
+        for (const auto &cell : dof_handler.active_cell_iterators())
+          if (cell->is_locally_owned())
+            {
+              active_to_local[cell->active_cell_index()] = local_cells.size();
+              local_cells.push_back(cell);
+            }
+
+        face_info_cpu[0].clear();
+        face_info_cpu[1].clear();
+        for (unsigned int c = 0; c < n_cells; ++c)
+          for (const unsigned int f : local_cells[c]->face_indices())
+            if (local_cells[c]->at_boundary(f))
+              face_info_cpu[1].push_back(
+                {{c,
+                  numbers::invalid_unsigned_int,
+                  f,
+                  static_cast<unsigned int>(local_cells[c]->face(f)->boundary_id()),
+                  0u}});
+            else if (f % 2 == 1)
+              {
+                const auto neighbor = local_cells[c]->neighbor(f);
+                AssertThrow(!neighbor->has_children() &&
+                              local_cells[c]->neighbor_face_no(f) == f - 1,
+                            ExcNotImplemented());
+                face_info_cpu[0].push_back(
+                  {{c, active_to_local[neighbor->active_cell_index()], f, f - 1, 0u}});
+              }
+
+        const std::string names[] = {"inner_face_info", "boundary_face_info"};
+        for (unsigned int i = 0; i < 2; ++i)
+          {
+            face_info[i] = Kokkos::View<unsigned int *[5], MemorySpace::Default::kokkos_space>(
+              Kokkos::view_alloc(names[i], Kokkos::WithoutInitializing), face_info_cpu[i].size());
+            auto host = Kokkos::create_mirror_view(face_info[i]);
+            for (unsigned int f = 0; f < face_info_cpu[i].size(); ++f)
+              for (unsigned int k = 0; k < 5; ++k)
+                host(f, k) = face_info_cpu[i][f][k];
+            Kokkos::deep_copy(face_info[i], host);
+          }
+
+        const std::size_t n_inner    = face_info_cpu[0].size();
+        const std::size_t n_boundary = face_info_cpu[1].size();
+
+        jacobians_times_normal_inner_face =
+          Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("jacobians_times_normal_inner_face", Kokkos::WithoutInitializing),
+            n_inner * dim * n_q_face);
+        jxw_inner_face = Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>(
+          Kokkos::view_alloc("jxw_inner_face", Kokkos::WithoutInitializing), n_inner * n_q_face);
+        penalty_parameters_inner_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+          Kokkos::view_alloc("penalty_parameters_inner_face", Kokkos::WithoutInitializing),
+          n_inner);
+        jacobians_times_normal_boundary_face =
+          Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("jacobians_times_normal_boundary_face", Kokkos::WithoutInitializing),
+            n_boundary * dim * n_q_face);
+        jxw_boundary_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+          Kokkos::view_alloc("jxw_boundary_face", Kokkos::WithoutInitializing),
+          n_boundary * n_q_face);
+        penalty_parameters_boundary_face =
+          Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("penalty_parameters_boundary_face", Kokkos::WithoutInitializing),
+            n_boundary);
+
+        auto jtn_inner_host = Kokkos::create_mirror_view(jacobians_times_normal_inner_face);
+        auto jxw_inner_host = Kokkos::create_mirror_view(jxw_inner_face);
+        auto pen_inner_host = Kokkos::create_mirror_view(penalty_parameters_inner_face);
+        auto jtn_bdry_host  = Kokkos::create_mirror_view(jacobians_times_normal_boundary_face);
+        auto jxw_bdry_host  = Kokkos::create_mirror_view(jxw_boundary_face);
+        auto pen_bdry_host  = Kokkos::create_mirror_view(penalty_parameters_boundary_face);
+
+        const unsigned int degree        = dof_handler.get_fe().degree;
+        const double       degree_factor = std::max(degree, 1u) * (degree + 1.);
+
+        const Quadrature<dim - 1> face_quadrature(quadrature);
+        const UpdateFlags flags = update_jacobians | update_normal_vectors | update_JxW_values;
+        FEFaceValues<dim> fe_face_values(mapping, dof_handler.get_fe(), face_quadrature, flags);
+        FEFaceValues<dim> fe_face_values_neighbor(mapping,
+                                                  dof_handler.get_fe(),
+                                                  face_quadrature,
+                                                  flags);
+
+        // J^{-1} n with the normal of the first side
+        const auto inverse_jacobian_times_normal =
+          [](const FEFaceValues<dim> &fe_face_values, const Tensor<1, dim> &normal, unsigned int q)
+        { return Tensor<2, dim>(invert(Tensor<2, dim>(fe_face_values.jacobian(q)))) * normal; };
+
+        for (std::size_t f = 0; f < n_inner; ++f)
+          {
+            const auto &info = face_info_cpu[0][f];
+            fe_face_values.reinit(local_cells[info[0]], info[2]);
+            fe_face_values_neighbor.reinit(local_cells[info[1]], info[3]);
+
+            for (unsigned int q = 0; q < n_q_face; ++q)
+              {
+                const Tensor<1, dim> normal = fe_face_values.normal_vector(q);
+                const Tensor<1, dim> m_minus =
+                  inverse_jacobian_times_normal(fe_face_values, normal, q);
+                const Tensor<1, dim> m_plus =
+                  inverse_jacobian_times_normal(fe_face_values_neighbor, normal, q);
+
+                jxw_inner_host(f * n_q_face + q, 0) = fe_face_values.JxW(q);
+                jxw_inner_host(f * n_q_face + q, 1) = fe_face_values_neighbor.JxW(q);
+                for (unsigned int d = 0; d < dim; ++d)
+                  {
+                    jtn_inner_host((f * dim + d) * n_q_face + q, 0) = m_minus[d];
+                    jtn_inner_host((f * dim + d) * n_q_face + q, 1) = m_plus[d];
+                  }
+                if (q == 0)
+                  pen_inner_host(f) = (m_minus.norm() + m_plus.norm()) * degree_factor;
+              }
+          }
+
+        for (std::size_t f = 0; f < n_boundary; ++f)
+          {
+            const auto &info = face_info_cpu[1][f];
+            fe_face_values.reinit(local_cells[info[0]], info[2]);
+
+            for (unsigned int q = 0; q < n_q_face; ++q)
+              {
+                const Tensor<1, dim> m =
+                  inverse_jacobian_times_normal(fe_face_values, fe_face_values.normal_vector(q), q);
+
+                jxw_bdry_host(f * n_q_face + q) = fe_face_values.JxW(q);
+                for (unsigned int d = 0; d < dim; ++d)
+                  jtn_bdry_host((f * dim + d) * n_q_face + q) = m[d];
+                if (q == 0)
+                  pen_bdry_host(f) = 2. * m.norm() * degree_factor;
+              }
+          }
+
+        Kokkos::deep_copy(jacobians_times_normal_inner_face, jtn_inner_host);
+        Kokkos::deep_copy(jxw_inner_face, jxw_inner_host);
+        Kokkos::deep_copy(penalty_parameters_inner_face, pen_inner_host);
+        Kokkos::deep_copy(jacobians_times_normal_boundary_face, jtn_bdry_host);
+        Kokkos::deep_copy(jxw_boundary_face, jxw_bdry_host);
+        Kokkos::deep_copy(penalty_parameters_boundary_face, pen_bdry_host);
+
+        cell_piola =
+          DeviceVector<Number>(Kokkos::view_alloc("cell_piola", Kokkos::WithoutInitializing),
+                               std::size_t(n_cells) * dim * dim);
+        auto          cell_piola_host = Kokkos::create_mirror_view(cell_piola);
+        FEValues<dim> fe_values(mapping,
+                                dof_handler.get_fe(),
+                                Quadrature<dim>(quadrature),
+                                update_jacobians);
+        for (unsigned int c = 0; c < n_cells; ++c)
+          {
+            fe_values.reinit(local_cells[c]);
+            const Tensor<2, dim> jacobian(fe_values.jacobian(0));
+            const double         det = determinant(jacobian);
+            for (unsigned int i = 0; i < dim; ++i)
+              for (unsigned int j = 0; j < dim; ++j)
+                cell_piola_host((std::size_t(c) * dim + i) * dim + j) = jacobian[i][j] / det;
+          }
+        Kokkos::deep_copy(cell_piola, cell_piola_host);
+        Kokkos::fence();
       }
 
       void
@@ -571,6 +753,28 @@ namespace Portable
                                const Number      factor_mass    = Number(1),
                                const Number      factor_laplace = Number(1)) const
       {
+        apply_abstracted(dst, src, factor_mass, factor_laplace, false);
+      }
+
+      // dst = operator with the SIPG face terms of the Laplacian applied to
+      // src, with the abstracted kernels
+      void
+      vmult_abstracted(VectorType       &dst,
+                       const VectorType &src,
+                       const Number      factor_mass    = Number(1),
+                       const Number      factor_laplace = Number(1)) const
+      {
+        apply_abstracted(dst, src, factor_mass, factor_laplace, true);
+      }
+
+    private:
+      void
+      apply_abstracted(VectorType       &dst,
+                       const VectorType &src,
+                       const Number      factor_mass,
+                       const Number      factor_laplace,
+                       const bool        with_faces) const
+      {
         AssertThrow(quadrature->size() == shape_info[0].fe_degree + 1, ExcNotImplemented());
 
         constexpr bool is_serial =
@@ -585,18 +789,68 @@ namespace Portable
         const auto run = [&](const auto n_t_constant)
         {
           constexpr int n_t = decltype(n_t_constant)::value;
-          compute_cell_abstracted<dim, n_t, n_t + 1, Number>(
+          constexpr int n_q = n_t + 1;
+
+          compute_cell_abstracted<dim, n_t, n_q, Number>(shape_values[0],
+                                                         shape_values[1],
+                                                         shape_info[0].shape_gradients_collocation,
+                                                         geometric_tensor_mass,
+                                                         geometric_tensor_stiffness,
+                                                         src_device,
+                                                         dst_device,
+                                                         dof_indices_per_cell,
+                                                         interpolate_quad_to_boundary,
+                                                         face_values_at_quads,
+                                                         face_normal_derivatives_at_quads,
+                                                         with_faces,
+                                                         n_cells,
+                                                         factor_mass,
+                                                         factor_laplace,
+                                                         launch,
+                                                         launch,
+                                                         launch);
+          if (!with_faces)
+            return;
+
+          compute_faces_abstracted<dim, n_q, Number, 2>("rt_compute_inner_faces_abstracted",
+                                                        shape_info[0].shape_gradients_collocation,
+                                                        cell_piola,
+                                                        jacobians_times_normal_inner_face,
+                                                        jxw_inner_face,
+                                                        penalty_parameters_inner_face,
+                                                        face_values_at_quads,
+                                                        face_normal_derivatives_at_quads,
+                                                        face_info[0],
+                                                        face_info_cpu[0].size(),
+                                                        n_cells,
+                                                        factor_laplace,
+                                                        launch,
+                                                        launch,
+                                                        launch);
+          compute_faces_abstracted<dim, n_q, Number, 1>("rt_compute_boundary_faces_abstracted",
+                                                        shape_info[0].shape_gradients_collocation,
+                                                        cell_piola,
+                                                        jacobians_times_normal_boundary_face,
+                                                        jxw_boundary_face,
+                                                        penalty_parameters_boundary_face,
+                                                        face_values_at_quads,
+                                                        face_normal_derivatives_at_quads,
+                                                        face_info[1],
+                                                        face_info_cpu[1].size(),
+                                                        n_cells,
+                                                        factor_laplace,
+                                                        launch,
+                                                        launch,
+                                                        launch);
+          distribute_face_to_global_abstracted<dim, n_t, n_q, Number>(
             shape_values[0],
             shape_values[1],
-            shape_info[0].shape_gradients_collocation,
-            geometric_tensor_mass,
-            geometric_tensor_stiffness,
-            src_device,
             dst_device,
+            interpolate_quad_to_boundary,
+            face_values_at_quads,
+            face_normal_derivatives_at_quads,
             dof_indices_per_cell,
             n_cells,
-            factor_mass,
-            factor_laplace,
             launch,
             launch,
             launch);
@@ -624,7 +878,6 @@ namespace Portable
         src.zero_out_ghost_values();
       }
 
-    private:
       enum class CellOperation
       {
         helmholtz,
@@ -642,7 +895,6 @@ namespace Portable
       // used as a boundary mask to distinguish which faces are on the boundary and which are not
       Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space> neighbor_cells;
 
-      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> quad_values;
       std::shared_ptr<const Utilities::MPI::Partitioner>           partitioner;
 
       mutable std::array<double, 15> timings;
@@ -664,6 +916,29 @@ namespace Portable
       Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> interpolate_quad_to_boundary;
 
       Kokkos::Array<DeviceVector<Number>, 2> shape_values;
+
+      // value and reference normal derivative of component c of cell
+      // `cell` at face point m of local face f: (m, f, c * n_cells + cell)
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_values_at_quads;
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_normal_derivatives_at_quads;
+
+      // [0] inner faces {cell-, cell+, face-, face+, 0},
+      // [1] boundary faces {cell, -, face, boundary id, 0}
+      std::array<std::vector<std::array<unsigned int, 5>>, 2> face_info_cpu;
+      std::array<Kokkos::View<unsigned int *[5], MemorySpace::Default::kokkos_space>, 2> face_info;
+
+      // J^{-1} n at [(face * dim + d) * n_q_face + q], JxW at [face * n_q_face + q]
+      Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>
+        jacobians_times_normal_inner_face;
+      Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> jxw_inner_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters_inner_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
+        jacobians_times_normal_boundary_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space> jxw_boundary_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space> penalty_parameters_boundary_face;
+
+      // Piola matrix J / det J per cell, row-major
+      DeviceVector<Number> cell_piola;
 
 
       unsigned int n_cells;
