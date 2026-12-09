@@ -112,6 +112,15 @@ namespace Portable
       const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src,
       LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst) const;
 
+    // axis-aligned cells: the cell and face metrics of compute_cell_info() and
+    // compute_face_info() from the cell extents, on the device; public because
+    // nvcc rejects a KOKKOS_LAMBDA inside a private member function
+    void
+    fill_axis_aligned_cell_data();
+
+    void
+    fill_axis_aligned_face_data();
+
     // rhs_i = value * integral of phi_i over the owned cells, 0 on the
     // constrained DoFs; requires AdditionalData::axis_aligned_cells
     void
@@ -189,6 +198,9 @@ namespace Portable
     unsigned int n_owned_cells = 0;
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
       geometric_transformation_symmetric_cell;
+    // axis-aligned cells: extents h_d of cell_local_info[c] at c * dim + d,
+    // until the face data are filled
+    std::vector<double> cell_extents;
 
 
     // face interpolation data
@@ -237,6 +249,23 @@ namespace Portable
     // |J e_d| of an axis-aligned cell, d = 0..dim-1
     static Tensor<1, dim>
     reference_extents(const typename Triangulation<dim>::cell_iterator &cell);
+
+    // cell_extents as a device view (cell, d)
+    Kokkos::View<double **, MemorySpace::Default::kokkos_space>
+    cell_extents_on_device() const;
+
+    // The kernels number the quadrature points of a face lexicographically
+    // in the cell's reference coordinates (lower tangential direction
+    // fastest). deal.II's face quadrature does the same except on the
+    // y-normal faces 2 and 3 of a hexahedron, whose face coordinates are
+    // (z, x): remap those to the kernels' order.
+    static unsigned int
+    kernel_face_q(const unsigned int face_no, const unsigned int q)
+    {
+      if (dim == 3 && face_no / 2 == 1)
+        return (q % n_q_points_1d) * n_q_points_1d + q / n_q_points_1d;
+      return q;
+    }
 
     Number
     get_penalty_factor(const double cell_extent_minus, const double cell_extent_plus) const
@@ -1046,6 +1075,22 @@ namespace Portable
                              Kokkos::WithoutInitializing),
           cell_local_info.size() * symmetric_tensor_dim * n_q_points);
 
+      if (axis_aligned_cells)
+        {
+          cell_extents.resize(cell_local_info.size() * dim);
+          for (unsigned int cell_id = 0; cell_id < this->cell_local_info.size(); ++cell_id)
+            {
+              const Tensor<1, dim> h =
+                reference_extents(typename dealii::Triangulation<dim>::cell_iterator(
+                  &triangulation, cell_local_info[cell_id].first, cell_local_info[cell_id].second));
+              for (unsigned int d = 0; d < dim; ++d)
+                cell_extents[cell_id * dim + d] = h[d];
+            }
+
+          fill_axis_aligned_cell_data();
+          return;
+        }
+
       auto geometry_tensor_host =
         Kokkos::create_mirror_view(geometric_transformation_symmetric_cell);
 
@@ -1060,27 +1105,12 @@ namespace Portable
           const auto &cell = typename dealii::Triangulation<dim>::active_cell_iterator(
             &triangulation, cell_local_info[cell_id].first, cell_local_info[cell_id].second);
 
-          // axis-aligned: J = P diag(h), J^{-1} J^{-T} = diag(h)^{-2}, JxW = |K| w_q
-          Tensor<2, dim, double> inv_jacobian;
-          double                 cell_measure = 1.;
-          if (axis_aligned_cells)
-            {
-              const Tensor<1, dim> h = reference_extents(cell);
-              for (unsigned int d = 0; d < dim; ++d)
-                {
-                  inv_jacobian[d][d] = 1. / h[d];
-                  cell_measure *= h[d];
-                }
-            }
-          else
-            fe_values.reinit(cell);
+          fe_values.reinit(cell);
 
           for (unsigned int q = 0; q < n_q_points; ++q)
             {
-              if (!axis_aligned_cells)
-                inv_jacobian = fe_values.jacobian(q).covariant_form();
-              const double jxw =
-                axis_aligned_cells ? cell_measure * quadrature.weight(q) : fe_values.JxW(q);
+              const Tensor<2, dim, double> inv_jacobian = fe_values.jacobian(q).covariant_form();
+              const double                 jxw          = fe_values.JxW(q);
 
               Number components[symmetric_tensor_dim];
 
@@ -1240,6 +1270,12 @@ namespace Portable
         Kokkos::view_alloc("penalty_parameters_boundary_face", Kokkos::WithoutInitializing),
         n_boundary_faces);
 
+      if (axis_aligned_cells)
+        {
+          fill_axis_aligned_face_data();
+          return;
+        }
+
       auto jacobians_times_normal_inner_face_host =
         Kokkos::create_mirror_view(jacobians_times_normal_inner_face);
       auto jacobians_times_normal_boundary_face_host =
@@ -1250,32 +1286,6 @@ namespace Portable
         Kokkos::create_mirror_view(penalty_parameters_inner_face);
       auto penalty_parameters_boundary_face_host =
         Kokkos::create_mirror_view(penalty_parameters_boundary_face);
-
-      // The kernels number the quadrature points of a face lexicographically
-      // in the cell's reference coordinates (lower tangential direction
-      // fastest). deal.II's face quadrature does the same except on the
-      // y-normal faces 2 and 3 of a hexahedron, whose face coordinates are
-      // (z, x): remap those to the kernels' order.
-      const auto kernel_face_q = [](const unsigned int face_no, const unsigned int q) {
-        if (dim == 3 && face_no / 2 == 1)
-          return (q % n_q_points_1d) * n_q_points_1d + q / n_q_points_1d;
-        return q;
-      };
-
-      // axis-aligned: J^{-1} n = +-1/h_a e_a with n the outward normal of face
-      // f, a = f/2, and |F| = prod_{d != a} h_d
-      const auto axis_aligned_face =
-        [](const typename dealii::Triangulation<dim>::cell_iterator &cell, const unsigned int f)
-      {
-        const Tensor<1, dim>   h = reference_extents(cell);
-        Tensor<1, dim, double> jac_x_n;
-        jac_x_n[f / 2]      = (f % 2 == 0 ? -1. : 1.) / h[f / 2];
-        double face_measure = 1.;
-        for (unsigned int d = 0; d < dim; ++d)
-          if (d != f / 2)
-            face_measure *= h[d];
-        return std::make_pair(jac_x_n, face_measure);
-      };
 
       for (unsigned int f = 0; f < n_inner_faces; ++f)
         {
@@ -1299,46 +1309,27 @@ namespace Portable
             penalty_parameters_inner_face_host(f) = get_penalty_factor(extent1, extent2);
 
             // the plus side uses n_minus = -n_plus
-            Tensor<1, dim, double> jac_x_n_minus, jac_x_n_plus;
-            double                 face_measure = 0.;
-            if (axis_aligned_cells)
-              {
-                std::tie(jac_x_n_minus, face_measure) = axis_aligned_face(cell_it_minus, f_minus);
-                jac_x_n_plus = -axis_aligned_face(cell_it_plus, f_plus).first;
-              }
-            else
-              {
-                fe_face_values.reinit(cell_it_minus, f_minus);
-                fe_face_values_neighbor.reinit(cell_it_plus, f_plus);
-              }
+            fe_face_values.reinit(cell_it_minus, f_minus);
+            fe_face_values_neighbor.reinit(cell_it_plus, f_plus);
 
             for (unsigned int q = 0; q < n_q_points_face; ++q)
               {
-                if (!axis_aligned_cells)
-                  {
-                    const Tensor<1, dim> n_minus = fe_face_values.normal_vector(q);
+                const Tensor<1, dim> n_minus = fe_face_values.normal_vector(q);
 
-                    const Tensor<2, dim, double> inv_jacobian_minus(
-                      fe_face_values.jacobian(q).covariant_form());
+                const Tensor<2, dim, double> inv_jacobian_minus(
+                  fe_face_values.jacobian(q).covariant_form());
 
-                    const Tensor<2, dim, double> inv_jacobian_plus(
-                      fe_face_values_neighbor.jacobian(q).covariant_form());
+                const Tensor<2, dim, double> inv_jacobian_plus(
+                  fe_face_values_neighbor.jacobian(q).covariant_form());
 
-                    // d_n u = grad_xi u . (J^-1 n); inv_jacobian is the covariant form J^-T
-                    jac_x_n_minus = n_minus * inv_jacobian_minus;
-
-                    jac_x_n_plus = n_minus * inv_jacobian_plus;
-                  }
+                // d_n u = grad_xi u . (J^-1 n); inv_jacobian is the covariant form J^-T
+                const Tensor<1, dim, double> jac_x_n_minus = n_minus * inv_jacobian_minus;
+                const Tensor<1, dim, double> jac_x_n_plus  = n_minus * inv_jacobian_plus;
 
                 const unsigned int q_k = kernel_face_q(f_minus, q);
 
-                jxw_inner_face_host(f * n_q_points_face + q_k, 0) =
-                  axis_aligned_cells ? face_measure * face_quadrature.weight(q) :
-                                       fe_face_values.JxW(q);
-
-                jxw_inner_face_host(f * n_q_points_face + q_k, 1) =
-                  axis_aligned_cells ? face_measure * face_quadrature.weight(q) :
-                                       fe_face_values_neighbor.JxW(q);
+                jxw_inner_face_host(f * n_q_points_face + q_k, 0) = fe_face_values.JxW(q);
+                jxw_inner_face_host(f * n_q_points_face + q_k, 1) = fe_face_values_neighbor.JxW(q);
 
                 for (unsigned int d = 0; d < dim; d++)
                   {
@@ -1369,30 +1360,20 @@ namespace Portable
             penalty_parameters_boundary_face_host(f) = get_penalty_factor(extent, extent);
           }
 
-          Tensor<1, dim, double> jac_x_n;
-          double                 face_measure = 0.;
-          if (axis_aligned_cells)
-            std::tie(jac_x_n, face_measure) = axis_aligned_face(cell_it, face);
-          else
-            fe_face_values.reinit(cell_it, face);
+          fe_face_values.reinit(cell_it, face);
 
           for (unsigned int q = 0; q < n_q_points_face; ++q)
             {
-              if (!axis_aligned_cells)
-                {
-                  const Tensor<1, dim> n = fe_face_values.normal_vector(q);
+              const Tensor<1, dim> n = fe_face_values.normal_vector(q);
 
-                  const Tensor<2, dim, double> inv_jacobian(
-                    fe_face_values.jacobian(q).covariant_form());
+              const Tensor<2, dim, double> inv_jacobian(
+                fe_face_values.jacobian(q).covariant_form());
 
-                  jac_x_n = n * inv_jacobian; // J^-1 n, see above
-                }
+              const Tensor<1, dim, double> jac_x_n = n * inv_jacobian; // J^-1 n, see above
 
               const unsigned int q_k = kernel_face_q(face, q);
 
-              jxw_boundary_face_host(f * n_q_points_face + q_k) =
-                axis_aligned_cells ? face_measure * face_quadrature.weight(q) :
-                                     fe_face_values.JxW(q);
+              jxw_boundary_face_host(f * n_q_points_face + q_k) = fe_face_values.JxW(q);
 
               for (unsigned int d = 0; d < dim; d++)
                 {
@@ -1411,6 +1392,177 @@ namespace Portable
 
       Kokkos::fence();
     }
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  Kokkos::View<double **, MemorySpace::Default::kokkos_space>
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::cell_extents_on_device() const
+  {
+    const unsigned int n_cells = cell_local_info.size();
+    AssertDimension(cell_extents.size(), std::size_t(n_cells) * dim);
+
+    Kokkos::View<double **, MemorySpace::Default::kokkos_space> h(
+      Kokkos::view_alloc("dg_cell_extents", Kokkos::WithoutInitializing), n_cells, dim);
+    auto h_host = Kokkos::create_mirror_view(h);
+    for (unsigned int c = 0; c < n_cells; ++c)
+      for (unsigned int d = 0; d < dim; ++d)
+        h_host(c, d) = cell_extents[c * dim + d];
+    Kokkos::deep_copy(h, h_host);
+    return h;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::fill_axis_aligned_cell_data()
+  {
+    using MemSpace  = MemorySpace::Default::kokkos_space;
+    using ExecSpace = MemSpace::execution_space;
+
+    const auto h = cell_extents_on_device();
+
+    Kokkos::View<double *, MemSpace> weights(Kokkos::view_alloc("dg_cell_weights",
+                                                                Kokkos::WithoutInitializing),
+                                             n_q_points);
+    {
+      const Quadrature<dim> quadrature(*quadrature_1d);
+      auto                  weights_host = Kokkos::create_mirror_view(weights);
+      for (unsigned int q = 0; q < n_q_points; ++q)
+        weights_host(q) = quadrature.weight(q);
+      Kokkos::deep_copy(weights, weights_host);
+    }
+
+    // J = P diag(h), J^{-1} J^{-T} = diag(h)^{-2}, JxW = |K| w_q; the
+    // operations of the FEValues path with J^{-1} = diag(1/h)
+    constexpr unsigned int nq                   = n_q_points;
+    constexpr int          symmetric_tensor_dim = (dim * (dim + 1)) / 2;
+
+    const auto geometry = geometric_transformation_symmetric_cell;
+    Kokkos::parallel_for(
+      "LaplaceOperatorDG::axis_aligned_cells",
+      Kokkos::RangePolicy<ExecSpace>(0, cell_local_info.size()),
+      KOKKOS_LAMBDA(const int c) {
+        double cell_measure = 1.;
+        for (unsigned int d = 0; d < dim; ++d)
+          cell_measure *= h(c, d);
+
+        // (J^{-1} J^{-T})_{d1 d2}, summed in the order of the FEValues path
+        Number g[symmetric_tensor_dim];
+        int    idx = 0;
+        for (unsigned int d1 = 0; d1 < dim; ++d1)
+          for (unsigned int d2 = d1; d2 < dim; ++d2)
+            {
+              Number sum = 0;
+              for (unsigned int k = 0; k < dim; ++k)
+                sum += (k == d1 ? 1. / h(c, d1) : 0.) * (k == d2 ? 1. / h(c, d2) : 0.);
+              g[idx++] = sum;
+            }
+
+        const std::size_t base = std::size_t(c) * symmetric_tensor_dim * nq;
+        for (unsigned int q = 0; q < nq; ++q)
+          {
+            const double jxw = cell_measure * weights(q);
+            for (int i = 0; i < symmetric_tensor_dim; ++i)
+              geometry(base + i * nq + q) = jxw * g[i];
+          }
+      });
+    Kokkos::fence();
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::fill_axis_aligned_face_data()
+  {
+    using MemSpace  = MemorySpace::Default::kokkos_space;
+    using ExecSpace = MemSpace::execution_space;
+
+    const auto h = cell_extents_on_device();
+
+    // face quadrature weights in the kernels' point order, per normal direction
+    Kokkos::View<double **, MemSpace> weights(
+      Kokkos::view_alloc("dg_face_weights", Kokkos::WithoutInitializing), dim, n_q_points_face);
+    {
+      const Quadrature<dim - 1> face_quadrature(*quadrature_1d);
+      auto                      weights_host = Kokkos::create_mirror_view(weights);
+      for (unsigned int a = 0; a < dim; ++a)
+        for (unsigned int q = 0; q < n_q_points_face; ++q)
+          weights_host(a, kernel_face_q(2 * a, q)) = face_quadrature.weight(q);
+      Kokkos::deep_copy(weights, weights_host);
+    }
+
+    // J^{-1} n = +-1/h_a e_a with n the outward normal of face f, a = f/2,
+    // |F| = prod_{d != a} h_d, penalty extent h_a
+    constexpr unsigned int n_qf          = n_q_points_face;
+    const double           penalty_scale = fe_degree * (fe_degree + 1.) * 0.5;
+
+    const auto inner_info = face_info[0];
+    const auto inner_jxn  = jacobians_times_normal_inner_face;
+    const auto inner_jxw  = jxw_inner_face;
+    const auto inner_pen  = penalty_parameters_inner_face;
+    Kokkos::parallel_for(
+      "LaplaceOperatorDG::axis_aligned_inner_faces",
+      Kokkos::RangePolicy<ExecSpace>(0, face_info_cpu[0].size()),
+      KOKKOS_LAMBDA(const int f) {
+        const unsigned int c_m = inner_info(f, 0);
+        const unsigned int c_p = inner_info(f, 1);
+        const unsigned int a_m = inner_info(f, 2) / 2;
+        const unsigned int a_p = inner_info(f, 3) / 2;
+
+        double face_measure = 1.;
+        for (unsigned int d = 0; d < dim; ++d)
+          if (d != a_m)
+            face_measure *= h(c_m, d);
+
+        // the plus side uses n_minus = -n_plus
+        const double n_m = (inner_info(f, 2) % 2 == 0 ? -1. : 1.) / h(c_m, a_m);
+        const double n_p = -((inner_info(f, 3) % 2 == 0 ? -1. : 1.) / h(c_p, a_p));
+
+        inner_pen(f) = penalty_scale * (1. / h(c_m, a_m) + 1. / h(c_p, a_p));
+
+        for (unsigned int q = 0; q < n_qf; ++q)
+          {
+            const std::size_t i = std::size_t(f) * n_qf + q;
+            inner_jxw(i, 0)     = face_measure * weights(a_m, q);
+            inner_jxw(i, 1)     = face_measure * weights(a_m, q);
+            for (unsigned int d = 0; d < dim; ++d)
+              {
+                const std::size_t j = (std::size_t(f) * dim + d) * n_qf + q;
+                inner_jxn(j, 0)     = d == a_m ? n_m : 0.;
+                inner_jxn(j, 1)     = d == a_p ? n_p : 0.;
+              }
+          }
+      });
+
+    const auto boundary_info = face_info[1];
+    const auto boundary_jxn  = jacobians_times_normal_boundary_face;
+    const auto boundary_jxw  = jxw_boundary_face;
+    const auto boundary_pen  = penalty_parameters_boundary_face;
+    Kokkos::parallel_for(
+      "LaplaceOperatorDG::axis_aligned_boundary_faces",
+      Kokkos::RangePolicy<ExecSpace>(0, face_info_cpu[1].size()),
+      KOKKOS_LAMBDA(const int f) {
+        const unsigned int c = boundary_info(f, 0);
+        const unsigned int a = boundary_info(f, 2) / 2;
+
+        double face_measure = 1.;
+        for (unsigned int d = 0; d < dim; ++d)
+          if (d != a)
+            face_measure *= h(c, d);
+
+        const double n = (boundary_info(f, 2) % 2 == 0 ? -1. : 1.) / h(c, a);
+
+        boundary_pen(f) = penalty_scale * (1. / h(c, a) + 1. / h(c, a));
+
+        for (unsigned int q = 0; q < n_qf; ++q)
+          {
+            boundary_jxw(std::size_t(f) * n_qf + q) = face_measure * weights(a, q);
+            for (unsigned int d = 0; d < dim; ++d)
+              boundary_jxn((std::size_t(f) * dim + d) * n_qf + q) = d == a ? n : 0.;
+          }
+      });
+    Kokkos::fence();
+
+    cell_extents.clear();
+    cell_extents.shrink_to_fit();
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
