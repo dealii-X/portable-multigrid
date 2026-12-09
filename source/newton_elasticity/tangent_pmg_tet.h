@@ -2,8 +2,9 @@
 #define newton_elasticity_tangent_pmg_tet_h
 
 // TangentPMG on tetrahedra: levels of degree p, p - 1, ..., 1, each a
-// TetElasticityTangentLevelOperator, TetPolynomialTransfer between them,
-// The matrix of the AMG on degree 1 is assembled on the host.
+// TetElasticityTangentLevelOperator, TetPolynomialTransfer between them.
+// The matrix of the AMG on degree 1 is assembled on the device
+// (TetElasticityOperator::add_linearized_matrix()).
 
 #include <deal.II/base/quadrature_lib.h>
 
@@ -45,9 +46,9 @@ struct TetTangentLevels
     return std::make_unique<FESystem<dim>>(FE_SimplexP<dim>(fe_degree), dim);
   }
 
-  static constexpr bool cell_assembly = false;
+  static constexpr bool cell_assembly = true;
 
-  // of the assembly of the AMG matrix: the gradients and the tangent are
+  // of the assembly of the AMG matrix on the host: the gradients and the tangent are
   // constant on a cell
   static std::unique_ptr<Mapping<dim>>
   make_mapping()

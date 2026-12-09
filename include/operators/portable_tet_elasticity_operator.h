@@ -285,6 +285,18 @@ namespace Portable
     void
     compute_linearized_diagonal(VectorType &diagonal, const VectorType &u) const;
 
+    // The element matrices of the operator linearized at the data stored by
+    // evaluate_residual_and_linearize(), added on the device as
+    // ElasticityOperator::add_linearized_matrix(): matrix.add(row, column,
+    // value) with the DoF indices of the vectors of this operator; rows and
+    // columns of constrained and prescribed DoFs left out. Degree 1 only: the
+    // gradients are constant on a cell, so a thread per cell sums
+    // A[e][a][c][b] = JxW (P'(e_c x e_b))[e][a] over the points and adds
+    // grad phi_i . A grad phi_k. Not at storage level 0.
+    template <typename MatrixAccess>
+    void
+    add_linearized_matrix(const MatrixAccess &matrix) const;
+
     // dst = src on the constrained DoFs, linearized: and on the prescribed
     // ones (public for nvcc: it has a kernel)
     void
@@ -958,6 +970,116 @@ namespace Portable
       "TetElasticityOperator diagonal, constrained DoFs",
       Kokkos::RangePolicy<DeviceSpace::execution_space>(0, constrained.extent(0)),
       KOKKOS_LAMBDA(const unsigned int i) { diagonal_values[constrained(i)] = 1.; });
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  template <typename MatrixAccess>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::add_linearized_matrix(
+    const MatrixAccess &matrix) const
+  {
+    AssertThrow(fe_degree == 1, ExcNotImplemented());
+    AssertThrow(!linearization_from_solution,
+                ExcMessage(
+                  "add_linearized_matrix() reads the stored data: not at storage level 0."));
+    AssertThrow(stored_kernel != nullptr,
+                ExcMessage(
+                  "add_linearized_matrix() needs evaluate_residual_and_linearize() first"));
+
+    if constexpr (fe_degree == 1 && !linearization_from_solution)
+      {
+        constexpr unsigned int nm = n_shape_functions;
+        constexpr unsigned int nq = n_q_points;
+        constexpr unsigned int skipped =
+          internal::tet_constrained_dof | internal::tet_prescribed_dof;
+        using PointLinearization = DiagonalLinearization<dim, number, Material>;
+
+        const Kokkos::View<const unsigned int *, DeviceSpace> indices(dof_indices);
+        const Material                                        point_material = material;
+        const StoredData                                      stored         = linearization_data;
+        const std::size_t                                     n_elements     = n_owned_cells;
+        const Kokkos::View<const number *, DeviceSpace>       G(geometry);
+        const Kokkos::View<const number *, DeviceSpace>       db(shape_gradients);
+        const Kokkos::View<const number *, DeviceSpace>       weights(quadrature_weights);
+
+        Kokkos::parallel_for(
+          "TetElasticityOperator linearized matrix",
+          Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
+          KOKKOS_LAMBDA(const std::size_t cell) {
+            // J[d][a] = d xi_d / d x_a
+            const number det = G(10 * cell);
+            number       J[3][3];
+            for (unsigned int d = 0; d < 3; ++d)
+              for (unsigned int a = 0; a < 3; ++a)
+                J[d][a] = G(10 * cell + 1 + 3 * d + a);
+
+            number A[3][3][3][3];
+            for (unsigned int e = 0; e < 3; ++e)
+              for (unsigned int a = 0; a < 3; ++a)
+                for (unsigned int c = 0; c < 3; ++c)
+                  for (unsigned int b = 0; b < 3; ++b)
+                    A[e][a][c][b] = 0.;
+            for (unsigned int q = 0; q < nq; ++q)
+              {
+                const auto prepared =
+                  PointLinearization::prepare(point_material,
+                                              Tensor<2, dim, number>(),
+                                              stored.get(
+                                                StoredKernel::point_index(cell, q, n_elements)));
+                const number JxW = det * weights(q);
+                for (unsigned int c = 0; c < 3; ++c)
+                  for (unsigned int b = 0; b < 3; ++b)
+                    {
+                      Tensor<2, dim, number> direction;
+                      direction[c][b] = 1.;
+                      const Tensor<2, dim, number> dP =
+                        PointLinearization::linearized_stress(point_material, prepared, direction);
+                      for (unsigned int e = 0; e < 3; ++e)
+                        for (unsigned int a = 0; a < 3; ++a)
+                          A[e][a][c][b] += JxW * dP[e][a];
+                    }
+              }
+
+            // the gradients, constant on the cell
+            number grad[nm][3];
+            for (unsigned int i = 0; i < nm; ++i)
+              for (unsigned int a = 0; a < 3; ++a)
+                grad[i][a] =
+                  db(i) * J[0][a] + db(nq * nm + i) * J[1][a] + db(2 * nq * nm + i) * J[2][a];
+
+            for (unsigned int c = 0; c < 3; ++c)
+              for (unsigned int k = 0; k < nm; ++k)
+                {
+                  const unsigned int column = indices((3 * cell + c) * nm + k);
+                  if (column & skipped)
+                    continue;
+                  // M[e][a] = (A grad phi_k)[e][a]
+                  number M[3][3];
+                  for (unsigned int e = 0; e < 3; ++e)
+                    for (unsigned int a = 0; a < 3; ++a)
+                      M[e][a] = A[e][a][c][0] * grad[k][0] + A[e][a][c][1] * grad[k][1] +
+                                A[e][a][c][2] * grad[k][2];
+                  for (unsigned int e = 0; e < 3; ++e)
+                    for (unsigned int i = 0; i < nm; ++i)
+                      {
+                        const unsigned int row = indices((3 * cell + e) * nm + i);
+                        if (row & skipped)
+                          continue;
+                        matrix.add(row & internal::tet_dof_index_mask,
+                                   column & internal::tet_dof_index_mask,
+                                   grad[i][0] * M[e][0] + grad[i][1] * M[e][1] +
+                                     grad[i][2] * M[e][2]);
+                      }
+                }
+          });
+        Kokkos::fence();
+      }
   }
 
 

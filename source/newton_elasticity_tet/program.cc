@@ -19,9 +19,8 @@
 // this box the homogeneous deformation is the solution unless g != 0.
 //
 // The materials, the stopping criteria and the options of the solver: see
-// source/newton_elasticity; not here: --mesh, the output, --macroscopic,
-// --stretch-field and --amg-assembly (the stretch field and the matrix of
-// the AMG are set up on the host). --pmg is the polynomial multigrid of
+// source/newton_elasticity; not here: --mesh, the output, --macroscopic and
+// --stretch-field (the stretch field is set up on the host). --pmg is the polynomial multigrid of
 // tangent_pmg_tet.h with the degrees p, p - 1, ..., 1.
 
 #include <deal.II/base/conditional_ostream.h>
@@ -102,6 +101,7 @@ struct Options
   double         coarse_tolerance     = 1e-3;
   CoarseSolver   coarse_solver        = CoarseSolver::cg;
   unsigned int   amg_every            = 1;
+  std::string    amg_assembly         = "cells";
   double         first_step           = 1.;
   bool           extrapolate          = false;
   double         amg_adaptive         = 0.;
@@ -253,6 +253,7 @@ run(const Options &options, const Material &material, const std::string &materia
       pmg->set_coarse_deterministic(options.amg_deterministic);
       pmg->set_coarse_eigenvalue_iterations(options.amg_eig_iterations);
       pmg->set_coarse_parameters(options.amg_parameters);
+      pmg->set_coarse_assembly(options.amg_assembly);
       pmg->report_smoother_eigenvalues    = options.smoother_eigenvalues;
       pmg->smoother_eigenvalue_iterations = options.smoother_eig_iterations;
       pmg->smoothing_range                = options.smoothing_range;
@@ -712,6 +713,8 @@ main(int argc, char *argv[])
         options.coarse_solver = CoarseSolver::amg_vcycle;
       else if (a.rfind("--amg-every=", 0) == 0)
         options.amg_every = std::stoi(a.substr(12));
+      else if (a.rfind("--amg-assembly=", 0) == 0)
+        options.amg_assembly = a.substr(15);
       else if (a.rfind("--amg-adaptive=", 0) == 0)
         options.amg_adaptive = std::stod(a.substr(15));
       else if (a == "--amg-timers")
@@ -761,7 +764,7 @@ main(int argc, char *argv[])
                 << " [--cg-monitor=N] [--material=svk|ogden]"
                 << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
-                << " [--device-memory]"
+                << " [--device-memory] [--amg-assembly=cells|host|check]"
                 << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
