@@ -527,6 +527,10 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
         }
     }
   t_assemble += timer.wall_time();
+
+  // initialize() keeps the old hierarchy until the new one is built: free it
+  // first, two do not fit on the GPU at the largest sizes
+  amg.clear();
   SolverTimings::memory("before the AMG setup");
   const SolverTimings::Scope timing("update: AMG setup");
 
