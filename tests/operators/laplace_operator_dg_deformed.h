@@ -1,6 +1,8 @@
-// Portable::LaplaceOperatorDG (SIPG, FE_DGQ) on a curved, sheared mesh or
-// on the axis-aligned unit cube: vmult, vmult_abstracted, Tvmult and compute_diagonal()
-// against a CPU FEValues/FEInterfaceValues assembly of the SIPG operator.
+// Portable::LaplaceOperatorDG (SIPG, FE_DGQ) on a curved, sheared mesh, on
+// the axis-aligned unit cube, or on a graded box rotated by 90 degrees with
+// AdditionalData::axis_aligned_cells: vmult, vmult_abstracted, Tvmult and
+// compute_diagonal() against a CPU FEValues/FEInterfaceValues assembly of the
+// SIPG operator.
 // compute_diagonal() returns the diagonal of the cell terms only, which is
 // what it is compared with.
 
@@ -9,6 +11,8 @@
 #include <deal.II/fe/fe_dgq.h>
 #include <deal.II/fe/fe_interface_values.h>
 #include <deal.II/fe/mapping_q.h>
+
+#include <deal.II/grid/grid_tools.h>
 
 #include "deformed_mesh_util.h"
 #include "operators/portable_laplace_operator_dg.h"
@@ -217,7 +221,7 @@ reference_sipg(const Mapping<dim>             &mapping,
 
 template <int dim, int fe_degree>
 void
-test(const bool overlap, const bool deformed)
+test(const bool overlap, const bool deformed, const bool axis_aligned_cells = false)
 {
   using Number     = double;
   using VectorType = DeviceVectorType<Number>;
@@ -231,6 +235,31 @@ test(const bool overlap, const bool deformed)
   const CurvedShearedManifold<dim>          manifold;
   if (deformed)
     make_deformed_triangulation(triangulation, manifold, dim == 2 ? 3 : 2);
+  else if (axis_aligned_cells)
+    {
+      // graded cells of different extents per direction; the rotation
+      // (x, y) -> (-y, x) maps reference x to physical y
+      std::vector<std::vector<double>> step_sizes(dim);
+      step_sizes[0] = {0.1, 0.3, 0.2};
+      step_sizes[1] = {0.25, 0.15};
+      if (dim == 3)
+        step_sizes[2] = {0.2, 0.35};
+      Point<dim> p2;
+      for (unsigned int d = 0; d < dim; ++d)
+        for (const double step : step_sizes[d])
+          p2[d] += step;
+      GridGenerator::subdivided_hyper_rectangle(triangulation, step_sizes, Point<dim>(), p2);
+      GridTools::transform(
+        [](const Point<dim> &p)
+        {
+          Point<dim> q = p;
+          q[0]         = -p[1];
+          q[1]         = p[0];
+          return q;
+        },
+        triangulation);
+      triangulation.refine_global(1);
+    }
   else
     {
       GridGenerator::hyper_cube(triangulation, 0., 1.);
@@ -250,7 +279,9 @@ test(const bool overlap, const bool deformed)
   constraints.reinit(locally_owned_dofs, locally_relevant_dofs);
   constraints.close();
 
-  Operator op(mapping, dof_handler, constraints, overlap);
+  typename Operator::AdditionalData additional_data;
+  additional_data.axis_aligned_cells = axis_aligned_cells;
+  Operator op(mapping, dof_handler, constraints, overlap, additional_data);
 
   VectorType src, dst, dst_ref, diag_full_ref, diag_cell_ref;
   op.initialize_dof_vector(src);
@@ -303,12 +334,12 @@ test(const bool overlap, const bool deformed)
 
 
 inline void
-test_all(const bool overlap, const bool deformed)
+test_all(const bool overlap, const bool deformed, const bool axis_aligned_cells = false)
 {
-  test<2, 1>(overlap, deformed);
-  test<2, 2>(overlap, deformed);
-  test<2, 3>(overlap, deformed);
-  test<3, 1>(overlap, deformed);
-  test<3, 2>(overlap, deformed);
-  test<3, 3>(overlap, deformed);
+  test<2, 1>(overlap, deformed, axis_aligned_cells);
+  test<2, 2>(overlap, deformed, axis_aligned_cells);
+  test<2, 3>(overlap, deformed, axis_aligned_cells);
+  test<3, 1>(overlap, deformed, axis_aligned_cells);
+  test<3, 2>(overlap, deformed, axis_aligned_cells);
+  test<3, 3>(overlap, deformed, axis_aligned_cells);
 }
