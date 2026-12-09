@@ -182,6 +182,28 @@ namespace Portable
 
 
 
+    // registers per thread of the launch bound of compute_cell_abstracted():
+    // lowest spill-free count, nvcc 13.0 sm_90 and sm_80, 3D, n_q = 3 to 6,
+    // where shared memory does not cap the teams per SM first; 0: no bounds
+    // (sm_80 double n_q = 6 spills below the 128 it uses)
+    template <int dim, int n_q, typename Number>
+    constexpr int
+    cell_launch_registers()
+    {
+#ifdef KOKKOS_ARCH_AMPERE80
+      constexpr int registers_double[4] = {56, 88, 72, 0};
+      constexpr int registers_float[4]  = {40, 48, 64, 80};
+#else
+      constexpr int registers_double[4] = {64, 64, 72, 88};
+      constexpr int registers_float[4]  = {48, 48, 64, 64};
+#endif
+      if (dim != 3 || n_q < 3 || n_q > 6)
+        return 0;
+      return sizeof(Number) == 8 ? registers_double[n_q - 3] : registers_float[n_q - 3];
+    }
+
+
+
     // compute_cell() written with the sum-factorization primitives of
     // Custom::Parallel: factor_mass (u, v) + factor_laplace (grad u, grad v)
     // on affine cells. n_t = shape_info[0].fe_degree: n_t + 1 dofs along the
@@ -245,8 +267,17 @@ namespace Portable
 
       const int shmem_size = ssize * sizeof(Number);
 
-      using member_type = Kokkos::TeamPolicy<>::member_type;
-      Kokkos::TeamPolicy<> policy(launch.n_blocks, launch.threads_per_block);
+      constexpr int registers = cell_launch_registers<dim, n_q, Number>();
+      using Bounds            = BK3::DG::BatchedLaunchBounds<Number,
+                                                  n_scratch_arrays * n_q_total,
+                                                  Utilities::pow(n_q, dim - 1),
+                                                  registers>;
+      AssertThrow(registers == 0 || launch.threads_per_block <= Bounds::max_threads,
+                  ExcMessage("team size above the launch bound"));
+
+      using Policy      = Kokkos::TeamPolicy<typename Bounds::type>;
+      using member_type = typename Policy::member_type;
+      Policy policy(launch.n_blocks, launch.threads_per_block);
       policy.set_scratch_size(0, Kokkos::PerTeam(shmem_size));
 
       Kokkos::parallel_for(

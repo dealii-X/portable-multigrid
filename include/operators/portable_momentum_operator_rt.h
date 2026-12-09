@@ -767,7 +767,7 @@ namespace Portable
         apply_abstracted(dst, src, factor_mass, factor_laplace, true);
       }
 
-    private:
+    protected:
       void
       apply_abstracted(VectorType       &dst,
                        const VectorType &src,

@@ -230,16 +230,29 @@ namespace BK3
     // with registers_per_thread each (sm_70 to sm_90: 4 sub-partitions of 16K
     // registers, each holding whole warps). Without bounds nvcc spends spare
     // registers on loads in flight, which costs occupancy with these small
-    // teams. registers_per_thread = 0: no bounds.
+    // teams. Capped at the teams the shared memory of an SM holds (1 KB for
+    // the fixed arrays, Kokkos' 8 (team size + 2) bytes), else Kokkos finds
+    // no valid team size. registers_per_thread = 0: no bounds.
     template <typename Number, int scratch_per_cell, int threads_per_cell, int registers_per_thread>
     struct BatchedLaunchBounds
     {
+#if defined(KOKKOS_ARCH_AMPERE80)
+      static constexpr int shared_memory_per_sm = 167936;
+#elif defined(KOKKOS_ARCH_HOPPER90)
+      static constexpr int shared_memory_per_sm = 233472;
+#else
+      static constexpr int shared_memory_per_sm = 98304;
+#endif
       static constexpr int cells_per_batch =
         std::max<int>(1, shmemPerBlock / (scratch_per_cell * sizeof(Number)));
       static constexpr int max_threads = threads_per_cell * cells_per_batch;
+      static constexpr int shared_memory_per_team =
+        cells_per_batch * scratch_per_cell * sizeof(Number) + 1024 + 8 * (max_threads + 2);
       static constexpr int min_teams =
         (registers_per_thread > 0) ?
-          std::max(1, 4 * (16384 / (32 * registers_per_thread)) / ((max_threads + 31) / 32)) :
+          std::max(1,
+                   std::min(4 * (16384 / (32 * registers_per_thread)) / ((max_threads + 31) / 32),
+                            shared_memory_per_sm / shared_memory_per_team)) :
           0;
 
       using type = std::conditional_t<(registers_per_thread > 0),
