@@ -3,6 +3,9 @@
 // AdditionalData::axis_aligned_cells: vmult, vmult_abstracted, Tvmult and
 // compute_diagonal() against a CPU FEValues/FEInterfaceValues assembly of the
 // SIPG operator.
+// Optionally every 7th DoF is constrained: the reference is then the SIPG
+// operator on the unconstrained DoFs, with dst = src and diagonal 1 on the
+// constrained ones.
 
 #include <deal.II/dofs/dof_tools.h>
 
@@ -210,7 +213,10 @@ reference_sipg(const Mapping<dim>             &mapping,
 
 template <int dim, int fe_degree>
 void
-test(const bool overlap, const bool deformed, const bool axis_aligned_cells = false)
+test(const bool overlap,
+     const bool deformed,
+     const bool axis_aligned_cells = false,
+     const bool constrained        = false)
 {
   using Number     = double;
   using VectorType = DeviceVectorType<Number>;
@@ -263,22 +269,28 @@ test(const bool overlap, const bool deformed, const bool axis_aligned_cells = fa
   const IndexSet locally_owned_dofs    = dof_handler.locally_owned_dofs();
   const IndexSet locally_relevant_dofs = DoFTools::extract_locally_relevant_dofs(dof_handler);
 
-  // weak boundary conditions: no constraints
+  // weak boundary conditions: no constraints, except for the test of them
   AffineConstraints<Number> constraints;
   constraints.reinit(locally_owned_dofs, locally_relevant_dofs);
+  if (constrained)
+    for (const auto i : locally_relevant_dofs)
+      if (i % 7 == 0)
+        constraints.add_line(i);
   constraints.close();
 
   typename Operator::AdditionalData additional_data;
   additional_data.axis_aligned_cells = axis_aligned_cells;
   Operator op(mapping, dof_handler, constraints, overlap, additional_data);
 
-  VectorType src, dst, dst_ref, diag_full_ref;
+  VectorType src, src_unconstrained, dst, dst_ref, diag_full_ref;
   op.initialize_dof_vector(src);
+  op.initialize_dof_vector(src_unconstrained);
   op.initialize_dof_vector(dst);
   op.initialize_dof_vector(dst_ref);
   op.initialize_dof_vector(diag_full_ref);
 
   fill_source(src, locally_owned_dofs);
+  fill_source(src_unconstrained, locally_owned_dofs, &constraints);
 
   reference_sipg<dim, Number>(mapping,
                               dof_handler,
@@ -287,9 +299,26 @@ test(const bool overlap, const bool deformed, const bool axis_aligned_cells = fa
                               locally_owned_dofs,
                               locally_relevant_dofs,
                               MPI_COMM_WORLD,
-                              src,
+                              src_unconstrained,
                               dst_ref,
                               diag_full_ref);
+
+  if (constrained)
+    {
+      LinearAlgebra::ReadWriteVector<Number> rw_src(locally_owned_dofs), rw_dst(locally_owned_dofs),
+        rw_diag(locally_owned_dofs);
+      rw_src.import_elements(src, VectorOperation::insert);
+      rw_dst.import_elements(dst_ref, VectorOperation::insert);
+      rw_diag.import_elements(diag_full_ref, VectorOperation::insert);
+      for (const auto i : locally_owned_dofs)
+        if (constraints.is_constrained(i))
+          {
+            rw_dst(i)  = rw_src(i);
+            rw_diag(i) = 1.;
+          }
+      dst_ref.import_elements(rw_dst, VectorOperation::insert);
+      diag_full_ref.import_elements(rw_diag, VectorOperation::insert);
+    }
 
   deallog << "n_dofs = " << dof_handler.n_dofs() << std::endl;
 
@@ -321,12 +350,15 @@ test(const bool overlap, const bool deformed, const bool axis_aligned_cells = fa
 
 
 inline void
-test_all(const bool overlap, const bool deformed, const bool axis_aligned_cells = false)
+test_all(const bool overlap,
+         const bool deformed,
+         const bool axis_aligned_cells = false,
+         const bool constrained        = false)
 {
-  test<2, 1>(overlap, deformed, axis_aligned_cells);
-  test<2, 2>(overlap, deformed, axis_aligned_cells);
-  test<2, 3>(overlap, deformed, axis_aligned_cells);
-  test<3, 1>(overlap, deformed, axis_aligned_cells);
-  test<3, 2>(overlap, deformed, axis_aligned_cells);
-  test<3, 3>(overlap, deformed, axis_aligned_cells);
+  test<2, 1>(overlap, deformed, axis_aligned_cells, constrained);
+  test<2, 2>(overlap, deformed, axis_aligned_cells, constrained);
+  test<2, 3>(overlap, deformed, axis_aligned_cells, constrained);
+  test<3, 1>(overlap, deformed, axis_aligned_cells, constrained);
+  test<3, 2>(overlap, deformed, axis_aligned_cells, constrained);
+  test<3, 3>(overlap, deformed, axis_aligned_cells, constrained);
 }

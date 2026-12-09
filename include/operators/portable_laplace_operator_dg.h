@@ -1,12 +1,17 @@
 #ifndef portable_laplace_operator_dg_h
 #define portable_laplace_operator_dg_h
 
+#include <deal.II/base/partitioner.h>
 #include <deal.II/base/quadrature_lib.h>
 
+#include <deal.II/distributed/tria_base.h>
+
 #include <deal.II/dofs/dof_handler.h>
+#include <deal.II/dofs/dof_tools.h>
 
 #include <deal.II/fe/mapping.h>
 
+#include <cstdint>
 #include <memory>
 
 #include "base/portable_laplace_operator_base.h"
@@ -94,8 +99,12 @@ namespace Portable
     Number
     el(const types::global_dof_index row, const types::global_dof_index col) const override;
 
-    const MatrixFree<dim, Number> &
-    get_matrix_free() const;
+    // dst[c] = src[c] on the owned constrained DoFs; public because nvcc
+    // rejects a KOKKOS_LAMBDA inside a private member function
+    void
+    copy_constrained_values(
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src,
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst) const;
 
     const std::shared_ptr<const Utilities::MPI::Partitioner> &
     get_vector_partitioner() const override;
@@ -127,10 +136,18 @@ namespace Portable
     static constexpr unsigned int n_q_points_face = Utilities::pow(n_q_points_1d, dim - 1);
 
 
-    MatrixFree<dim, Number> matrix_free;
+    // as deal.II's portable matrix-free class: null on a serial triangulation
+    std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
 
-    // matrix_free's colored graph without the FilteredIterator wrapper
+    bool overlap_communication_computation = false;
+
+    // owned cells, for the transfers; see setup_partitioner_and_colored_graph()
     typename OperatorInfoBase<dim>::ColoredGraph colored_graph;
+
+    // MPI-local index, host, setup only
+    std::vector<std::uint8_t> is_constrained_local;
+
+    Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space> owned_constrained_dofs;
 
     ObserverPointer<const AffineConstraints<Number>> constraints;
 
@@ -180,10 +197,20 @@ namespace Portable
 
 
     void
+    setup_partitioner_and_colored_graph();
+
+    void
+    setup_constrained_dofs();
+
+    void
     compute_cell_info();
 
     void
     compute_face_info();
+
+    // owned + ghost entries, what a DeviceVector over vec.get_values() spans
+    static unsigned int
+    mpi_local_size(const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &vec);
 
     // |J e_d| of an axis-aligned cell, d = 0..dim-1
     static Tensor<1, dim>
@@ -217,21 +244,26 @@ namespace Portable
     bool                             overlap_communication_computation,
     const AdditionalData            &operator_data)
   {
-    typename MatrixFree<dim, Number>::AdditionalData additional_data;
-
-    this->constraints        = &constraints;
-    this->mapping            = &mapping;
-    this->dof_handler        = &dof_handler;
-    this->axis_aligned_cells = operator_data.axis_aligned_cells;
+    this->constraints                       = &constraints;
+    this->mapping                           = &mapping;
+    this->dof_handler                       = &dof_handler;
+    this->overlap_communication_computation = overlap_communication_computation;
+    this->axis_aligned_cells                = operator_data.axis_aligned_cells;
 
     this->quadrature_1d = std::make_unique<QGauss<1>>(n_q_points_1d);
 
-    additional_data.mapping_update_flags =
-      update_gradients | update_JxW_values | update_quadrature_points;
-    additional_data.overlap_communication_computation = overlap_communication_computation;
+#ifndef DEAL_II_MPI_WITH_DEVICE_SUPPORT
+    // The transfers post MPI operations on device vectors between the colors.
+    // Without device-aware MPI, only host "device" memory is accepted (as in
+    // Portable::MatrixFree and LaplaceOperatorBK3).
+    constexpr bool default_memory_is_host =
+      std::is_same_v<MemorySpace::Default::kokkos_space, Kokkos::HostSpace>;
+    AssertThrow(!overlap_communication_computation || default_memory_is_host,
+                ExcMessage("Overlapping communication and computation requires device-aware MPI."));
+#endif
 
-    matrix_free.reinit(mapping, dof_handler, constraints, *quadrature_1d, additional_data);
-    colored_graph = make_colored_graph<dim>(matrix_free.get_colored_graph());
+    setup_partitioner_and_colored_graph();
+    setup_constrained_dofs();
 
     {
       dealii::internal::MatrixFreeFunctions::ShapeInfo<Number> shape_info(*quadrature_1d,
@@ -250,6 +282,9 @@ namespace Portable
     compute_cell_info();
 
     compute_face_info();
+
+    is_constrained_local.clear();
+    is_constrained_local.shrink_to_fit();
 
     // We need to compute the values of the shape functions at the quadrature points on the boundary
     // for the face integrals
@@ -326,10 +361,8 @@ namespace Portable
   {
     src.update_ghost_values();
 
-    const unsigned int locally_relevant_size = cell_local_info.size() * n_local_dofs;
-
-    DeviceVector<Number> src_device(src.get_values(), locally_relevant_size),
-      dst_device(dst.get_values(), locally_relevant_size);
+    DeviceVector<Number> src_device(src.get_values(), mpi_local_size(src)),
+      dst_device(dst.get_values(), mpi_local_size(dst));
 
     constexpr bool is_serial =
       std::is_same<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>::value;
@@ -484,7 +517,7 @@ namespace Portable
     dst.zero_out_ghost_values();
 
 
-    matrix_free.copy_constrained_values(src, dst);
+    copy_constrained_values(src, dst);
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
@@ -498,10 +531,8 @@ namespace Portable
     if (ghost_exchange_on)
       src.update_ghost_values();
 
-    const unsigned int locally_relevant_size = cell_local_info.size() * n_local_dofs;
-
-    DeviceVector<Number> src_device(src.get_values(), locally_relevant_size),
-      dst_device(dst.get_values(), locally_relevant_size);
+    DeviceVector<Number> src_device(src.get_values(), mpi_local_size(src)),
+      dst_device(dst.get_values(), mpi_local_size(dst));
 
     constexpr bool is_serial =
       std::is_same<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>::value;
@@ -597,10 +628,163 @@ namespace Portable
         src.zero_out_ghost_values();
         dst.zero_out_ghost_values();
 
-        matrix_free.copy_constrained_values(src, dst);
+        copy_constrained_values(src, dst);
       }
   }
 
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::setup_partitioner_and_colored_graph()
+  {
+    const auto &triangulation = dof_handler->get_triangulation();
+
+    const auto *parallel_triangulation =
+      dynamic_cast<const parallel::TriangulationBase<dim> *>(&triangulation);
+
+    if (parallel_triangulation != nullptr)
+      partitioner = std::make_shared<Utilities::MPI::Partitioner>(
+        dof_handler->locally_owned_dofs(),
+        DoFTools::extract_locally_relevant_dofs(*dof_handler),
+        parallel_triangulation->get_mpi_communicator());
+    else
+      partitioner.reset();
+
+    const std::size_t n_local =
+      partitioner ? partitioner->locally_owned_size() + partitioner->n_ghost_indices() :
+                    dof_handler->n_dofs();
+    AssertThrow(n_local < static_cast<std::size_t>(numbers::invalid_unsigned_int),
+                ExcMessage("The MPI-local number of DoFs exceeds the 32-bit index range."));
+
+    // Same cell order and coloring as deal.II's portable matrix-free class
+    // without graph coloring: one color with all locally owned cells, or, for
+    // the communication/computation overlap, color 1 with the cells touching a
+    // ghost cell and colors 0 and 2 with the first and second half of the
+    // interior cells.
+    using CellIterator = typename OperatorInfoBase<dim>::CellIterator;
+
+    std::vector<CellIterator> owned_cells;
+    for (const auto &cell : dof_handler->active_cell_iterators())
+      if (cell->is_locally_owned())
+        owned_cells.push_back(cell);
+
+    colored_graph.clear();
+    if (overlap_communication_computation)
+      {
+        colored_graph.resize(3);
+
+        std::vector<bool> ghost_vertices(triangulation.n_vertices(), false);
+        for (const auto &cell : triangulation.active_cell_iterators())
+          if (cell->is_ghost())
+            for (const unsigned int v : cell->vertex_indices())
+              ghost_vertices[cell->vertex_index(v)] = true;
+
+        std::vector<CellIterator> inner_cells;
+        for (const auto &cell : owned_cells)
+          {
+            bool touches_ghost = false;
+            for (const unsigned int v : cell->vertex_indices())
+              if (ghost_vertices[cell->vertex_index(v)])
+                {
+                  touches_ghost = true;
+                  break;
+                }
+
+            if (touches_ghost)
+              colored_graph[1].push_back(cell);
+            else
+              inner_cells.push_back(cell);
+          }
+
+        const std::size_t half = inner_cells.size() / 2;
+        colored_graph[0].assign(inner_cells.begin(), inner_cells.begin() + half);
+        colored_graph[2].assign(inner_cells.begin() + half, inner_cells.end());
+      }
+    else
+      {
+        colored_graph.resize(1);
+        colored_graph[0] = std::move(owned_cells);
+      }
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::setup_constrained_dofs()
+  {
+    const unsigned int n_mpi_local =
+      partitioner ? partitioner->locally_owned_size() + partitioner->n_ghost_indices() :
+                    dof_handler->n_dofs();
+    const unsigned int locally_owned_size =
+      partitioner ? partitioner->locally_owned_size() : n_mpi_local;
+
+    is_constrained_local.assign(n_mpi_local, 0);
+
+    std::vector<unsigned int> owned_constrained_host;
+    for (const auto &line : constraints->get_lines())
+      {
+        // the kernels skip constrained DoFs and vmult copies src into dst there
+        AssertThrow(line.entries.empty(),
+                    ExcMessage("LaplaceOperatorDG does not support constraints with entries."));
+
+        unsigned int local_dof = numbers::invalid_unsigned_int;
+        if (partitioner)
+          {
+            if (partitioner->in_local_range(line.index) || partitioner->is_ghost_entry(line.index))
+              local_dof = partitioner->global_to_local(line.index);
+          }
+        else if (line.index < n_mpi_local)
+          local_dof = static_cast<unsigned int>(line.index);
+
+        if (local_dof != numbers::invalid_unsigned_int)
+          {
+            is_constrained_local[local_dof] = 1;
+            if (local_dof < locally_owned_size)
+              owned_constrained_host.push_back(local_dof);
+          }
+      }
+
+    owned_constrained_dofs = Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space>(
+      Kokkos::view_alloc("dg_owned_constrained_dofs", Kokkos::WithoutInitializing),
+      owned_constrained_host.size());
+    if (!owned_constrained_host.empty())
+      {
+        const Kokkos::
+          View<const unsigned int *, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>>
+            host_view(owned_constrained_host.data(), owned_constrained_host.size());
+        Kokkos::deep_copy(owned_constrained_dofs, host_view);
+        Kokkos::fence();
+      }
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::copy_constrained_values(
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src,
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst) const
+  {
+    const unsigned int n_constrained = owned_constrained_dofs.extent(0);
+    if (n_constrained == 0)
+      return;
+
+    const Number *src_ptr     = src.get_values();
+    Number       *dst_ptr     = dst.get_values();
+    const auto    constrained = owned_constrained_dofs;
+
+    Kokkos::parallel_for(
+      "LaplaceOperatorDG::copy_constrained_values",
+      Kokkos::RangePolicy<MemorySpace::Default::kokkos_space::execution_space>(0, n_constrained),
+      KOKKOS_LAMBDA(const int i) { dst_ptr[constrained(i)] = src_ptr[constrained(i)]; });
+    Kokkos::fence();
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  unsigned int
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::mpi_local_size(
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &vec)
+  {
+    return vec.locally_owned_size() +
+           (vec.get_partitioner() ? vec.get_partitioner()->n_ghost_indices() : 0u);
+  }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
   void
@@ -667,8 +851,6 @@ namespace Portable
 
       auto dof_indices_host = Kokkos::create_mirror_view(this->dof_indices);
 
-      const auto &partitioner = matrix_free.get_vector_partitioner();
-
       std::vector<types::global_dof_index> local_dof_indices(n_local_dofs);
 
       for (unsigned int cell_id = 0; cell_id < this->cell_local_info.size(); ++cell_id)
@@ -688,7 +870,7 @@ namespace Portable
           for (unsigned int i = 0; i < n_local_dofs; ++i)
             {
               const unsigned int local_dof = local_dof_indices[lexicographic_numbering[i]];
-              if (this->constraints->is_constrained(local_dof))
+              if (is_constrained_local[local_dof])
                 dof_indices_host(i, cell_id) = numbers::invalid_unsigned_int;
               else
                 dof_indices_host(i, cell_id) = local_dof;
@@ -1115,9 +1297,9 @@ namespace Portable
     const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const
   {
     AssertDimension(dst.size(), src.size());
-    Assert(dst.get_partitioner() == matrix_free.get_vector_partitioner(),
+    Assert(!partitioner || dst.get_partitioner() == partitioner,
            ExcMessage("Vector is not correctly initialized."));
-    Assert(src.get_partitioner() == matrix_free.get_vector_partitioner(),
+    Assert(!partitioner || src.get_partitioner() == partitioner,
            ExcMessage("Vector is not correctly initialized."));
 
     vmult(dst, src);
@@ -1129,21 +1311,17 @@ namespace Portable
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::initialize_dof_vector(
     LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &vec) const
   {
-    matrix_free.initialize_dof_vector(vec);
-  }
-
-  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
-  const MatrixFree<dim, Number> &
-  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_matrix_free() const
-  {
-    return matrix_free;
+    if (partitioner)
+      vec.reinit(partitioner);
+    else
+      vec.reinit(dof_handler->n_dofs());
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
   const DoFHandler<dim> &
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_dof_handler() const
   {
-    return matrix_free.get_dof_handler();
+    return *dof_handler;
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
@@ -1157,7 +1335,7 @@ namespace Portable
   bool
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::use_overlap_communication_computation() const
   {
-    return matrix_free.use_overlap_communication_computation();
+    return overlap_communication_computation;
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
@@ -1285,14 +1463,14 @@ namespace Portable
   types::global_dof_index
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::m() const
   {
-    return matrix_free.get_vector_partitioner()->size();
+    return partitioner ? partitioner->size() : dof_handler->n_dofs();
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
   types::global_dof_index
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::n() const
   {
-    return matrix_free.get_vector_partitioner()->size();
+    return m();
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
@@ -1313,7 +1491,7 @@ namespace Portable
   const std::shared_ptr<const Utilities::MPI::Partitioner> &
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_vector_partitioner() const
   {
-    return matrix_free.get_vector_partitioner();
+    return partitioner;
   }
 
 } // namespace Portable
