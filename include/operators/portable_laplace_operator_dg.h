@@ -112,9 +112,12 @@ namespace Portable
       const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src,
       LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst) const;
 
-    // axis-aligned cells: the face metrics of compute_face_info() from the cell
-    // extents, on the device; public because nvcc rejects a KOKKOS_LAMBDA
-    // inside a private member function
+    // axis-aligned cells: the cell and face metrics of compute_cell_info() and
+    // compute_face_info() from the cell extents, on the device; public because
+    // nvcc rejects a KOKKOS_LAMBDA inside a private member function
+    void
+    fill_axis_aligned_cell_data();
+
     void
     fill_axis_aligned_face_data();
 
@@ -246,6 +249,10 @@ namespace Portable
     // |J e_d| of an axis-aligned cell, d = 0..dim-1
     static Tensor<1, dim>
     reference_extents(const typename Triangulation<dim>::cell_iterator &cell);
+
+    // cell_extents as a device view (cell, d)
+    Kokkos::View<double **, MemorySpace::Default::kokkos_space>
+    cell_extents_on_device() const;
 
     // The kernels number the quadrature points of a face lexicographically
     // in the cell's reference coordinates (lower tangential direction
@@ -1068,6 +1075,22 @@ namespace Portable
                              Kokkos::WithoutInitializing),
           cell_local_info.size() * symmetric_tensor_dim * n_q_points);
 
+      if (axis_aligned_cells)
+        {
+          cell_extents.resize(cell_local_info.size() * dim);
+          for (unsigned int cell_id = 0; cell_id < this->cell_local_info.size(); ++cell_id)
+            {
+              const Tensor<1, dim> h =
+                reference_extents(typename dealii::Triangulation<dim>::cell_iterator(
+                  &triangulation, cell_local_info[cell_id].first, cell_local_info[cell_id].second));
+              for (unsigned int d = 0; d < dim; ++d)
+                cell_extents[cell_id * dim + d] = h[d];
+            }
+
+          fill_axis_aligned_cell_data();
+          return;
+        }
+
       auto geometry_tensor_host =
         Kokkos::create_mirror_view(geometric_transformation_symmetric_cell);
 
@@ -1077,36 +1100,17 @@ namespace Portable
                               quadrature,
                               update_JxW_values | update_jacobians);
 
-      if (axis_aligned_cells)
-        cell_extents.resize(cell_local_info.size() * dim);
-
       for (unsigned int cell_id = 0; cell_id < this->cell_local_info.size(); ++cell_id)
         {
           const auto &cell = typename dealii::Triangulation<dim>::active_cell_iterator(
             &triangulation, cell_local_info[cell_id].first, cell_local_info[cell_id].second);
 
-          // axis-aligned: J = P diag(h), J^{-1} J^{-T} = diag(h)^{-2}, JxW = |K| w_q
-          Tensor<2, dim, double> inv_jacobian;
-          double                 cell_measure = 1.;
-          if (axis_aligned_cells)
-            {
-              const Tensor<1, dim> h = reference_extents(cell);
-              for (unsigned int d = 0; d < dim; ++d)
-                {
-                  inv_jacobian[d][d] = 1. / h[d];
-                  cell_measure *= h[d];
-                  cell_extents[cell_id * dim + d] = h[d];
-                }
-            }
-          else
-            fe_values.reinit(cell);
+          fe_values.reinit(cell);
 
           for (unsigned int q = 0; q < n_q_points; ++q)
             {
-              if (!axis_aligned_cells)
-                inv_jacobian = fe_values.jacobian(q).covariant_form();
-              const double jxw =
-                axis_aligned_cells ? cell_measure * quadrature.weight(q) : fe_values.JxW(q);
+              const Tensor<2, dim, double> inv_jacobian = fe_values.jacobian(q).covariant_form();
+              const double                 jxw          = fe_values.JxW(q);
 
               Number components[symmetric_tensor_dim];
 
@@ -1391,24 +1395,87 @@ namespace Portable
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  Kokkos::View<double **, MemorySpace::Default::kokkos_space>
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::cell_extents_on_device() const
+  {
+    const unsigned int n_cells = cell_local_info.size();
+    AssertDimension(cell_extents.size(), std::size_t(n_cells) * dim);
+
+    Kokkos::View<double **, MemorySpace::Default::kokkos_space> h(
+      Kokkos::view_alloc("dg_cell_extents", Kokkos::WithoutInitializing), n_cells, dim);
+    auto h_host = Kokkos::create_mirror_view(h);
+    for (unsigned int c = 0; c < n_cells; ++c)
+      for (unsigned int d = 0; d < dim; ++d)
+        h_host(c, d) = cell_extents[c * dim + d];
+    Kokkos::deep_copy(h, h_host);
+    return h;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::fill_axis_aligned_cell_data()
+  {
+    using MemSpace  = MemorySpace::Default::kokkos_space;
+    using ExecSpace = MemSpace::execution_space;
+
+    const auto h = cell_extents_on_device();
+
+    Kokkos::View<double *, MemSpace> weights(Kokkos::view_alloc("dg_cell_weights",
+                                                                Kokkos::WithoutInitializing),
+                                             n_q_points);
+    {
+      const Quadrature<dim> quadrature(*quadrature_1d);
+      auto                  weights_host = Kokkos::create_mirror_view(weights);
+      for (unsigned int q = 0; q < n_q_points; ++q)
+        weights_host(q) = quadrature.weight(q);
+      Kokkos::deep_copy(weights, weights_host);
+    }
+
+    // J = P diag(h), J^{-1} J^{-T} = diag(h)^{-2}, JxW = |K| w_q; the
+    // operations of the FEValues path with J^{-1} = diag(1/h)
+    constexpr unsigned int nq                   = n_q_points;
+    constexpr int          symmetric_tensor_dim = (dim * (dim + 1)) / 2;
+
+    const auto geometry = geometric_transformation_symmetric_cell;
+    Kokkos::parallel_for(
+      "LaplaceOperatorDG::axis_aligned_cells",
+      Kokkos::RangePolicy<ExecSpace>(0, cell_local_info.size()),
+      KOKKOS_LAMBDA(const int c) {
+        double cell_measure = 1.;
+        for (unsigned int d = 0; d < dim; ++d)
+          cell_measure *= h(c, d);
+
+        // (J^{-1} J^{-T})_{d1 d2}, summed in the order of the FEValues path
+        Number g[symmetric_tensor_dim];
+        int    idx = 0;
+        for (unsigned int d1 = 0; d1 < dim; ++d1)
+          for (unsigned int d2 = d1; d2 < dim; ++d2)
+            {
+              Number sum = 0;
+              for (unsigned int k = 0; k < dim; ++k)
+                sum += (k == d1 ? 1. / h(c, d1) : 0.) * (k == d2 ? 1. / h(c, d2) : 0.);
+              g[idx++] = sum;
+            }
+
+        const std::size_t base = std::size_t(c) * symmetric_tensor_dim * nq;
+        for (unsigned int q = 0; q < nq; ++q)
+          {
+            const double jxw = cell_measure * weights(q);
+            for (int i = 0; i < symmetric_tensor_dim; ++i)
+              geometry(base + i * nq + q) = jxw * g[i];
+          }
+      });
+    Kokkos::fence();
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
   void
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::fill_axis_aligned_face_data()
   {
     using MemSpace  = MemorySpace::Default::kokkos_space;
     using ExecSpace = MemSpace::execution_space;
 
-    const unsigned int n_cells = cell_local_info.size();
-    AssertDimension(cell_extents.size(), std::size_t(n_cells) * dim);
-
-    Kokkos::View<double **, MemSpace> h(
-      Kokkos::view_alloc("dg_cell_extents", Kokkos::WithoutInitializing), n_cells, dim);
-    {
-      auto h_host = Kokkos::create_mirror_view(h);
-      for (unsigned int c = 0; c < n_cells; ++c)
-        for (unsigned int d = 0; d < dim; ++d)
-          h_host(c, d) = cell_extents[c * dim + d];
-      Kokkos::deep_copy(h, h_host);
-    }
+    const auto h = cell_extents_on_device();
 
     // face quadrature weights in the kernels' point order, per normal direction
     Kokkos::View<double **, MemSpace> weights(
