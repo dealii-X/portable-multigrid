@@ -174,6 +174,10 @@ public:
 
   double t_assemble = 0., t_setup = 0.;
 
+  // public for nvcc: it has a kernel
+  void
+  assemble_by_cells();
+
 private:
   using DeviceSpace  = MemorySpaceType::kokkos_space;
   using TpetraVector = LinearAlgebra::TpetraWrappers::Vector<Number, MemorySpaceType>;
@@ -209,9 +213,6 @@ private:
   // constrained rows, once
   void
   setup_cells();
-
-  void
-  assemble_by_cells();
 
   typename CellAccess::IndexView           cell_rows, cell_columns;
   typename CellAccess::GlobalView          cell_global_index;
