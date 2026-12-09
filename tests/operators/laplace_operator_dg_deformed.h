@@ -5,7 +5,9 @@
 // SIPG operator.
 // Optionally every 7th DoF is constrained: the reference is then the SIPG
 // operator on the unconstrained DoFs, with dst = src and diagonal 1 on the
-// constrained ones.
+// constrained ones. Optionally the operator is built from a double one by
+// reinit(other), which is destroyed before the operator is applied. With
+// axis_aligned_cells also compute_rhs() against an FEValues assembly.
 
 #include <deal.II/dofs/dof_tools.h>
 
@@ -211,18 +213,18 @@ reference_sipg(const Mapping<dim>             &mapping,
 
 
 
-template <int dim, int fe_degree>
+template <int dim, int fe_degree, typename Number>
 void
 test(const bool overlap,
      const bool deformed,
-     const bool axis_aligned_cells = false,
-     const bool constrained        = false)
+     const bool axis_aligned_cells,
+     const bool constrained,
+     const bool from_double)
 {
-  using Number     = double;
   using VectorType = DeviceVectorType<Number>;
   using Operator   = Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, Number>;
 
-  constexpr double tolerance = 1e-12;
+  const double tolerance = std::is_same_v<Number, double> ? 1e-12 : 1e-5;
 
   deallog << "dim = " << dim << ", fe_degree = " << fe_degree << std::endl;
 
@@ -280,7 +282,20 @@ test(const bool overlap,
 
   typename Operator::AdditionalData additional_data;
   additional_data.axis_aligned_cells = axis_aligned_cells;
-  Operator op(mapping, dof_handler, constraints, overlap, additional_data);
+  Operator op;
+  if (from_double)
+    {
+      using OperatorDouble = Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, double>;
+      AffineConstraints<double> constraints_double;
+      constraints_double.copy_from(constraints);
+      typename OperatorDouble::AdditionalData data_double;
+      data_double.axis_aligned_cells = axis_aligned_cells;
+      const OperatorDouble op_double(
+        mapping, dof_handler, constraints_double, overlap, data_double);
+      op.reinit(op_double);
+    }
+  else
+    op.reinit(mapping, dof_handler, constraints, overlap, additional_data);
 
   VectorType src, src_unconstrained, dst, dst_ref, diag_full_ref;
   op.initialize_dof_vector(src);
@@ -345,20 +360,41 @@ test(const bool overlap,
                                      locally_owned_dofs,
                                      MPI_COMM_WORLD),
          tolerance);
+
+  if (axis_aligned_cells)
+    {
+      const Number value = 2.5;
+      VectorType   rhs, rhs_ref;
+      op.initialize_dof_vector(rhs);
+      op.initialize_dof_vector(rhs_ref);
+      op.compute_rhs(rhs, value);
+      reference_unit_rhs(mapping,
+                         dof_handler,
+                         constraints,
+                         fe_degree + 1,
+                         locally_owned_dofs,
+                         locally_relevant_dofs,
+                         MPI_COMM_WORLD,
+                         rhs_ref);
+      rhs_ref *= value;
+      report("compute_rhs", relative_l2_difference(rhs, rhs_ref), tolerance);
+    }
 }
 
 
 
-inline void
+template <typename Number = double>
+void
 test_all(const bool overlap,
          const bool deformed,
          const bool axis_aligned_cells = false,
-         const bool constrained        = false)
+         const bool constrained        = false,
+         const bool from_double        = false)
 {
-  test<2, 1>(overlap, deformed, axis_aligned_cells, constrained);
-  test<2, 2>(overlap, deformed, axis_aligned_cells, constrained);
-  test<2, 3>(overlap, deformed, axis_aligned_cells, constrained);
-  test<3, 1>(overlap, deformed, axis_aligned_cells, constrained);
-  test<3, 2>(overlap, deformed, axis_aligned_cells, constrained);
-  test<3, 3>(overlap, deformed, axis_aligned_cells, constrained);
+  test<2, 1, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
+  test<2, 2, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
+  test<2, 3, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
+  test<3, 1, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
+  test<3, 2, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
+  test<3, 3, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
 }

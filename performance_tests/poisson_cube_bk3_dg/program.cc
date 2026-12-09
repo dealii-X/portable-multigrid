@@ -130,7 +130,6 @@ namespace multigrid
 
     std::set<types::boundary_id> dirichlet_boundary_ids;
 
-    LinearAlgebra::distributed::Vector<full_number, MemorySpace::Host>    ghost_solution_host;
     LinearAlgebra::distributed::Vector<full_number, MemorySpace::Default> solution_device;
     LinearAlgebra::distributed::Vector<full_number, MemorySpace::Default> system_rhs_device;
 
@@ -156,6 +155,10 @@ namespace multigrid
       dim,
       LinearAlgebra::distributed::Vector<full_number, MemorySpace::Default>>>
       fine_level_matrix;
+
+    // the fine-level DG operator in full_number, for the right-hand side
+    const Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, full_number> *fine_dg =
+      nullptr;
 
     const unsigned int refinement_cycles = 10;
 
@@ -391,35 +394,35 @@ namespace multigrid
           }
         else
           {
-            level_matrices[level] = std::make_unique<
-              Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, vcycle_number>>(
-              mapping,
-              level_dof_handlers[level],
-              level_constraints[level],
-              overlap_communication_computation);
+            // the mesh is a box: metrics from the cell extents, no FEValues
+            using FineOperator =
+              Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, full_number>;
+            typename FineOperator::AdditionalData additional_data;
+            additional_data.axis_aligned_cells = true;
+
+            auto fine_operator = std::make_unique<FineOperator>(mapping,
+                                                                level_dof_handlers[level],
+                                                                fine_level_constraints,
+                                                                overlap_communication_computation,
+                                                                additional_data);
+            fine_dg            = fine_operator.get();
+
+            if constexpr (std::is_same_v<full_number, vcycle_number>)
+              level_matrices[level] = std::move(fine_operator);
+            else
+              {
+                // V-cycle operator cast from the full-precision one
+                auto vcycle_operator = std::make_unique<
+                  Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, vcycle_number>>();
+                vcycle_operator->reinit(*fine_operator);
+                level_matrices[level] = std::move(vcycle_operator);
+                fine_level_matrix     = std::move(fine_operator);
+              }
           }
       }
 
-    if constexpr (std::is_same_v<full_number, vcycle_number>)
-      {
-        const auto &system_matrix = *level_matrices.back();
-        system_matrix.initialize_dof_vector(solution_device);
-      }
-    else
-      {
-        fine_level_matrix =
-          std::make_unique<Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, full_number>>(
-            mapping,
-            level_dof_handlers.back(),
-            fine_level_constraints,
-            overlap_communication_computation);
-
-        fine_level_matrix->initialize_dof_vector(solution_device);
-      }
-
-
+    fine_dg->initialize_dof_vector(solution_device);
     system_rhs_device.reinit(solution_device);
-    ghost_solution_host.reinit(locally_owned_dofs, locally_relevant_dofs, mpi_communicator);
     Kokkos::fence();
 
     setup_time += time.wall_time();
@@ -537,44 +540,7 @@ namespace multigrid
   {
     Timer time;
 
-    LinearAlgebra::distributed::Vector<full_number, MemorySpace::Host> system_rhs_host(
-      locally_owned_dofs, locally_relevant_dofs, mpi_communicator);
-
-    const QGauss<dim> quadrature_formula(fe_degree + 1);
-
-    FEValues<dim> fe_values(fe, quadrature_formula, update_values | update_JxW_values);
-
-    const unsigned int dofs_per_cell = fe.n_dofs_per_cell();
-    const unsigned int n_q_points    = quadrature_formula.size();
-
-    Vector<full_number> cell_rhs(dofs_per_cell);
-
-    std::vector<types::global_dof_index> local_dof_indices(dofs_per_cell);
-
-    for (const auto &cell : dof_handler.active_cell_iterators())
-      {
-        if (cell->is_locally_owned())
-          {
-            cell_rhs = 0;
-
-            fe_values.reinit(cell);
-
-            for (unsigned int q_index = 0; q_index < n_q_points; ++q_index)
-              for (unsigned int i = 0; i < dofs_per_cell; ++i)
-                cell_rhs(i) += (fe_values.shape_value(i, q_index) * 1.0 * fe_values.JxW(q_index));
-
-            cell->get_dof_indices(local_dof_indices);
-            level_constraints.back().distribute_local_to_global(cell_rhs,
-                                                                local_dof_indices,
-                                                                system_rhs_host);
-          }
-      }
-
-    system_rhs_host.compress(VectorOperation::add);
-    LinearAlgebra::ReadWriteVector<full_number> rw_vector(locally_owned_dofs);
-
-    rw_vector.import_elements(system_rhs_host, VectorOperation::insert);
-    system_rhs_device.import_elements(rw_vector, VectorOperation::insert);
+    fine_dg->compute_rhs(system_rhs_device, 1.);
 
     setup_time += time.wall_time();
 
@@ -587,32 +553,30 @@ namespace multigrid
   LaplaceProblem<dim, fe_degree>::solve(const unsigned int n_pre_smooth,
                                         const unsigned int n_post_smooth)
   {
-    multigrid::MultigridSolver<dim, fe_degree, vcycle_number, full_number, SmootherType> *solver;
+    using Solver =
+      multigrid::MultigridSolver<dim, fe_degree, vcycle_number, full_number, SmootherType>;
+    std::unique_ptr<Solver> solver;
 
     if constexpr (std::is_same_v<full_number, vcycle_number>)
-      solver =
-        new multigrid::MultigridSolver<dim, fe_degree, vcycle_number, full_number, SmootherType>(
-          level_matrices.back(),
-          level_dof_handlers,
-          level_constraints,
-          mg_transfers,
-          level_matrices,
-          mg_smoothers,
-          system_rhs_device,
-          n_pre_smooth,
-          n_post_smooth);
+      solver = std::make_unique<Solver>(level_matrices.back(),
+                                        level_dof_handlers,
+                                        level_constraints,
+                                        mg_transfers,
+                                        level_matrices,
+                                        mg_smoothers,
+                                        system_rhs_device,
+                                        n_pre_smooth,
+                                        n_post_smooth);
     else
-      solver =
-        new multigrid::MultigridSolver<dim, fe_degree, vcycle_number, full_number, SmootherType>(
-          fine_level_matrix,
-          level_dof_handlers,
-          level_constraints,
-          mg_transfers,
-          level_matrices,
-          mg_smoothers,
-          system_rhs_device,
-          n_pre_smooth,
-          n_post_smooth);
+      solver = std::make_unique<Solver>(fine_level_matrix,
+                                        level_dof_handlers,
+                                        level_constraints,
+                                        mg_transfers,
+                                        level_matrices,
+                                        mg_smoothers,
+                                        system_rhs_device,
+                                        n_pre_smooth,
+                                        n_post_smooth);
 
     Timer time;
 
