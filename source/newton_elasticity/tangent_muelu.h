@@ -381,8 +381,8 @@ TangentMueLu<dim, Number, Material>::setup_cells()
         }
     AssertThrow(capacity < numbers::invalid_unsigned_int, ExcNotImplemented());
     other_capacity = capacity;
-    other_rows     = typename CellAccess::GlobalView("TangentMueLu other rows", capacity);
-    other_columns  = typename CellAccess::GlobalView("TangentMueLu other columns", capacity);
+    other_rows     = decltype(other_rows)("TangentMueLu other rows", capacity);
+    other_columns  = decltype(other_columns)("TangentMueLu other columns", capacity);
     other_values   = Kokkos::View<double *, DeviceSpace>("TangentMueLu other values", capacity);
     n_other        = Kokkos::View<unsigned int, DeviceSpace>("TangentMueLu n_other");
   }
