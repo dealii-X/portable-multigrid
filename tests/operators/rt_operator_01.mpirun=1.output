@@ -1,0 +1,41 @@
+
+DEAL:0::dim = 2, degree = 1
+DEAL:0::n_dofs = 544
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
+DEAL:0::dim = 2, degree = 2
+DEAL:0::n_dofs = 1200
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
+DEAL:0::dim = 2, degree = 3
+DEAL:0::n_dofs = 2112
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
+DEAL:0::dim = 2, degree = 4
+DEAL:0::n_dofs = 3280
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
+DEAL:0::dim = 3, degree = 1
+DEAL:0::n_dofs = 240
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
+DEAL:0::dim = 3, degree = 2
+DEAL:0::n_dofs = 756
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
+DEAL:0::dim = 3, degree = 3
+DEAL:0::n_dofs = 1728
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
+DEAL:0::dim = 3, degree = 4
+DEAL:0::n_dofs = 3300
+DEAL:0::cell_operator_abstracted(1, 0): OK
+DEAL:0::cell_operator_abstracted(0, 1): OK
+DEAL:0::cell_operator_abstracted(2.5, 0.7): OK
