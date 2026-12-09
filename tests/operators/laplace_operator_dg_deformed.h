@@ -3,8 +3,6 @@
 // AdditionalData::axis_aligned_cells: vmult, vmult_abstracted, Tvmult and
 // compute_diagonal() against a CPU FEValues/FEInterfaceValues assembly of the
 // SIPG operator.
-// compute_diagonal() returns the diagonal of the cell terms only, which is
-// what it is compared with.
 
 #include <deal.II/dofs/dof_tools.h>
 
@@ -20,7 +18,7 @@
 using namespace dealii;
 using namespace deformed_mesh_test;
 
-// dst = A_SIPG src, diag_full = diag(A_SIPG), diag_cell = diag(cell terms)
+// dst = A_SIPG src, diag_full = diag(A_SIPG)
 template <int dim, typename Number>
 void
 reference_sipg(const Mapping<dim>             &mapping,
@@ -32,8 +30,7 @@ reference_sipg(const Mapping<dim>             &mapping,
                const MPI_Comm                  mpi_communicator,
                const DeviceVectorType<Number> &src_device,
                DeviceVectorType<Number>       &dst_device,
-               DeviceVectorType<Number>       &diag_full_device,
-               DeviceVectorType<Number>       &diag_cell_device)
+               DeviceVectorType<Number>       &diag_full_device)
 {
   using HostVector = LinearAlgebra::distributed::Vector<double, MemorySpace::Host>;
 
@@ -48,7 +45,6 @@ reference_sipg(const Mapping<dim>             &mapping,
 
   HostVector dst_host(locally_owned_dofs, locally_relevant_dofs, mpi_communicator);
   HostVector diag_full_host(locally_owned_dofs, locally_relevant_dofs, mpi_communicator);
-  HostVector diag_cell_host(locally_owned_dofs, locally_relevant_dofs, mpi_communicator);
 
   const FiniteElement<dim> &fe            = dof_handler.get_fe();
   const unsigned int        dofs_per_cell = fe.n_dofs_per_cell();
@@ -72,9 +68,8 @@ reference_sipg(const Mapping<dim>             &mapping,
   { return fe_degree * (fe_degree + 1.) * 0.5 * (1. / extent_minus + 1. / extent_plus); };
 
   // apply a local matrix to the local src values and scatter rows
-  const auto apply_local = [&](const FullMatrix<double>                   &matrix,
-                               const std::vector<types::global_dof_index> &dofs,
-                               HostVector                                 *diag)
+  const auto apply_local =
+    [&](const FullMatrix<double> &matrix, const std::vector<types::global_dof_index> &dofs)
   {
     const unsigned int n = dofs.size();
     Vector<double>     x(n), y(n);
@@ -84,8 +79,6 @@ reference_sipg(const Mapping<dim>             &mapping,
     for (unsigned int i = 0; i < n; ++i)
       {
         dst_host(dofs[i]) += y(i);
-        if (diag != nullptr)
-          (*diag)(dofs[i]) += matrix(i, i);
         diag_full_host(dofs[i]) += matrix(i, i);
       }
   };
@@ -113,7 +106,7 @@ reference_sipg(const Mapping<dim>             &mapping,
               cell_matrix(i, j) += grads[i] * grads[j] * fe_values.JxW(q);
         }
       cell->get_dof_indices(local_dof_indices);
-      apply_local(cell_matrix, local_dof_indices, &diag_cell_host);
+      apply_local(cell_matrix, local_dof_indices);
 
       for (const unsigned int f : cell->face_indices())
         {
@@ -146,7 +139,7 @@ reference_sipg(const Mapping<dim>             &mapping,
                           ((2. * sigma * u - dn_u) * v - u * dn_v) * fe_face_values.JxW(q);
                       }
                 }
-              apply_local(cell_matrix, local_dof_indices, nullptr);
+              apply_local(cell_matrix, local_dof_indices);
               continue;
             }
 
@@ -197,13 +190,12 @@ reference_sipg(const Mapping<dim>             &mapping,
                       fe_iv.JxW(q);
                   }
             }
-          apply_local(face_matrix, fe_iv.get_interface_dof_indices(), nullptr);
+          apply_local(face_matrix, fe_iv.get_interface_dof_indices());
         }
     }
 
   dst_host.compress(VectorOperation::add);
   diag_full_host.compress(VectorOperation::add);
-  diag_cell_host.compress(VectorOperation::add);
 
   LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
   for (const auto i : locally_owned_dofs)
@@ -212,9 +204,6 @@ reference_sipg(const Mapping<dim>             &mapping,
   for (const auto i : locally_owned_dofs)
     rw(i) = static_cast<Number>(diag_full_host(i));
   diag_full_device.import_elements(rw, VectorOperation::insert);
-  for (const auto i : locally_owned_dofs)
-    rw(i) = static_cast<Number>(diag_cell_host(i));
-  diag_cell_device.import_elements(rw, VectorOperation::insert);
 }
 
 
@@ -283,12 +272,11 @@ test(const bool overlap, const bool deformed, const bool axis_aligned_cells = fa
   additional_data.axis_aligned_cells = axis_aligned_cells;
   Operator op(mapping, dof_handler, constraints, overlap, additional_data);
 
-  VectorType src, dst, dst_ref, diag_full_ref, diag_cell_ref;
+  VectorType src, dst, dst_ref, diag_full_ref;
   op.initialize_dof_vector(src);
   op.initialize_dof_vector(dst);
   op.initialize_dof_vector(dst_ref);
   op.initialize_dof_vector(diag_full_ref);
-  op.initialize_dof_vector(diag_cell_ref);
 
   fill_source(src, locally_owned_dofs);
 
@@ -301,8 +289,7 @@ test(const bool overlap, const bool deformed, const bool axis_aligned_cells = fa
                               MPI_COMM_WORLD,
                               src,
                               dst_ref,
-                              diag_full_ref,
-                              diag_cell_ref);
+                              diag_full_ref);
 
   deallog << "n_dofs = " << dof_handler.n_dofs() << std::endl;
 
@@ -323,9 +310,9 @@ test(const bool overlap, const bool deformed, const bool axis_aligned_cells = fa
 
   op.compute_diagonal();
   Kokkos::fence();
-  report("compute_diagonal (cell terms)",
+  report("compute_diagonal",
          max_relative_diagonal_error(op.get_matrix_diagonal_inverse()->get_vector(),
-                                     diag_cell_ref,
+                                     diag_full_ref,
                                      locally_owned_dofs,
                                      MPI_COMM_WORLD),
          tolerance);
