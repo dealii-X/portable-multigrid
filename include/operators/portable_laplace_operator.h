@@ -1083,16 +1083,15 @@ namespace Portable
 
     const auto &dof_handler = matrix_free.get_dof_handler();
 
-    std::vector<unsigned int> lex_numbering(n_local_dofs);
-
+    // built in place, not copied into a sized vector: GCC 11 warns about a
+    // (false) overflow in the copy
+    const std::vector<unsigned int> lex_numbering = [&]()
     {
       const Quadrature<1> dummy_quadrature(std::vector<Point<1>>(1, Point<1>()));
       dealii::internal::MatrixFreeFunctions::ShapeInfo<double> shape_info;
-
-
       shape_info.reinit(dummy_quadrature, dof_handler.get_fe(), 0);
-      lex_numbering = shape_info.lexicographic_numbering;
-    }
+      return std::move(shape_info.lexicographic_numbering);
+    }();
 
     this->dof_indices_per_color.clear();
     this->dof_indices_per_color.resize(n_colors);
