@@ -147,6 +147,13 @@ using namespace dealii;
 using Number     = double;
 using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
 
+// number type of the MueLu matrix and hierarchy (CMake:
+// NEWTON_ELASTICITY_AMG_NUMBER, float needs Tpetra with float)
+#ifndef NEWTON_ELASTICITY_AMG_NUMBER
+#  define NEWTON_ELASTICITY_AMG_NUMBER double
+#endif
+using AMGNumber = NEWTON_ELASTICITY_AMG_NUMBER;
+
 constexpr int dim = 3;
 
 // E = 1, nu = 0.3
@@ -359,7 +366,8 @@ run(const Options &options, const Material &material, const std::string &materia
                 options.coarse_solver == CoarseSolver::amg_cg ?
                   "CG + MueLu to " + std::to_string(options.coarse_tolerance) :
                   std::string("MueLu V-cycle"))
-            << ", outer " << (options.flexible_cg ? "FCG" : "CG") << std::endl;
+            << ", outer " << (options.flexible_cg ? "FCG" : "CG") << ", AMG in "
+            << (std::is_same_v<AMGNumber, float> ? "float" : "double") << std::endl;
     }
 
   SolverTimings::memory("after the p-multigrid setup");
