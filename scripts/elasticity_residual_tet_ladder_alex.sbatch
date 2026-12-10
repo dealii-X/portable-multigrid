@@ -13,8 +13,9 @@
 # material and layout doubling meshes from START_ELEMENTS until a run fails
 # (out of memory, index range) or times out. One size per program run; the
 # GPU memory is sampled every 0.5 s and its peak printed per run. The job
-# first builds the programs of NUMBERS in BUILD. One job per degree:
-# sbatch --export=ALL,DEGREES=1 (p=1 is the slowest, host setup).
+# first builds the programs of NUMBERS in BUILD, one job at a time (a lock
+# left by a killed build: rmdir BUILD/.elasticity_residual_tet.lock). One job
+# per degree: sbatch --export=ALL,DEGREES=1 (p=1 is the slowest, host setup).
 #
 #   NUMBERS="double float"
 #   MATERIALS="linear svk ogden5"
@@ -50,8 +51,14 @@ for number in $NUMBERS; do
   esac
 done
 echo "commit $(git -C "$(dirname "$BUILD")" rev-parse --short HEAD)"
+# one build at a time in BUILD (jobs of several degrees at once): a lock
+# directory, created atomically also on NFS
+LOCK=$BUILD/.elasticity_residual_tet.lock
+until mkdir "$LOCK" 2> /dev/null; do sleep 30; done
+trap 'rmdir "$LOCK" 2> /dev/null' EXIT
 cmake "$BUILD" > /dev/null
 make -C "$BUILD" -j ${SLURM_CPUS_PER_TASK:-16} $targets || exit 1
+rmdir "$LOCK"
 
 DIR=$BUILD/performance_tests/elasticity_residual_tet
 ldd $DIR/program | grep -E 'libdeal_II|libkokkoscore'
