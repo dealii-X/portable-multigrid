@@ -1,0 +1,763 @@
+#ifndef portable_surface_tension_operator_h
+#define portable_surface_tension_operator_h
+
+#include <deal.II/base/partitioner.h>
+#include <deal.II/base/qprojector.h>
+#include <deal.II/base/quadrature_lib.h>
+
+#include <deal.II/dofs/dof_handler.h>
+#include <deal.II/dofs/dof_tools.h>
+
+#include <deal.II/fe/fe_system.h>
+#include <deal.II/fe/fe_values.h>
+#include <deal.II/fe/mapping.h>
+
+#include <deal.II/lac/la_parallel_vector.h>
+
+#include <Kokkos_Core.hpp>
+
+#include <memory>
+#include <vector>
+
+#include "kernels/portable_surfactant.h"
+
+DEAL_II_NAMESPACE_OPEN
+
+namespace Portable
+{
+  // gamma independent of S: a dead load or the equilibration ramp
+  template <typename Number>
+  struct ConstantSurfaceTension
+  {
+    Number gamma;
+
+    DEAL_II_HOST_DEVICE Number
+    operator()(const unsigned int, const Number) const
+    {
+      return gamma;
+    }
+
+    DEAL_II_HOST_DEVICE Number
+    derivative(const unsigned int, const Number) const
+    {
+      return Number(0.);
+    }
+  };
+
+  // gamma(Gamma_{n+1}(S)) from the history of each face
+  template <typename Number>
+  struct WiechertSurfaceTension
+  {
+    WiechertSurfactant<Number>                                                        model;
+    Kokkos::View<const SurfactantState<Number> *, MemorySpace::Default::kokkos_space> states;
+    Number                                                                            dt;
+
+    DEAL_II_HOST_DEVICE Number
+    operator()(const unsigned int face, const Number area) const
+    {
+      return model.surface_tension(states(face), area, dt);
+    }
+
+    DEAL_II_HOST_DEVICE Number
+    derivative(const unsigned int face, const Number area) const
+    {
+      return model.surface_tension_derivative(states(face), area, dt);
+    }
+  };
+
+
+
+  namespace internal
+  {
+    // the data of the faces and the parts of both kernels: one team per face,
+    // the cell DoFs of a vector in team scratch, Grad u at a face point, and
+    // the test integral (Grad v, X_q) over dS0 added to dst
+    template <int dim, typename Number>
+    struct SurfaceTensionKernelBase
+    {
+      using ExecutionSpace = MemorySpace::Default::kokkos_space::execution_space;
+      using TeamHandle     = typename Kokkos::TeamPolicy<ExecutionSpace>::member_type;
+      using ScratchView =
+        Kokkos::View<Number *, ExecutionSpace::scratch_memory_space, Kokkos::MemoryUnmanaged>;
+      using DeviceSpace = MemorySpace::Default::kokkos_space;
+
+      Kokkos::View<const unsigned int **, DeviceSpace> dof_indices;      // [face][c n_base + b]
+      Kokkos::View<const unsigned int *, DeviceSpace>  face_numbers;     // [face]
+      Kokkos::View<const Number ***, DeviceSpace>      inverse_jacobian; // [face][q][d dim + e]
+      Kokkos::View<const Number ***, DeviceSpace>      normal;           // [face][q][d]
+      Kokkos::View<const Number **, DeviceSpace>       JxW;              // [face][q]
+      Kokkos::View<const Number ****, DeviceSpace>     shape_gradients;  // [face_no][q][b][d]
+      unsigned int                                     n_base;
+      unsigned int                                     n_q;
+
+      KOKKOS_FUNCTION void
+      load(const TeamHandle  &team,
+           const unsigned int face,
+           const Number      *src,
+           const ScratchView &values) const
+      {
+        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, dim * n_base),
+                             [&](const unsigned int i) { values(i) = src[dof_indices(face, i)]; });
+      }
+
+      // Grad u = (grad_xi u) J^-1 at face point q
+      KOKKOS_FUNCTION Tensor<2, dim, Number>
+      gradient(const ScratchView &values, const unsigned int face, const unsigned int q) const
+      {
+        const unsigned int face_no           = face_numbers(face);
+        Number             grad_xi[dim][dim] = {};
+        for (unsigned int c = 0; c < dim; ++c)
+          for (unsigned int b = 0; b < n_base; ++b)
+            for (unsigned int d = 0; d < dim; ++d)
+              grad_xi[c][d] += values(c * n_base + b) * shape_gradients(face_no, q, b, d);
+
+        Tensor<2, dim, Number> result;
+        for (unsigned int c = 0; c < dim; ++c)
+          for (unsigned int e = 0; e < dim; ++e)
+            {
+              Number value = 0.;
+              for (unsigned int d = 0; d < dim; ++d)
+                value += grad_xi[c][d] * inverse_jacobian(face, q, d * dim + e);
+              result[c][e] = value;
+            }
+        return result;
+      }
+
+      KOKKOS_FUNCTION Tensor<1, dim, Number>
+                      reference_normal(const unsigned int face, const unsigned int q) const
+      {
+        Tensor<1, dim, Number> N;
+        for (unsigned int c = 0; c < dim; ++c)
+          N[c] = normal(face, q, c);
+        return N;
+      }
+
+      // tensors(q dim^2 + c dim + d) = sum_e X_q[c][e] (J^-1)[d][e]
+      KOKKOS_FUNCTION void
+      store_test_tensor(const ScratchView            &tensors,
+                        const unsigned int            face,
+                        const unsigned int            q,
+                        const Tensor<2, dim, Number> &X) const
+      {
+        for (unsigned int c = 0; c < dim; ++c)
+          for (unsigned int d = 0; d < dim; ++d)
+            {
+              Number value = 0.;
+              for (unsigned int e = 0; e < dim; ++e)
+                value += X[c][e] * inverse_jacobian(face, q, d * dim + e);
+              tensors(q * dim * dim + c * dim + d) = value;
+            }
+      }
+
+      // dst += sum_q (grad_xi v, tensors_q)
+      KOKKOS_FUNCTION void
+      integrate(const TeamHandle  &team,
+                const unsigned int face,
+                const ScratchView &tensors,
+                Number            *dst) const
+      {
+        const unsigned int face_no = face_numbers(face);
+        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, dim * n_base),
+                             [&](const unsigned int i)
+                             {
+                               const unsigned int c = i / n_base, b = i % n_base;
+                               Number             value = 0.;
+                               for (unsigned int q = 0; q < n_q; ++q)
+                                 for (unsigned int d = 0; d < dim; ++d)
+                                   value += tensors(q * dim * dim + c * dim + d) *
+                                            shape_gradients(face_no, q, b, d);
+                               Kokkos::atomic_add(&dst[dof_indices(face, i)], value);
+                             });
+      }
+    };
+
+
+
+    // the residual: S = sum_q ||n*|| dS0 by a team reduction, then
+    // (Grad v, gamma(S) d||n*||/dF) over dS0; stores S, gamma and dgamma/dS
+    template <int dim, typename Number, typename Tension>
+    struct SurfaceTensionResidualKernel : SurfaceTensionKernelBase<dim, Number>
+    {
+      using Base = SurfaceTensionKernelBase<dim, Number>;
+      using typename Base::DeviceSpace;
+      using typename Base::ExecutionSpace;
+      using typename Base::ScratchView;
+      using typename Base::TeamHandle;
+
+      Kokkos::View<Number *, DeviceSpace>    areas;          // [face]
+      Kokkos::View<Number *[2], DeviceSpace> tension_values; // [face]: gamma, dgamma/dS
+      const Number                          *src;
+      Number                                *dst;
+      Tension                                tension;
+
+      static std::size_t
+      scratch_size(const unsigned int n_base, const unsigned int n_q)
+      {
+        // u, Grad u, then the test tensors (reusing Grad u)
+        return ScratchView::shmem_size(dim * n_base) + ScratchView::shmem_size(n_q * dim * dim);
+      }
+
+      KOKKOS_FUNCTION void
+      operator()(const TeamHandle &team) const
+      {
+        const unsigned int face = team.league_rank();
+        ScratchView        u(team.team_scratch(0), dim * this->n_base);
+        ScratchView        grad(team.team_scratch(0), this->n_q * dim * dim);
+
+        this->load(team, face, src, u);
+        team.team_barrier();
+
+        Number area = 0.;
+        Kokkos::parallel_reduce(
+          Kokkos::TeamThreadRange(team, this->n_q),
+          [&](const unsigned int q, Number &sum)
+          {
+            const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
+            for (unsigned int c = 0; c < dim; ++c)
+              for (unsigned int e = 0; e < dim; ++e)
+                grad(q * dim * dim + c * dim + e) = grad_u[c][e];
+            sum += area_ratio(grad_u, this->reference_normal(face, q)) * this->JxW(face, q);
+          },
+          area);
+
+        const Number gamma = tension(face, area);
+        Kokkos::single(Kokkos::PerTeam(team),
+                       [&]()
+                       {
+                         areas(face)             = area;
+                         tension_values(face, 0) = gamma;
+                         tension_values(face, 1) = tension.derivative(face, area);
+                       });
+        team.team_barrier();
+
+        if (dst == nullptr)
+          return;
+
+        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, this->n_q),
+                             [&](const unsigned int q)
+                             {
+                               Tensor<2, dim, Number> grad_u;
+                               for (unsigned int c = 0; c < dim; ++c)
+                                 for (unsigned int e = 0; e < dim; ++e)
+                                   grad_u[c][e] = grad(q * dim * dim + c * dim + e);
+                               const Tensor<2, dim, Number> P =
+                                 area_ratio_derivative(grad_u, this->reference_normal(face, q));
+                               this->store_test_tensor(grad,
+                                                       face,
+                                                       q,
+                                                       (gamma * this->JxW(face, q)) * P);
+                             });
+        team.team_barrier();
+        this->integrate(team, face, grad, dst);
+      }
+    };
+
+
+
+    // the tangent in the direction w at the linearization u:
+    // (Grad v, gamma (d^2||n*||/dF^2) : Grad w + dgamma/dS dS[w] d||n*||/dF)
+    // over dS0, dS[w] = sum_q (d||n*||/dF : Grad w) dS0 by a team reduction
+    template <int dim, typename Number>
+    struct SurfaceTensionTangentKernel : SurfaceTensionKernelBase<dim, Number>
+    {
+      using Base = SurfaceTensionKernelBase<dim, Number>;
+      using typename Base::DeviceSpace;
+      using typename Base::ExecutionSpace;
+      using typename Base::ScratchView;
+      using typename Base::TeamHandle;
+
+      Kokkos::View<const Number *[2], DeviceSpace> tension_values;
+      const Number                                *linearization;
+      const Number                                *src;
+      Number                                      *dst;
+
+      static std::size_t
+      scratch_size(const unsigned int n_base, const unsigned int n_q)
+      {
+        // u, w, the test tensors
+        return 2 * ScratchView::shmem_size(dim * n_base) + ScratchView::shmem_size(n_q * dim * dim);
+      }
+
+      KOKKOS_FUNCTION void
+      operator()(const TeamHandle &team) const
+      {
+        const unsigned int face = team.league_rank();
+        ScratchView        u(team.team_scratch(0), dim * this->n_base);
+        ScratchView        w(team.team_scratch(0), dim * this->n_base);
+        ScratchView        tensors(team.team_scratch(0), this->n_q * dim * dim);
+
+        this->load(team, face, linearization, u);
+        this->load(team, face, src, w);
+        team.team_barrier();
+
+        const Number gamma   = tension_values(face, 0);
+        const Number d_gamma = tension_values(face, 1);
+
+        Number d_area = 0.;
+        Kokkos::parallel_reduce(
+          Kokkos::TeamThreadRange(team, this->n_q),
+          [&](const unsigned int q, Number &sum)
+          {
+            const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
+            const Tensor<2, dim, Number> H      = this->gradient(w, face, q);
+            const Tensor<1, dim, Number> N      = this->reference_normal(face, q);
+            const Number                 dS0    = this->JxW(face, q);
+            this->store_test_tensor(tensors,
+                                    face,
+                                    q,
+                                    (gamma * dS0) * area_ratio_second_derivative(grad_u, N, H));
+            const Tensor<2, dim, Number> P   = area_ratio_derivative(grad_u, N);
+            Number                       P_H = 0.;
+            for (unsigned int c = 0; c < dim; ++c)
+              for (unsigned int e = 0; e < dim; ++e)
+                P_H += P[c][e] * H[c][e];
+            sum += P_H * dS0;
+          },
+          d_area);
+        team.team_barrier();
+
+        if (d_gamma != Number(0.))
+          {
+            Kokkos::parallel_for(Kokkos::TeamThreadRange(team, this->n_q),
+                                 [&](const unsigned int q)
+                                 {
+                                   const Tensor<2, dim, Number> P =
+                                     area_ratio_derivative(this->gradient(u, face, q),
+                                                           this->reference_normal(face, q));
+                                   const Number factor = d_gamma * d_area * this->JxW(face, q);
+                                   for (unsigned int c = 0; c < dim; ++c)
+                                     for (unsigned int d = 0; d < dim; ++d)
+                                       {
+                                         Number value = 0.;
+                                         for (unsigned int e = 0; e < dim; ++e)
+                                           value +=
+                                             P[c][e] * this->inverse_jacobian(face, q, d * dim + e);
+                                         tensors(q * dim * dim + c * dim + d) += factor * value;
+                                       }
+                                 });
+            team.team_barrier();
+          }
+        this->integrate(team, face, tensors, dst);
+      }
+    };
+  } // namespace internal
+
+
+
+  // Surface tension on the boundary faces with one boundary id of a FE_Q^dim
+  // system: the residual (grad v, gamma(S_f) d||n*||/dF) over the reference
+  // faces, with the deformed area S_f = int_f ||n*|| dS0 of each face. The
+  // geometry is that of `mapping` in the reference configuration.
+  template <int dim, typename Number>
+  class SurfaceTensionOperator
+  {
+  public:
+    using VectorType  = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
+    using DeviceSpace = MemorySpace::Default::kokkos_space;
+
+    SurfaceTensionOperator(const Mapping<dim>      &mapping,
+                           const DoFHandler<dim>   &dof_handler,
+                           const types::boundary_id boundary_id,
+                           const unsigned int       n_q_points_1d);
+
+    // the locally owned faces of the boundary id
+    unsigned int
+    n_faces() const
+    {
+      return face_numbers.extent(0);
+    }
+
+    // dst += residual of gamma(face, S_face); then areas() holds S_face, and u
+    // is the linearization of vmult_add()
+    template <typename Tension>
+    void
+    add_residual(VectorType &dst, const VectorType &u, const Tension &tension) const;
+
+    // dst += the tangent of the last add_residual() applied to src, with
+    // dgamma/dS of its tension
+    void
+    vmult_add(VectorType &dst, const VectorType &src) const;
+
+    // S_face of the last add_residual() or compute_areas()
+    const Kokkos::View<Number *, DeviceSpace> &
+    areas() const
+    {
+      return face_areas;
+    }
+
+    // S_face only, e.g. for the history update after a converged step
+    void
+    compute_areas(const VectorType &u) const;
+
+    // the history after a converged step with the areas() of its last
+    // residual: pinned to {1, S_face} while equilibrating, else
+    // model.next_state()
+    void
+    update_states(const Kokkos::View<SurfactantState<Number> *, DeviceSpace> &states,
+                  const WiechertSurfactant<Number>                           &model,
+                  const Number                                                dt,
+                  const bool                                                  equilibrating) const;
+
+    // over all faces of all ranks
+    struct Summary
+    {
+      double area;
+      double concentration_min, concentration_max;
+      double gamma_min, gamma_max;
+    };
+
+    // the area S, Gamma and gamma(Gamma) of the states
+    Summary
+    summary(const Kokkos::View<SurfactantState<Number> *, DeviceSpace> &states,
+            const WiechertSurfactant<Number>                           &model) const;
+
+    // the sum of areas()
+    double
+    total_area() const;
+
+  private:
+    template <typename Tension>
+    void
+    run(const VectorType &u, const Tension &tension, VectorType *dst) const;
+
+    void
+    set_base(internal::SurfaceTensionKernelBase<dim, Number> &kernel) const
+    {
+      kernel.dof_indices      = dof_indices;
+      kernel.face_numbers     = face_numbers;
+      kernel.inverse_jacobian = inverse_jacobian;
+      kernel.normal           = normal;
+      kernel.JxW              = JxW;
+      kernel.shape_gradients  = shape_gradients;
+      kernel.n_base           = n_base;
+      kernel.n_q              = n_q;
+    }
+
+    unsigned int n_base;
+    unsigned int n_q;
+
+    std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
+
+    Kokkos::View<unsigned int **, DeviceSpace> dof_indices;
+    Kokkos::View<unsigned int *, DeviceSpace>  face_numbers;
+    Kokkos::View<Number ***, DeviceSpace>      inverse_jacobian;
+    Kokkos::View<Number ***, DeviceSpace>      normal;
+    Kokkos::View<Number **, DeviceSpace>       JxW;
+    Kokkos::View<Number ****, DeviceSpace>     shape_gradients;
+
+    mutable Kokkos::View<Number *, DeviceSpace>    face_areas;
+    mutable Kokkos::View<Number *[2], DeviceSpace> tension_values;
+    mutable bool                                   linearized = false;
+    // u_local keeps the linearization (with ghosts) between add_residual()
+    // and vmult_add()
+    mutable VectorType u_local, r_local, src_local;
+  };
+
+
+
+  template <int dim, typename Number>
+  SurfaceTensionOperator<dim, Number>::SurfaceTensionOperator(const Mapping<dim>      &mapping,
+                                                              const DoFHandler<dim>   &dof_handler,
+                                                              const types::boundary_id boundary_id,
+                                                              const unsigned int n_q_points_1d)
+  {
+    const FiniteElement<dim> &fe = dof_handler.get_fe();
+    AssertThrow(fe.n_components() == dim && fe.n_base_elements() == 1 &&
+                  fe.element_multiplicity(0) == dim,
+                ExcMessage("SurfaceTensionOperator: FE_Q^dim system expected"));
+    const FiniteElement<dim> &base = fe.base_element(0);
+
+    n_base = base.n_dofs_per_cell();
+    const QGauss<dim - 1> face_quadrature(n_q_points_1d);
+    n_q = face_quadrature.size();
+
+    const IndexSet owned  = dof_handler.locally_owned_dofs();
+    const IndexSet active = DoFTools::extract_locally_active_dofs(dof_handler);
+    partitioner           = std::make_shared<Utilities::MPI::Partitioner>(owned,
+                                                                active,
+                                                                dof_handler.get_mpi_communicator());
+    u_local.reinit(partitioner);
+    r_local.reinit(partitioner);
+    src_local.reinit(partitioner);
+
+    // the face points of each face number on the unit cell, default orientation
+    const unsigned int           n_faces_per_cell = GeometryInfo<dim>::faces_per_cell;
+    std::vector<Quadrature<dim>> face_points;
+    for (unsigned int f = 0; f < n_faces_per_cell; ++f)
+      face_points.push_back(
+        QProjector<dim>::project_to_face(ReferenceCells::get_hypercube<dim>(),
+                                         face_quadrature,
+                                         f,
+                                         numbers::default_geometric_orientation));
+
+    shape_gradients = Kokkos::View<Number ****, DeviceSpace>(
+      "surface tension shape gradients", n_faces_per_cell, n_q, n_base, dim);
+    auto shape_host = Kokkos::create_mirror_view(shape_gradients);
+    for (unsigned int f = 0; f < n_faces_per_cell; ++f)
+      for (unsigned int q = 0; q < n_q; ++q)
+        for (unsigned int b = 0; b < n_base; ++b)
+          {
+            const Tensor<1, dim> g = base.shape_grad(b, face_points[f].point(q));
+            for (unsigned int d = 0; d < dim; ++d)
+              shape_host(f, q, b, d) = g[d];
+          }
+    Kokkos::deep_copy(shape_gradients, shape_host);
+
+    // the faces: cell DoFs as [component][base index], geometry from the
+    // Jacobian J at the face points: N = J^-T N_ref / |J^-T N_ref|,
+    // dS0 = det(J) |J^-T N_ref| w_q
+    std::vector<std::unique_ptr<FEValues<dim>>> fe_values;
+    for (unsigned int f = 0; f < n_faces_per_cell; ++f)
+      fe_values.push_back(std::make_unique<FEValues<dim>>(
+        mapping, fe, face_points[f], update_jacobians | update_inverse_jacobians));
+
+    std::vector<std::pair<typename DoFHandler<dim>::active_cell_iterator, unsigned int>> faces;
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned())
+        for (const unsigned int f : cell->face_indices())
+          if (cell->face(f)->at_boundary() && cell->face(f)->boundary_id() == boundary_id)
+            faces.emplace_back(cell, f);
+
+    const unsigned int n = faces.size();
+    dof_indices =
+      Kokkos::View<unsigned int **, DeviceSpace>("surface tension dofs", n, dim * n_base);
+    face_numbers = Kokkos::View<unsigned int *, DeviceSpace>("surface tension faces", n);
+    inverse_jacobian =
+      Kokkos::View<Number ***, DeviceSpace>("surface tension J^-1", n, n_q, dim * dim);
+    normal     = Kokkos::View<Number ***, DeviceSpace>("surface tension N", n, n_q, dim);
+    JxW        = Kokkos::View<Number **, DeviceSpace>("surface tension dS0", n, n_q);
+    face_areas = Kokkos::View<Number *, DeviceSpace>("surface tension areas", n);
+    tension_values =
+      Kokkos::View<Number *[2], DeviceSpace>("surface tension gamma and dgamma/dS", n);
+
+    auto dofs_host    = Kokkos::create_mirror_view(dof_indices);
+    auto faces_host   = Kokkos::create_mirror_view(face_numbers);
+    auto inverse_host = Kokkos::create_mirror_view(inverse_jacobian);
+    auto normal_host  = Kokkos::create_mirror_view(normal);
+    auto JxW_host     = Kokkos::create_mirror_view(JxW);
+
+    std::vector<types::global_dof_index> cell_dofs(fe.n_dofs_per_cell());
+    for (unsigned int i = 0; i < n; ++i)
+      {
+        const auto &[cell, f] = faces[i];
+        faces_host(i)         = f;
+
+        cell->get_dof_indices(cell_dofs);
+        for (unsigned int j = 0; j < cell_dofs.size(); ++j)
+          {
+            const auto [c, b]            = fe.system_to_component_index(j);
+            dofs_host(i, c * n_base + b) = partitioner->global_to_local(cell_dofs[j]);
+          }
+
+        Tensor<1, dim> N_ref;
+        N_ref[f / 2] = (f % 2 == 0) ? -1. : 1.;
+
+        fe_values[f]->reinit(cell);
+        for (unsigned int q = 0; q < n_q; ++q)
+          {
+            const Tensor<2, dim> J     = Tensor<2, dim>(fe_values[f]->jacobian(q));
+            const Tensor<2, dim> J_inv = Tensor<2, dim>(fe_values[f]->inverse_jacobian(q));
+            const Tensor<1, dim> n     = transpose(J_inv) * N_ref;
+            for (unsigned int d = 0; d < dim; ++d)
+              {
+                normal_host(i, q, d) = n[d] / n.norm();
+                for (unsigned int e = 0; e < dim; ++e)
+                  inverse_host(i, q, d * dim + e) = J_inv[d][e];
+              }
+            JxW_host(i, q) = determinant(J) * n.norm() * face_points[f].weight(q);
+          }
+      }
+    Kokkos::deep_copy(dof_indices, dofs_host);
+    Kokkos::deep_copy(face_numbers, faces_host);
+    Kokkos::deep_copy(inverse_jacobian, inverse_host);
+    Kokkos::deep_copy(normal, normal_host);
+    Kokkos::deep_copy(JxW, JxW_host);
+  }
+
+
+
+  template <int dim, typename Number>
+  template <typename Tension>
+  void
+  SurfaceTensionOperator<dim, Number>::run(const VectorType &u,
+                                           const Tension    &tension,
+                                           VectorType       *dst) const
+  {
+    u_local.copy_locally_owned_data_from(u);
+    u_local.update_ghost_values();
+    r_local = 0.;
+
+    if (n_faces() > 0)
+      {
+        using Kernel = internal::SurfaceTensionResidualKernel<dim, Number, Tension>;
+        Kernel kernel;
+        set_base(kernel);
+        kernel.areas          = face_areas;
+        kernel.tension_values = tension_values;
+        kernel.src            = u_local.get_values();
+        kernel.dst            = (dst != nullptr) ? r_local.get_values() : nullptr;
+        kernel.tension        = tension;
+
+        using Policy = Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>;
+        Policy policy(n_faces(), Kokkos::AUTO);
+        policy.set_scratch_size(0, Kokkos::PerTeam(Kernel::scratch_size(n_base, n_q)));
+        Kokkos::parallel_for("SurfaceTensionOperator::residual", policy, kernel);
+        Kokkos::fence();
+      }
+    linearized = (dst != nullptr);
+
+    if (dst != nullptr)
+      {
+        r_local.compress(VectorOperation::add);
+        dst->add(1., r_local);
+      }
+  }
+
+
+
+  template <int dim, typename Number>
+  template <typename Tension>
+  void
+  SurfaceTensionOperator<dim, Number>::add_residual(VectorType       &dst,
+                                                    const VectorType &u,
+                                                    const Tension    &tension) const
+  {
+    run(u, tension, &dst);
+  }
+
+
+
+  template <int dim, typename Number>
+  void
+  SurfaceTensionOperator<dim, Number>::vmult_add(VectorType &dst, const VectorType &src) const
+  {
+    Assert(linearized, ExcMessage("SurfaceTensionOperator::vmult_add() needs add_residual()"));
+    src_local.copy_locally_owned_data_from(src);
+    src_local.update_ghost_values();
+    r_local = 0.;
+
+    if (n_faces() > 0)
+      {
+        using Kernel = internal::SurfaceTensionTangentKernel<dim, Number>;
+        Kernel kernel;
+        set_base(kernel);
+        kernel.tension_values = tension_values;
+        kernel.linearization  = u_local.get_values();
+        kernel.src            = src_local.get_values();
+        kernel.dst            = r_local.get_values();
+
+        using Policy = Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>;
+        Policy policy(n_faces(), Kokkos::AUTO);
+        policy.set_scratch_size(0, Kokkos::PerTeam(Kernel::scratch_size(n_base, n_q)));
+        Kokkos::parallel_for("SurfaceTensionOperator::vmult", policy, kernel);
+        Kokkos::fence();
+      }
+
+    src_local.zero_out_ghost_values();
+    r_local.compress(VectorOperation::add);
+    dst.add(1., r_local);
+  }
+
+
+
+  template <int dim, typename Number>
+  void
+  SurfaceTensionOperator<dim, Number>::compute_areas(const VectorType &u) const
+  {
+    run(u, ConstantSurfaceTension<Number>{Number(0.)}, nullptr);
+  }
+
+
+  template <int dim, typename Number>
+  void
+  SurfaceTensionOperator<dim, Number>::update_states(
+    const Kokkos::View<SurfactantState<Number> *, DeviceSpace> &states,
+    const WiechertSurfactant<Number>                           &model,
+    const Number                                                dt,
+    const bool                                                  equilibrating) const
+  {
+    AssertDimension(states.extent(0), n_faces());
+    const auto areas = face_areas;
+    Kokkos::parallel_for(
+      "SurfaceTensionOperator::update_states",
+      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_faces()),
+      KOKKOS_LAMBDA(const int f) {
+        states(f) = equilibrating ? SurfactantState<Number>{Number(1.), areas(f)} :
+                                    model.next_state(states(f), areas(f), dt);
+      });
+    Kokkos::fence();
+  }
+
+
+
+  template <int dim, typename Number>
+  double
+  SurfaceTensionOperator<dim, Number>::total_area() const
+  {
+    const auto areas = face_areas;
+    double     area  = 0.;
+    Kokkos::parallel_reduce(
+      "SurfaceTensionOperator::total_area",
+      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_faces()),
+      KOKKOS_LAMBDA(const int f, double &sum) { sum += areas(f); },
+      area);
+    return Utilities::MPI::sum(area, partitioner->get_mpi_communicator());
+  }
+
+
+
+  template <int dim, typename Number>
+  typename SurfaceTensionOperator<dim, Number>::Summary
+  SurfaceTensionOperator<dim, Number>::summary(
+    const Kokkos::View<SurfactantState<Number> *, DeviceSpace> &states,
+    const WiechertSurfactant<Number>                           &model) const
+  {
+    AssertDimension(states.extent(0), n_faces());
+    using Policy = Kokkos::RangePolicy<DeviceSpace::execution_space>;
+    double area = 0., c_min = 0., c_max = 0., g_min = 0., g_max = 0.;
+    Kokkos::parallel_reduce(
+      "SurfaceTensionOperator::summary area",
+      Policy(0, n_faces()),
+      KOKKOS_LAMBDA(const int f, double &sum) { sum += states(f).area; },
+      area);
+    Kokkos::parallel_reduce(
+      "SurfaceTensionOperator::summary Gamma min",
+      Policy(0, n_faces()),
+      KOKKOS_LAMBDA(const int f, double &m) {
+        m = Kokkos::min(m, double(states(f).concentration));
+      },
+      Kokkos::Min<double>(c_min));
+    Kokkos::parallel_reduce(
+      "SurfaceTensionOperator::summary Gamma max",
+      Policy(0, n_faces()),
+      KOKKOS_LAMBDA(const int f, double &m) {
+        m = Kokkos::max(m, double(states(f).concentration));
+      },
+      Kokkos::Max<double>(c_max));
+    Kokkos::parallel_reduce(
+      "SurfaceTensionOperator::summary gamma min",
+      Policy(0, n_faces()),
+      KOKKOS_LAMBDA(const int f, double &m) {
+        m = Kokkos::min(m, double(model.surface_tension(states(f).concentration)));
+      },
+      Kokkos::Min<double>(g_min));
+    Kokkos::parallel_reduce(
+      "SurfaceTensionOperator::summary gamma max",
+      Policy(0, n_faces()),
+      KOKKOS_LAMBDA(const int f, double &m) {
+        m = Kokkos::max(m, double(model.surface_tension(states(f).concentration)));
+      },
+      Kokkos::Max<double>(g_max));
+
+    const MPI_Comm comm = partitioner->get_mpi_communicator();
+    return {Utilities::MPI::sum(area, comm),
+            Utilities::MPI::min(c_min, comm),
+            Utilities::MPI::max(c_max, comm),
+            Utilities::MPI::min(g_min, comm),
+            Utilities::MPI::max(g_max, comm)};
+  }
+} // namespace Portable
+
+DEAL_II_NAMESPACE_CLOSE
+
+#endif

@@ -1,0 +1,29 @@
+
+DEAL:0::dim = 2, degree = 1
+DEAL:0::surfactant faces: 4
+DEAL:0::constant gamma: areas OK, residual OK, tangent OK
+DEAL:0::faces in regime 1, 2, 3: 1 3 0
+DEAL:0::Wiechert: areas OK, residual OK, tangent OK
+DEAL:0::history update: OK, summary area OK
+DEAL:0::pinned history: OK
+DEAL:0::dim = 2, degree = 2
+DEAL:0::surfactant faces: 4
+DEAL:0::constant gamma: areas OK, residual OK, tangent OK
+DEAL:0::faces in regime 1, 2, 3: 1 3 0
+DEAL:0::Wiechert: areas OK, residual OK, tangent OK
+DEAL:0::history update: OK, summary area OK
+DEAL:0::pinned history: OK
+DEAL:0::dim = 3, degree = 1
+DEAL:0::surfactant faces: 8
+DEAL:0::constant gamma: areas OK, residual OK, tangent OK
+DEAL:0::faces in regime 1, 2, 3: 4 2 2
+DEAL:0::Wiechert: areas OK, residual OK, tangent OK
+DEAL:0::history update: OK, summary area OK
+DEAL:0::pinned history: OK
+DEAL:0::dim = 3, degree = 2
+DEAL:0::surfactant faces: 8
+DEAL:0::constant gamma: areas OK, residual OK, tangent OK
+DEAL:0::faces in regime 1, 2, 3: 4 2 2
+DEAL:0::Wiechert: areas OK, residual OK, tangent OK
+DEAL:0::history update: OK, summary area OK
+DEAL:0::pinned history: OK
