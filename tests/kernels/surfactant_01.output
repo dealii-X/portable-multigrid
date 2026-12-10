@@ -1,0 +1,18 @@
+
+DEAL::dim = 2
+DEAL::area ratio vs Nanson: OK
+DEAL::derivative vs ||n*|| (I - n x n) F^-T: OK
+DEAL::derivative vs differences: OK
+DEAL::second derivative vs differences: OK
+DEAL::dim = 3
+DEAL::area ratio vs Nanson: OK
+DEAL::derivative vs ||n*|| (I - n x n) F^-T: OK
+DEAL::derivative vs differences: OK
+DEAL::second derivative vs differences: OK
+DEAL::continuous isotherm: OK
+DEAL::Langmuir: Gamma = 0.291667, gamma = 56.0000, d gamma/dS = 2.50000 OK
+DEAL::Langmuir, compression across 1: Gamma = 1.07292, gamma = 20.5417, d gamma/dS = 24.7396 OK
+DEAL::insoluble, expansion across 1: Gamma = 0.875000, gamma = 28.0000, d gamma/dS = 35.0000 OK
+DEAL::insoluble: Gamma = 1.36364, gamma = 14.7273, d gamma/dS = 24.7934 OK
+DEAL::from Gamma_max, expansion: Gamma = 1.81818, gamma = 5.63636, d gamma/dS = 33.0579 OK
+DEAL::insoluble, clamped at Gamma_max: Gamma = 2.00000, gamma = 2.00000, d gamma/dS = 0.00000 OK
