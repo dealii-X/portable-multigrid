@@ -8,7 +8,8 @@
 // near null space = rigid body modes of the reference configuration. Needs a
 // deal.II with Trilinos Tpetra + MueLu. The matrix and MueLu are in AMGNumber
 // (CMake: NEWTON_ELASTICITY_AMG_NUMBER, float needs Tpetra with float), the
-// level vectors in Number (converted at the interface).
+// level vectors in Number (converted at the interface), Material the double
+// material of the assembly, which is done in double.
 
 #include <deal.II/base/config.h>
 
@@ -282,10 +283,12 @@ TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
   // 1. u with ghost values on the host
   LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
   rw.import_elements(u, VectorOperation::insert);
-  LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> u_host(locally_owned_dofs,
+  // in double, as the material, whatever the number type of the level
+  LinearAlgebra::distributed::Vector<double, MemorySpace::Host> u_host(locally_owned_dofs,
                                                                        locally_relevant_dofs,
                                                                        comm);
-  u_host.import_elements(rw, VectorOperation::insert);
+  for (const auto i : locally_owned_dofs)
+    u_host(i) = rw(i);
   u_host.update_ghost_values();
 
   // 2. K_ij = (grad phi_i, dP(grad u; grad phi_j))
@@ -296,8 +299,8 @@ TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
   const unsigned int                   n = fe.n_dofs_per_cell();
   FullMatrix<AMGNumber>                cell_matrix(n, n);
   std::vector<types::global_dof_index> dof_indices(n);
-  std::vector<Tensor<2, dim, Number>>  grad_u(quadrature.size());
-  std::vector<Tensor<2, dim, Number>>  grad_phi(n);
+  std::vector<Tensor<2, dim, double>>  grad_u(quadrature.size());
+  std::vector<Tensor<2, dim, double>>  grad_phi(n);
 
   matrix = 0.;
   for (const auto &cell : dof_handler.active_cell_iterators())
@@ -312,7 +315,7 @@ TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
               grad_phi[i] = fe_values[displacement].gradient(i, q);
             for (unsigned int j = 0; j < n; ++j)
               {
-                const Tensor<2, dim, Number> dP =
+                const Tensor<2, dim, double> dP =
                   material.linearized_stress(grad_u[q], grad_phi[j]) * fe_values.JxW(q);
                 for (unsigned int i = 0; i < n; ++i)
                   cell_matrix(i, j) += static_cast<AMGNumber>(scalar_product(grad_phi[i], dP));
