@@ -53,7 +53,9 @@
 // --macroscopic prints after each load step the macroscopic first
 // Piola-Kirchhoff stress (the integral over the solid divided by the volume
 // of the bounding box) and the reference and current solid volume, the
-// macroscopic quantities of ExaDG's alveolar_hex application.
+// macroscopic quantities of ExaDG's alveolar_hex application; with
+// --surface-tension P includes int_Gamma P_gamma dA, and the line adds the
+// reference and current alveolar area and the mean surface tension.
 //
 // --pmg preconditions CG by polynomial multigrid (tangent_pmg.h): degrees
 // p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 5), CG to
@@ -621,7 +623,15 @@ run(const Options &options, const Material &material, const std::string &materia
   const auto print_macroscopic = [&](const double load)
   {
     // P (row-major), reference volume, current volume
-    const auto sums = op.integrate_stress(u);
+    auto sums = op.integrate_stress(u);
+    // + int gamma d||n*||/dF dS0 at the last residual, the converged u
+    std::array<double, dim * dim + 2> surface_sums{};
+    if (surface)
+      {
+        surface_sums = surface->integrate_stress();
+        for (unsigned int i = 0; i < dim * dim; ++i)
+          sums[i] += surface_sums[i];
+      }
 
     double box_volume = 1.;
     for (unsigned int d = 0; d < dim; ++d)
@@ -631,8 +641,11 @@ run(const Options &options, const Material &material, const std::string &materia
     pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " P";
     for (unsigned int i = 0; i < dim * dim; ++i)
       pcout << " " << sums[i] / box_volume;
-    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1]
-          << std::defaultfloat << std::setprecision(precision) << std::endl;
+    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1];
+    if (surface)
+      pcout << " alveolar area " << reference_area << " -> " << surface_sums[dim * dim + 1]
+            << " mean gamma " << surface_sums[dim * dim] / surface_sums[dim * dim + 1];
+    pcout << std::defaultfloat << std::setprecision(precision) << std::endl;
   };
 
   // load factors 1/n, ..., 1; --first-step=f < 1 puts f/n in front (as the

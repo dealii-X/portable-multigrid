@@ -16,6 +16,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -100,9 +101,11 @@ namespace Portable
                              [&](const unsigned int i) { values(i) = src[dof_indices(face, i)]; });
       }
 
-      // Grad u = (grad_xi u) J^-1 at face point q
+      // Grad u = (grad_xi u) J^-1 at face point q, values(c n_base + b) the
+      // cell DoFs of the face's cell
+      template <typename Values>
       KOKKOS_FUNCTION Tensor<2, dim, Number>
-      gradient(const ScratchView &values, const unsigned int face, const unsigned int q) const
+      gradient(const Values &values, const unsigned int face, const unsigned int q) const
       {
         const unsigned int face_no           = face_numbers(face);
         Number             grad_xi[dim][dim] = {};
@@ -340,6 +343,71 @@ namespace Portable
         this->integrate(team, face, tensors, dst);
       }
     };
+
+
+    // the cell DoFs of a face read from the vector
+    template <typename Number>
+    struct GlobalValues
+    {
+      Kokkos::View<const unsigned int **, MemorySpace::Default::kokkos_space> dof_indices;
+      const Number                                                           *src;
+      unsigned int                                                            face;
+
+      KOKKOS_FUNCTION Number
+      operator()(const unsigned int i) const
+      {
+        return src[dof_indices(face, i)];
+      }
+    };
+
+
+
+    // over the face points (face n_q + q) of the linearization u with gamma
+    // of the last residual: sum gamma (d||n*||/dF)_ij dS0 (row-major), then
+    // sum gamma ||n*|| dS0 and sum ||n*|| dS0
+    template <int dim, typename Number>
+    struct SurfaceTensionStressKernel : SurfaceTensionKernelBase<dim, Number>
+    {
+      using value_type = double[];
+      using size_type  = typename Kokkos::View<double *>::size_type;
+
+      Kokkos::View<const Number *[2], typename SurfaceTensionKernelBase<dim, Number>::DeviceSpace>
+                    tension_values;
+      const Number *linearization;
+      unsigned int  value_count = dim * dim + 2;
+
+      KOKKOS_FUNCTION void
+      operator()(const unsigned int i, value_type sums) const
+      {
+        const unsigned int           face = i / this->n_q, q = i % this->n_q;
+        const GlobalValues<Number>   u{this->dof_indices, linearization, face};
+        const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
+        const Tensor<1, dim, Number> N      = this->reference_normal(face, q);
+        const Tensor<2, dim, Number> P      = area_ratio_derivative(grad_u, N);
+        const double                 dS0    = this->JxW(face, q);
+        const double                 gamma  = tension_values(face, 0);
+        for (unsigned int c = 0; c < dim; ++c)
+          for (unsigned int d = 0; d < dim; ++d)
+            sums[c * dim + d] += gamma * P[c][d] * dS0;
+        const double ratio = area_ratio(grad_u, N);
+        sums[dim * dim] += gamma * ratio * dS0;
+        sums[dim * dim + 1] += ratio * dS0;
+      }
+
+      KOKKOS_FUNCTION void
+      init(value_type sums) const
+      {
+        for (unsigned int i = 0; i < value_count; ++i)
+          sums[i] = 0.;
+      }
+
+      KOKKOS_FUNCTION void
+      join(value_type dst, const value_type src) const
+      {
+        for (unsigned int i = 0; i < value_count; ++i)
+          dst[i] += src[i];
+      }
+    };
   } // namespace internal
 
 
@@ -377,6 +445,13 @@ namespace Portable
     // dgamma/dS of its tension
     void
     vmult_add(VectorType &dst, const VectorType &src) const;
+
+    // at the last add_residual(), over all faces of all ranks: the surface
+    // stress int gamma d||n*||/dF dS0 (row-major), int gamma da and the
+    // current area int da (ExaDG's int_Gamma P_gamma dA of the macroscopic
+    // stress and its mean surface tension)
+    std::array<double, dim * dim + 2>
+    integrate_stress() const;
 
     // S_face of the last add_residual() or compute_areas()
     const Kokkos::View<Number *, DeviceSpace> &
@@ -656,6 +731,35 @@ namespace Portable
     src_local.zero_out_ghost_values();
     r_local.compress(VectorOperation::add);
     dst.add(1., r_local);
+  }
+
+
+
+  template <int dim, typename Number>
+  std::array<double, dim * dim + 2>
+  SurfaceTensionOperator<dim, Number>::integrate_stress() const
+  {
+    Assert(linearized,
+           ExcMessage("SurfaceTensionOperator::integrate_stress() needs add_residual()"));
+    std::array<double, dim * dim + 2> sums{};
+    if (n_faces() > 0)
+      {
+        internal::SurfaceTensionStressKernel<dim, Number> kernel;
+        set_base(kernel);
+        kernel.tension_values = tension_values;
+        kernel.linearization  = u_local.get_values();
+        Kokkos::View<double *, Kokkos::HostSpace, Kokkos::MemoryUnmanaged> result(sums.data(),
+                                                                                  sums.size());
+        Kokkos::parallel_reduce("SurfaceTensionOperator::integrate_stress",
+                                Kokkos::RangePolicy<DeviceSpace::execution_space>(0,
+                                                                                  n_faces() * n_q),
+                                kernel,
+                                result);
+      }
+    Utilities::MPI::sum(ArrayView<const double>(sums.data(), sums.size()),
+                        partitioner->get_mpi_communicator(),
+                        ArrayView<double>(sums.data(), sums.size()));
+    return sums;
   }
 
 

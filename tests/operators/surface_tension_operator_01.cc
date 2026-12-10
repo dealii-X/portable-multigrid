@@ -8,6 +8,9 @@
 //   faces into different regimes
 // - the tangent vmult_add() against central differences of the residual in
 //   a random direction (the residual itself checked against the host above)
+// - integrate_stress(): sum_f gamma_f int ||n*|| (I - n (x) n) F^-T dS0 with
+//   n* = det(F) F^-T N from FEFaceValues on the reference mesh, int gamma da
+//   and int da
 
 #include <deal.II/base/function.h>
 #include <deal.II/base/quadrature_lib.h>
@@ -243,11 +246,60 @@ test()
     tangent.add(-1., plus);
     const double tangent_error = tangent.l2_norm() / plus.l2_norm();
 
+    // surface stress at u (the linearization of the last add_residual())
+    const auto     sums = op.integrate_stress();
+    Tensor<2, dim> stress_reference;
+    double         gamma_area_reference = 0., area_reference = 0.;
+    {
+      const FEValuesExtractors::Vector displacement(0);
+      FEFaceValues<dim>                fe_face_values(mapping,
+                                       fe,
+                                       QGauss<dim - 1>(n_q_points_1d),
+                                       update_gradients | update_normal_vectors |
+                                         update_JxW_values);
+      std::vector<Tensor<2, dim>>      grads(fe_face_values.n_quadrature_points);
+      for (unsigned int i = 0; i < faces.size(); ++i)
+        {
+          fe_face_values.reinit(faces[i].first, faces[i].second);
+          fe_face_values[displacement].get_function_gradients(u, grads);
+          for (unsigned int q = 0; q < grads.size(); ++q)
+            {
+              Tensor<2, dim> F = grads[q];
+              for (unsigned int d = 0; d < dim; ++d)
+                F[d][d] += 1.;
+              const Tensor<2, dim> F_inv_T = transpose(invert(F));
+              const Tensor<1, dim> n_star =
+                determinant(F) * F_inv_T * fe_face_values.normal_vector(q);
+              const Tensor<1, dim> n = n_star / n_star.norm();
+              const double         a = n_star.norm() * fe_face_values.JxW(q);
+              stress_reference += gamma[i] * fe_face_values.JxW(q) * n_star.norm() *
+                                  (unit_symmetric_tensor<dim>() - outer_product(n, n)) * F_inv_T;
+              gamma_area_reference += gamma[i] * a;
+              area_reference += a;
+            }
+        }
+      stress_reference     = Utilities::MPI::sum(stress_reference, comm);
+      gamma_area_reference = Utilities::MPI::sum(gamma_area_reference, comm);
+      area_reference       = Utilities::MPI::sum(area_reference, comm);
+    }
+    double stress_error = 0.;
+    for (unsigned int c = 0; c < dim; ++c)
+      for (unsigned int d = 0; d < dim; ++d)
+        stress_error =
+          std::max(stress_error,
+                   std::abs(sums[c * dim + d] - stress_reference[c][d]) / stress_reference.norm());
+    stress_error =
+      std::max({stress_error,
+                std::abs(sums[dim * dim] - gamma_area_reference) / gamma_area_reference,
+                std::abs(sums[dim * dim + 1] - area_reference) / area_reference});
+
     deallog << name << ": areas "
             << (area_error < 1e-12 ? "OK" : "FAILED " + std::to_string(area_error)) << ", residual "
             << (residual_error < 1e-8 ? "OK" : "FAILED " + std::to_string(residual_error))
             << ", tangent "
             << (tangent_error < 1e-7 ? "OK" : "FAILED " + std::to_string(tangent_error))
+            << ", stress "
+            << (stress_error < 1e-12 ? "OK" : "FAILED " + std::to_string(stress_error))
             << std::endl;
   };
 
