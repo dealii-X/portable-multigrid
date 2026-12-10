@@ -31,46 +31,6 @@ DEAL_II_NAMESPACE_OPEN
 
 namespace Portable
 {
-  // Same as LocalLaplaceOperatorStep64 (portable_local_laplace_operator.h),
-  // but built on Copy::Portable::MatrixFree/FEEvaluation instead of real
-  // deal.II's own -- exercises the local matrix_free_dealii port, in
-  // particular FEEvaluationImpl's evaluate()/integrate() now reading shape
-  // data from SharedData's shared-memory-staged copies rather than
-  // precomputed_data (global memory).
-  template <int dim, int fe_degree_, int n_q_points_1d_, typename number>
-  class LocalLaplaceOperatorNew
-  {
-  public:
-    static constexpr unsigned int n_local_dofs  = Utilities::pow(fe_degree_ + 1, dim);
-    static constexpr unsigned int n_q_points    = Utilities::pow(n_q_points_1d_, dim);
-    static constexpr unsigned int n_q_points_1d = n_q_points_1d_;
-    static constexpr unsigned int fe_degree = fe_degree_;
-
-    LocalLaplaceOperatorNew() = default;
-
-    DEAL_II_HOST_DEVICE void
-    operator()(const typename Copy::Portable::MatrixFree<dim, number>::Data *data,
-               const Copy::Portable::DeviceVector<number>                   &src,
-               Copy::Portable::DeviceVector<number>                         &dst) const
-    {
-      Copy::Portable::FEEvaluation<dim, fe_degree, n_q_points_1d, 1, number> fe_eval(
-        data, data->cell_index);
-
-      fe_eval.read_dof_values(src);
-      fe_eval.evaluate(EvaluationFlags::gradients);
-
-      data->for_each_quad_point(
-        [&](const int q_point)
-          { fe_eval.submit_gradient(fe_eval.get_gradient(q_point), q_point); });
-
-      fe_eval.integrate(EvaluationFlags::gradients);
-
-      fe_eval.distribute_local_to_global(dst);
-    }
-  };
-
-
-
   // (grad v, grad u) with the batched FEEvaluation of
   // matrix_free_dealii/portable_batched_fe_evaluation.h, a batch of cells per
   // team; fused: the quadrature step inside evaluate_and_apply(). Needs
@@ -236,11 +196,6 @@ namespace Portable
       LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
       const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const;
 
-    void
-    vmult_dealii_new(
-      LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
-      const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const;
-
     // the batched FEEvaluation copied from deal.II
     // (LocalLaplaceOperatorBatchedCopy), without and with evaluate_and_apply();
     // need PrecomputedData::first_cell in deal.II
@@ -276,18 +231,6 @@ namespace Portable
     initialize_dof_vector(
       LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &vec) const override;
 
-    // vmult_dealii_new() needs both its src and dst vectors initialized
-    // against matrix_free_new specifically: Copy::Portable::MatrixFree::
-    // distributed_cell_loop() picks its dof_handler_index by comparing
-    // dst.get_partitioner().get() against each registered DoFHandler's own
-    // partitioner pointer by identity, so a vector initialized against the
-    // real (separate) matrix_free -- as initialize_dof_vector() above does
-    // -- never matches, regardless of whether the underlying dof layout is
-    // equivalent.
-    void
-    initialize_dof_vector_new(
-      LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &vec) const;
-
     void
     compute_diagonal() override;
 
@@ -312,12 +255,6 @@ namespace Portable
 
     const MatrixFree<dim, number> &
     get_matrix_free() const;
-
-    // matrix_free_new's own accessor -- see initialize_dof_vector_new()'s
-    // comment for why vmult_dealii_new()'s vectors need matrix_free_new
-    // specifically, not the real matrix_free above.
-    const Copy::Portable::MatrixFree<dim, number> &
-    get_matrix_free_new() const;
 
     const std::shared_ptr<const Utilities::MPI::Partitioner> &
     get_vector_partitioner() const override;
@@ -376,10 +313,6 @@ namespace Portable
     // matrix_free's colored graph without the FilteredIterator wrapper
     typename OperatorInfoBase<dim>::ColoredGraph colored_graph;
 
-    // Local matrix_free_dealii port of the above, filled identically -- see
-    // vmult_dealii_new()/LocalLaplaceOperatorNew.
-    Copy::Portable::MatrixFree<dim, number> matrix_free_new;
-
     ObserverPointer<const AffineConstraints<number>> constraints;
 
     static const unsigned int n_q_points = Utilities::pow(fe_degree + 1, dim);
@@ -419,12 +352,6 @@ namespace Portable
     matrix_free.reinit(mapping, dof_handler, constraints, quadrature_1d, additional_data);
     colored_graph = make_colored_graph<dim>(matrix_free.get_colored_graph());
 
-    typename Copy::Portable::MatrixFree<dim, number>::AdditionalData additional_data_new;
-    additional_data_new.mapping_update_flags =
-      update_gradients | update_JxW_values | update_quadrature_points;
-    additional_data_new.overlap_communication_computation = overlap_communication_computation;
-    matrix_free_new.reinit(mapping, dof_handler, constraints, quadrature_1d, additional_data_new);
-
     setup_dof_indices_per_color();
 
     compute_G_tensors();
@@ -454,21 +381,6 @@ namespace Portable
     matrix_free.cell_loop(cell_operator, src, dst);
 
     matrix_free.copy_constrained_values(src, dst);
-  }
-
-  template <int dim, int fe_degree, typename number>
-  void
-  LaplaceOperator<dim, fe_degree, number>::vmult_dealii_new(
-    LinearAlgebra::distributed::Vector<number, MemorySpace::Default>       &dst,
-    const LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &src) const
-  {
-    dst = 0.;
-
-    LocalLaplaceOperatorNew<dim, fe_degree, fe_degree + 1, number> cell_operator;
-
-    matrix_free_new.cell_loop(cell_operator, src, dst);
-
-    matrix_free_new.copy_constrained_values(src, dst);
   }
 
   template <int dim, int fe_degree, typename number>
@@ -1352,14 +1264,6 @@ namespace Portable
   }
 
   template <int dim, int fe_degree, typename number>
-  void
-  LaplaceOperator<dim, fe_degree, number>::initialize_dof_vector_new(
-    LinearAlgebra::distributed::Vector<number, MemorySpace::Default> &vec) const
-  {
-    matrix_free_new.initialize_dof_vector(vec);
-  }
-
-  template <int dim, int fe_degree, typename number>
   const MatrixFree<dim, number> &
   LaplaceOperator<dim, fe_degree, number>::get_matrix_free() const
   {
@@ -1385,13 +1289,6 @@ namespace Portable
   LaplaceOperator<dim, fe_degree, number>::use_overlap_communication_computation() const
   {
     return matrix_free.use_overlap_communication_computation();
-  }
-
-  template <int dim, int fe_degree, typename number>
-  const Copy::Portable::MatrixFree<dim, number> &
-  LaplaceOperator<dim, fe_degree, number>::get_matrix_free_new() const
-  {
-    return matrix_free_new;
   }
 
   template <int dim, int fe_degree, typename number>
