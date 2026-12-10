@@ -11,6 +11,8 @@
 // - integrate_stress(): sum_f gamma_f int ||n*|| (I - n (x) n) F^-T dS0 with
 //   n* = det(F) F^-T N from FEFaceValues on the reference mesh, int gamma da
 //   and int da
+// - add_normal_load(): scale int N . v dS0 from FEFaceValues on the reference
+//   mesh
 
 #include <deal.II/base/function.h>
 #include <deal.II/base/quadrature_lib.h>
@@ -319,6 +321,46 @@ test()
           << Utilities::MPI::sum(n_regime[1], comm) << " " << Utilities::MPI::sum(n_regime[2], comm)
           << std::endl;
   check("Wiechert", gamma, Portable::WiechertSurfaceTension<double>{model, states_device, dt});
+
+  // normal load
+  {
+    const double scale = 2.5;
+    VectorType   load(owned, comm);
+    op.add_normal_load(load, scale);
+
+    HostVector        reference(owned, DoFTools::extract_locally_active_dofs(dof_handler), comm);
+    FEFaceValues<dim> fe_face_values(mapping,
+                                     fe,
+                                     QGauss<dim - 1>(n_q_points_1d),
+                                     update_values | update_normal_vectors | update_JxW_values);
+    std::vector<types::global_dof_index> cell_dofs(fe.n_dofs_per_cell());
+    for (const auto &[cell, f] : faces)
+      {
+        fe_face_values.reinit(cell, f);
+        cell->get_dof_indices(cell_dofs);
+        for (unsigned int i = 0; i < cell_dofs.size(); ++i)
+          {
+            const unsigned int c     = fe.system_to_component_index(i).first;
+            double             value = 0.;
+            for (unsigned int q = 0; q < fe_face_values.n_quadrature_points; ++q)
+              value += fe_face_values.normal_vector(q)[c] *
+                       fe_face_values.shape_value_component(i, q, c) * fe_face_values.JxW(q);
+            reference(cell_dofs[i]) += scale * value;
+          }
+      }
+    reference.compress(VectorOperation::add);
+
+    HostVector difference(owned, comm);
+    {
+      LinearAlgebra::ReadWriteVector<double> rw(owned);
+      rw.import_elements(load, VectorOperation::insert);
+      difference.import_elements(rw, VectorOperation::insert);
+    }
+    difference.add(-1., reference);
+    const double error = difference.l2_norm() / reference.l2_norm();
+    deallog << "normal load: " << (error < 1e-13 ? "OK" : "FAILED " + std::to_string(error))
+            << std::endl;
+  }
 
   // the history after the step, from the areas of the last residual: the
   // update of the note (written out in tests/kernels/surfactant_01) and pinned

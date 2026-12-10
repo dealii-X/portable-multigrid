@@ -408,6 +408,38 @@ namespace Portable
           dst[i] += src[i];
       }
     };
+
+
+    // dst += scale int N . v dS0: one team per face, the sum over the face
+    // points per cell DoF
+    template <int dim, typename Number>
+    struct NormalLoadKernel : SurfaceTensionKernelBase<dim, Number>
+    {
+      using Base = SurfaceTensionKernelBase<dim, Number>;
+      using typename Base::DeviceSpace;
+      using typename Base::ExecutionSpace;
+      using typename Base::TeamHandle;
+
+      Kokkos::View<const Number ***, DeviceSpace> shape_values; // [face_no][q][b]
+      Number                                     *dst;
+      Number                                      scale;
+
+      KOKKOS_FUNCTION void
+      operator()(const TeamHandle &team) const
+      {
+        const unsigned int face = team.league_rank(), face_no = this->face_numbers(face);
+        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, dim * this->n_base),
+                             [&](const unsigned int i)
+                             {
+                               const unsigned int c = i / this->n_base, b = i % this->n_base;
+                               Number             value = 0.;
+                               for (unsigned int q = 0; q < this->n_q; ++q)
+                                 value += this->normal(face, q, c) * shape_values(face_no, q, b) *
+                                          this->JxW(face, q);
+                               Kokkos::atomic_add(&dst[this->dof_indices(face, i)], scale * value);
+                             });
+      }
+    };
   } // namespace internal
 
 
@@ -445,6 +477,11 @@ namespace Portable
     // dgamma/dS of its tension
     void
     vmult_add(VectorType &dst, const VectorType &src) const;
+
+    // dst += scale int N . v dS0 with the reference normal N: the dead load
+    // t_0 = -p N of a pressure p is add_normal_load(dst, p) in the residual
+    void
+    add_normal_load(VectorType &dst, const Number scale) const;
 
     // at the last add_residual(), over all faces of all ranks: the surface
     // stress int gamma d||n*||/dF dS0 (row-major), int gamma da and the
@@ -519,6 +556,7 @@ namespace Portable
     Kokkos::View<Number ***, DeviceSpace>      normal;
     Kokkos::View<Number **, DeviceSpace>       JxW;
     Kokkos::View<Number ****, DeviceSpace>     shape_gradients;
+    Kokkos::View<Number ***, DeviceSpace>      shape_values;
 
     mutable Kokkos::View<Number *, DeviceSpace>    face_areas;
     mutable Kokkos::View<Number *[2], DeviceSpace> tension_values;
@@ -577,6 +615,17 @@ namespace Portable
               shape_host(f, q, b, d) = g[d];
           }
     Kokkos::deep_copy(shape_gradients, shape_host);
+
+    shape_values     = Kokkos::View<Number ***, DeviceSpace>("surface tension shape values",
+                                                         n_faces_per_cell,
+                                                         n_q,
+                                                         n_base);
+    auto values_host = Kokkos::create_mirror_view(shape_values);
+    for (unsigned int f = 0; f < n_faces_per_cell; ++f)
+      for (unsigned int q = 0; q < n_q; ++q)
+        for (unsigned int b = 0; b < n_base; ++b)
+          values_host(f, q, b) = base.shape_value(b, face_points[f].point(q));
+    Kokkos::deep_copy(shape_values, values_host);
 
     // the faces: cell DoFs as [component][base index], geometry from the
     // Jacobian J at the face points: N = J^-T N_ref / |J^-T N_ref|,
@@ -729,6 +778,31 @@ namespace Portable
       }
 
     src_local.zero_out_ghost_values();
+    r_local.compress(VectorOperation::add);
+    dst.add(1., r_local);
+  }
+
+
+
+  template <int dim, typename Number>
+  void
+  SurfaceTensionOperator<dim, Number>::add_normal_load(VectorType &dst, const Number scale) const
+  {
+    r_local = 0.;
+    if (n_faces() > 0)
+      {
+        using Kernel = internal::NormalLoadKernel<dim, Number>;
+        Kernel kernel;
+        set_base(kernel);
+        kernel.shape_values = shape_values;
+        kernel.dst          = r_local.get_values();
+        kernel.scale        = scale;
+        Kokkos::parallel_for("SurfaceTensionOperator::add_normal_load",
+                             Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>(n_faces(),
+                                                                                 Kokkos::AUTO),
+                             kernel);
+        Kokkos::fence();
+      }
     r_local.compress(VectorOperation::add);
     dst.add(1., r_local);
   }
