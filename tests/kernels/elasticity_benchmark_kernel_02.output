@@ -1,0 +1,45 @@
+
+DEAL::double, fast, degree = 1, n_q_points_1d = 3, teams = 1
+DEAL::OK
+DEAL::double, fast, degree = 2, n_q_points_1d = 4, teams = 1
+DEAL::OK
+DEAL::double, fast, degree = 3, n_q_points_1d = 5, teams = 1
+DEAL::OK
+DEAL::double, fast, degree = 2, n_q_points_1d = 3, teams = 1
+DEAL::OK
+DEAL::double, fast, degree = 1, n_q_points_1d = 4, teams = 1
+DEAL::OK
+DEAL::double, fast, degree = 2, n_q_points_1d = 5, teams = 1
+DEAL::OK
+DEAL::double, compact, degree = 2, n_q_points_1d = 4, teams = 1
+DEAL::OK
+DEAL::double, compact, degree = 2, n_q_points_1d = 5, teams = 1
+DEAL::OK
+DEAL::double, compact, degree = 3, n_q_points_1d = 4, teams = 1
+DEAL::OK
+DEAL::float, fast, degree = 2, n_q_points_1d = 4, teams = 1
+DEAL::OK
+DEAL::float, compact, degree = 2, n_q_points_1d = 4, teams = 1
+DEAL::OK
+DEAL::double, fast, degree = 1, n_q_points_1d = 3, teams = 2
+DEAL::OK
+DEAL::double, fast, degree = 2, n_q_points_1d = 4, teams = 2
+DEAL::OK
+DEAL::double, fast, degree = 3, n_q_points_1d = 5, teams = 2
+DEAL::OK
+DEAL::double, fast, degree = 2, n_q_points_1d = 3, teams = 2
+DEAL::OK
+DEAL::double, fast, degree = 1, n_q_points_1d = 4, teams = 2
+DEAL::OK
+DEAL::double, fast, degree = 2, n_q_points_1d = 5, teams = 2
+DEAL::OK
+DEAL::double, compact, degree = 2, n_q_points_1d = 4, teams = 2
+DEAL::OK
+DEAL::double, compact, degree = 2, n_q_points_1d = 5, teams = 2
+DEAL::OK
+DEAL::double, compact, degree = 3, n_q_points_1d = 4, teams = 2
+DEAL::OK
+DEAL::float, fast, degree = 2, n_q_points_1d = 4, teams = 2
+DEAL::OK
+DEAL::float, compact, degree = 2, n_q_points_1d = 4, teams = 2
+DEAL::OK
