@@ -134,6 +134,21 @@ if(TARGET performance_tests.elasticity_residual)
   elasticity_residual_instantiations(performance_tests.elasticity_residual)
 endif()
 
+# the same in float
+if(TARGET performance_tests.elasticity_residual_tet)
+  add_executable(performance_tests.elasticity_residual_tet_float
+    ${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual_tet/program.cc)
+  deal_ii_setup_target(performance_tests.elasticity_residual_tet_float)
+  set_target_properties(performance_tests.elasticity_residual_tet_float PROPERTIES
+    OUTPUT_NAME program_float
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/performance_tests/elasticity_residual_tet)
+  target_include_directories(performance_tests.elasticity_residual_tet_float PRIVATE
+    ${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual_tet
+    ${CMAKE_SOURCE_DIR}/include)
+  target_compile_definitions(performance_tests.elasticity_residual_tet_float PRIVATE
+    ELASTICITY_RESIDUAL_TET_NUMBER=float)
+endif()
+
 if(TARGET source.newton_elasticity)
   include(${CMAKE_SOURCE_DIR}/source/newton_elasticity/amg_number.cmake)
   newton_elasticity_amg_number(source.newton_elasticity)

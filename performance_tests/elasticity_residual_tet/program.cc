@@ -2,7 +2,8 @@
 // the kernel of kernels/elasticity_benchmark_kernel_tet.h and the materials
 // of kernels/portable_local_elasticity_operator.h: FE_SimplexP(degree) on a
 // cube of straight tetrahedra, element-local vectors (no gather/scatter),
-// u the interpolation of a smooth displacement. One rank.
+// u the interpolation of a smooth displacement. One rank. Number type
+// ELASTICITY_RESIDUAL_TET_NUMBER (default double; program_float: float).
 //
 //   ./program degree [n_elements (default 2^20)] [n_repetitions (default 10)]
 //             [material linear|svk|svk0|ogden|ogden0|ogden2|ogden3|ogden4|ogden5
@@ -82,7 +83,10 @@
 
 using namespace dealii;
 
-using Number = double;
+#ifndef ELASTICITY_RESIDUAL_TET_NUMBER
+#  define ELASTICITY_RESIDUAL_TET_NUMBER double
+#endif
+using Number = ELASTICITY_RESIDUAL_TET_NUMBER;
 
 using MaterialLinear = Portable::LinearElasticMaterial<3, Number>;
 using MaterialSvk    = Portable::SaintVenantKirchhoffMaterial<3, Number>;
@@ -340,7 +344,8 @@ run(const std::string &material_name, const std::size_t target_elements, const i
   const double bytes =
     (2. * n_element_dofs + static_cast<double>(Kernel::geometry_size()) * nelmt) * sizeof(Number);
 
-  std::cout << material_name << " degree=" << degree << " n_q_points=" << nq
+  std::cout << material_name << " number=" << (std::is_same_v<Number, float> ? "float" : "double")
+            << " degree=" << degree << " n_q_points=" << nq
             << " geometry=" << (affine ? "affine" : "points") << " layout="
             << (layout == Benchmark::TetLayout::benchmark ?
                   "benchmark" :
@@ -381,12 +386,15 @@ run(const std::string &material_name, const std::size_t target_elements, const i
       op.initialize_dof_vector(u);
       op.initialize_dof_vector(result);
       {
-        LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(u.get_partitioner());
+        // in double, then converted to Number
+        LinearAlgebra::distributed::Vector<double, MemorySpace::Host> host(u.get_partitioner());
         VectorTools::interpolate(MappingFE<dim>(FE_SimplexP<dim>{1}),
                                  dof_handler,
                                  DisplacementFunction(),
                                  host);
-        u.import_elements(host, VectorOperation::insert);
+        LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host_number;
+        host_number = host;
+        u.import_elements(host_number, VectorOperation::insert);
       }
       const double operator_setup_time = operator_timer.wall_time();
 
