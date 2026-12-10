@@ -27,6 +27,7 @@
 #include "base/portable_operator_info_base.h"
 #include "kernels/bk3_elasticity_kokkos_kernel.h"
 #include "kernels/elasticity_benchmark_kernel.h"
+#include "kernels/elasticity_benchmark_kernel_portable.h"
 #include "kernels/portable_elasticity_diagonal_kernel.h"
 #include "kernels/portable_local_elasticity_operator.h"
 #include "matrix_free_dealii/portable_batched_cell_loop.h"
@@ -198,6 +199,12 @@ namespace Portable
     void
     vmult_bk3(VectorType &dst, const VectorType &src) const;
 
+    // the portable successor of the benchmark kernel
+    // (kernels/elasticity_benchmark_kernel_portable.h: components swept
+    // together, its own batch size and persistent teams)
+    void
+    vmult_portable(VectorType &dst, const VectorType &src) const;
+
     // vmult_batched() with the stress computed inside evaluate_and_apply()
     void
     vmult_fused(VectorType &dst, const VectorType &src) const;
@@ -347,6 +354,9 @@ namespace Portable
     unsigned int
     cells_per_batch_bk3() const;
 
+    unsigned int
+    cells_per_batch_portable() const;
+
   private:
     using BatchedFEEvaluation =
       Copy::Portable::internal::batched::FEEvaluation<dim, fe_degree, n_q_points_1d, dim, number>;
@@ -427,9 +437,18 @@ namespace Portable
       Benchmark::LinearElasticityKernel<number, fe_degree + 1, n_q_points_1d, BenchmarkStress>;
     using BK3Kernel =
       BK3::Parallel::ElasticityKernel<number, fe_degree + 1, n_q_points_1d, BenchmarkStress>;
+    using PortableKernel = Benchmark::
+      PortableLinearElasticityKernel<number, fe_degree + 1, n_q_points_1d, BenchmarkStress>;
 
-    // the benchmark kernel or (bk3) its BK3-style counterpart
-    template <bool bk3>
+    enum class KernelKind
+    {
+      benchmark,
+      bk3,
+      portable
+    };
+
+    // the benchmark kernel, its BK3-style counterpart or its portable successor
+    template <KernelKind kind>
     void
     kernel_vmult(VectorType &dst, const VectorType &src) const;
 
@@ -450,6 +469,7 @@ namespace Portable
     // per color, for vmult_benchmark()
     std::vector<BenchmarkKernel>                                            benchmark_kernels;
     std::vector<BK3Kernel>                                                  bk3_kernels;
+    std::vector<PortableKernel>                                             portable_kernels;
     std::vector<Kokkos::View<number *, MemorySpace::Default::kokkos_space>> benchmark_geometry;
 
     // the linearization data of the last evaluate_residual_and_linearize*()
@@ -516,6 +536,8 @@ namespace Portable
               data.n_cells, requested_batch_size, basis, dbasis, benchmark_stress());
             bk3_kernels.emplace_back(
               data.n_cells, requested_batch_size, basis, dbasis, benchmark_stress());
+            // its own batch size; reads no geometry beyond data.n_cells
+            portable_kernels.emplace_back(data.n_cells, basis, dbasis, benchmark_stress());
             // both kernels read G of their padded last batch
             benchmark_geometry.push_back(internal::benchmark_geometry<dim, number, n_q_points_1d>(
               data,
@@ -837,7 +859,7 @@ namespace Portable
     VectorType       &dst,
     const VectorType &src) const
   {
-    kernel_vmult<false>(dst, src);
+    kernel_vmult<KernelKind::benchmark>(dst, src);
   }
 
 
@@ -848,13 +870,25 @@ namespace Portable
     VectorType       &dst,
     const VectorType &src) const
   {
-    kernel_vmult<true>(dst, src);
+    kernel_vmult<KernelKind::bk3>(dst, src);
   }
 
 
 
   template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
-  template <bool bk3>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::vmult_portable(
+    VectorType       &dst,
+    const VectorType &src) const
+  {
+    kernel_vmult<KernelKind::portable>(dst, src);
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  template <typename ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::KernelKind
+              kind>
   void
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::kernel_vmult(
     VectorType       &dst,
@@ -877,10 +911,14 @@ namespace Portable
                                                                             dst.get_values(),
                                                                             data.n_cells,
                                                                             data.use_coloring};
-        if constexpr (bk3)
+        if constexpr (kind == KernelKind::bk3)
           bk3_kernels[color].apply(benchmark_geometry[color],
                                    access,
                                    bk3_kernels[color].default_n_teams());
+        else if constexpr (kind == KernelKind::portable)
+          portable_kernels[color].apply(benchmark_geometry[color],
+                                        access,
+                                        portable_kernels[color].default_n_teams());
         else
           benchmark_kernels[color].apply(benchmark_geometry[color],
                                          access,
@@ -1523,6 +1561,16 @@ namespace Portable
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::cells_per_batch_bk3() const
   {
     return bk3_kernels.empty() ? 0 : bk3_kernels[0].elements_per_batch();
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  unsigned int
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::cells_per_batch_portable()
+    const
+  {
+    return portable_kernels.empty() ? 0 : portable_kernels[0].elements_per_batch();
   }
 
 } // namespace Portable

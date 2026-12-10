@@ -3,7 +3,7 @@
 // the global vectors, on the curved, sheared mesh of deformed_mesh_util.h
 // against the CPU FEValues reference, in 3d with fe_degree + 1 and
 // fe_degree + 2 (the benchmark's) quadrature points per direction; also the
-// BK3-style vmult_bk3().
+// BK3-style vmult_bk3() and the portable vmult_portable().
 
 #include <deal.II/base/function.h>
 
@@ -89,6 +89,11 @@ test()
   op.vmult_bk3(dst, src);
   Kokkos::fence();
   report("vmult_bk3", relative_l2_difference(dst, dst_ref), 1e-12);
+
+  // the portable successor
+  op.vmult_portable(dst, src);
+  Kokkos::fence();
+  report("vmult_portable", relative_l2_difference(dst, dst_ref), 1e-12);
 }
 
 

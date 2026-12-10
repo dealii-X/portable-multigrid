@@ -321,7 +321,8 @@ run(const double       target_n_dofs,
     {"vmult_batched", op.cells_per_batch_batched(), [&]() { op.vmult_batched(dst, src); }},
     {"vmult_fused", op.cells_per_batch_batched(), [&]() { op.vmult_fused(dst, src); }},
     {"vmult_benchmark", op.cells_per_batch_benchmark(), [&]() { op.vmult_benchmark(dst, src); }},
-    {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }}};
+    {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }},
+    {"vmult_portable", op.cells_per_batch_portable(), [&]() { op.vmult_portable(dst, src); }}};
   if constexpr (!linear)
     variants.insert(
       variants.end(),
