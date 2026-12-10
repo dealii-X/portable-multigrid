@@ -118,6 +118,14 @@ if(PORTABLE_MULTIGRID_BENCHMARKS)
   endforeach()
 endif()
 
+if(TARGET performance_tests.abstracted_batched_laplace)
+  include(${CMAKE_SOURCE_DIR}/performance_tests/abstracted_batched_laplace/instantiations.cmake)
+  # one translation unit per degree, compiled in parallel
+  abstracted_batched_laplace_sources(_abstracted_batched_laplace_src)
+  target_sources(performance_tests.abstracted_batched_laplace PRIVATE ${_abstracted_batched_laplace_src})
+  abstracted_batched_laplace_instantiations(performance_tests.abstracted_batched_laplace)
+endif()
+
 if(TARGET performance_tests.elasticity_residual)
   include(${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual/instantiations.cmake)
   # one translation unit per (material, degree), compiled in parallel
