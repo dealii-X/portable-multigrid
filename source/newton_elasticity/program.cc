@@ -18,7 +18,12 @@
 //             [--coarse=cg|amg-cg|amg] [--amg-every=K] [--coarse-tol=tol]
 //             [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]
 //             [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]
-//             [--macroscopic]
+//             [--macroscopic] [--surface-tension=none|constant|wiechert]
+//             [--surface-tension-value=gamma] [--surface-tension-id=id]
+//             [--surface-tension-tangent=consistent|dead]
+//             [--time-step=dt] [--equilibration-time=t] [--hold-steps=N]
+//             [--newton-max=N] [--pressure-baseline=p0]
+//             [--pressure-amplitude=p1] [--pressure-period=T]
 //
 // SVK: E = 1 (--youngs), nu = 0.3. Ogden (decoupled, Portable::OgdenMaterial) by default
 // the alveolar wall of Singh et al. (2024), Table 2, as in ExaDG's
@@ -49,7 +54,9 @@
 // --macroscopic prints after each load step the macroscopic first
 // Piola-Kirchhoff stress (the integral over the solid divided by the volume
 // of the bounding box) and the reference and current solid volume, the
-// macroscopic quantities of ExaDG's alveolar_hex application.
+// macroscopic quantities of ExaDG's alveolar_hex application; with
+// --surface-tension P includes int_Gamma P_gamma dA, and the line adds the
+// reference and current alveolar area and the mean surface tension.
 //
 // --pmg preconditions CG by polynomial multigrid (tangent_pmg.h): degrees
 // p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 5), CG to
@@ -83,6 +90,30 @@
 // --amg-param=name=value or --amg-param=sublist>name=value (repeatable) sets
 // a MueLu parameter after the driver's own, e.g.
 // --amg-param="smoother: params>chebyshev: degree=4".
+//
+// --surface-tension=constant|wiechert (default none) adds the surface tension
+// of the faces with boundary id --surface-tension-id (default 6, the alveolar
+// surface of a mesh file) to the residual and its derivative to the tangent
+// of CG (Portable::SurfaceTensionOperator); the preconditioner stays that of
+// the material. --surface-tension-tangent=dead leaves the tangent to the
+// material (a dead load, ExaDG's SurfaceTensionConsistentTangent = false;
+// Newton then fails for gamma above ~4 on the small alveolar mesh). It needs
+// --time-step=dt: load step k is at time k dt, and --hold-steps=N appends N
+// steps at lambda = 1. Until --equilibration-time (default 1) gamma ramps
+// linearly to 22 (wiechert) or --surface-tension-value (constant, default 22)
+// and the history of each face is pinned to {Gamma = 1, S}; from then on
+// wiechert takes gamma from the adsorption-limited model
+// (Portable::WiechertSurfactant) with the history of each face, updated
+// after each converged step, as SurfaceTension = Wiechert of ExaDG's
+// alveolar_hex (Inertia = false). Units g, s, mm: mesh in mm, gamma in
+// dyn/cm. --newton-max=N (default 30) limits the Newton iterations per step.
+//
+// --pressure-*: the alveolar air pressure on the same faces, a dead load
+// t_0 = -p N per reference area, with p ramped from 0 to p0 until the
+// equilibration time t_eq and p = p0 + p1 sin(2 pi (t - t_eq) / T) after it
+// (ExaDG's CyclicBaseline, CyclicAmplitude, CyclicPeriod, default 4). It
+// needs --surface-tension; --macroscopic then subtracts p V_air / V_box I,
+// V_air the reference air volume of the box.
 //
 // At the end the driver prints the wall time and the number of calls of the
 // parts of the solver on rank 0 (solver_timings.h).
@@ -141,6 +172,7 @@
 #include "mixed_precision.h"
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
+#include "operators/portable_surface_tension_operator.h"
 #include "tangent_pmg.h"
 
 using namespace dealii;
@@ -201,6 +233,21 @@ struct Options
   unsigned int   amg_eig_iterations   = 30;
   bool           macroscopic          = false;
   unsigned int   smoothing_degree     = 5;
+  unsigned int   newton_max           = 30;
+
+  // --surface-tension: none, constant or wiechert; time of load step k: k dt
+  std::string        surface_tension       = "none";
+  bool               surface_tangent       = true;
+  double             surface_tension_value = 22.;
+  types::boundary_id surface_tension_id    = 6;
+  double             time_step             = 0.;
+  double             equilibration_time    = 1.;
+  unsigned int       hold_steps            = 0;
+
+  // --pressure-*: alveolar pressure p0 + p1 sin(2 pi (t - t_eq) / T)
+  double pressure_baseline  = 0.;
+  double pressure_amplitude = 0.;
+  double pressure_period    = 4.;
 
   // the Chebyshev smoothers; --amg-param in the order given
   unsigned int             smoother_eig_iterations = 15;
@@ -503,6 +550,37 @@ run(const Options &options, const Material &material, const std::string &materia
     }
 
   // F = (v, (0, 0, -g)), zero on the constrained DoFs
+  // --surface-tension: the operator on the faces, the history of each face
+  // ({1, S0} at the start) and the time of the current load step
+  std::unique_ptr<Portable::SurfaceTensionOperator<dim, Number>> surface;
+  Kokkos::View<Portable::SurfactantState<Number> *, MemorySpace::Default::kokkos_space>
+                                             surfactant_states;
+  const Portable::WiechertSurfactant<Number> surfactant;
+  const bool                                 wiechert       = options.surface_tension == "wiechert";
+  double                                     reference_area = 0.;
+  double                                     time           = 0.;
+  const double equilibrium_gamma = wiechert ? surfactant.gamma_eq : options.surface_tension_value;
+  if (options.surface_tension != "none")
+    {
+      setup_part.emplace("setup: surface tension");
+      surface = std::make_unique<Portable::SurfaceTensionOperator<dim, Number>>(
+        mapping, dof_handler, options.surface_tension_id, degree + 1);
+      surface->compute_areas(u);
+      reference_area    = surface->total_area();
+      surfactant_states = decltype(surfactant_states)("surfactant states", surface->n_faces());
+      surface->update_states(surfactant_states, surfactant, options.time_step, true);
+      pcout << "surface tension: " << options.surface_tension << " on boundary id "
+            << options.surface_tension_id << ", " << Utilities::MPI::sum(surface->n_faces(), comm)
+            << " faces, area " << reference_area << ", gamma " << equilibrium_gamma
+            << " after the equilibration time " << options.equilibration_time << ", time step "
+            << options.time_step << ", "
+            << (options.surface_tangent ? "consistent tangent" : "dead load") << std::endl;
+      if (options.pressure_baseline != 0. || options.pressure_amplitude != 0.)
+        pcout << "alveolar pressure: " << options.pressure_baseline << " + "
+              << options.pressure_amplitude << " sin(2 pi (t - " << options.equilibration_time
+              << ") / " << options.pressure_period << "), ramped from 0 before" << std::endl;
+    }
+
   setup_part.emplace("setup: body force");
   if (g != 0.)
     {
@@ -545,8 +623,45 @@ run(const Options &options, const Material &material, const std::string &materia
   bool         amg_rebuild_next   = true;
   unsigned int n_amg_rebuilds     = 0;
 
-  constexpr unsigned int max_newton    = 30;
+  const unsigned int     max_newton    = options.newton_max;
   constexpr unsigned int max_step_cuts = 10;
+
+  // gamma while equilibrating (and for --surface-tension=constant after it)
+  const auto ramped_gamma = [&]()
+  {
+    const double teq = options.equilibration_time;
+    return equilibrium_gamma * (teq > 0. ? std::min(time / teq, 1.) : 1.);
+  };
+
+  // the alveolar pressure at the current time
+  const bool with_pressure = options.pressure_baseline != 0. || options.pressure_amplitude != 0.;
+  const auto alveolar_pressure = [&]()
+  {
+    const double teq = options.equilibration_time;
+    if (time < teq)
+      return options.pressure_baseline * time / teq;
+    return options.pressure_baseline +
+           options.pressure_amplitude *
+             std::sin(2. * numbers::PI * (time - teq) / options.pressure_period);
+  };
+
+  // the surface tension at the current time: the history of the faces once
+  // equilibrated (wiechert)
+  const auto add_surface_tension = [&]()
+  {
+    const SolverTimings::Scope timing("residual + linearize: surface tension");
+    if (wiechert && time >= options.equilibration_time)
+      surface->add_residual(residual,
+                            u,
+                            Portable::WiechertSurfaceTension<Number>{surfactant,
+                                                                     surfactant_states,
+                                                                     options.time_step});
+    else
+      surface->add_residual(residual, u, Portable::ConstantSurfaceTension<Number>{ramped_gamma()});
+    // - int t_0 . v dS0 with t_0 = -p N
+    if (with_pressure)
+      surface->add_normal_load(residual, alveolar_pressure());
+  };
 
   // R(u) - load F on the free DoFs; NaN where J <= 0 (Ogden)
   const auto compute_residual = [&](const double load)
@@ -554,6 +669,8 @@ run(const Options &options, const Material &material, const std::string &materia
     const SolverTimings::Scope timing("residual + linearize");
     Timer                      timer;
     fine_level.linearize(residual, u);
+    if (surface)
+      add_surface_tension();
     residual.add(-load, force);
     residual.scale(free_mask);
     const double norm = residual.l2_norm();
@@ -604,18 +721,38 @@ run(const Options &options, const Material &material, const std::string &materia
   const auto print_macroscopic = [&](const double load)
   {
     // P (row-major), reference volume, current volume
-    const auto sums = op.integrate_stress(u);
+    auto sums = op.integrate_stress(u);
+    // + int gamma d||n*||/dF dS0 at the last residual, the converged u
+    std::array<double, dim * dim + 2> surface_sums{};
+    if (surface)
+      {
+        surface_sums = surface->integrate_stress();
+        for (unsigned int i = 0; i < dim * dim; ++i)
+          sums[i] += surface_sums[i];
+      }
 
     double box_volume = 1.;
     for (unsigned int d = 0; d < dim; ++d)
       box_volume *= box.side_length(d);
 
     const std::streamsize precision = pcout.get_stream().precision();
-    pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " P";
+    // - p V_air / V_box I
+    const double p     = with_pressure ? alveolar_pressure() : 0.;
+    const double V_air = box_volume - sums[dim * dim];
+    for (unsigned int d = 0; d < dim; ++d)
+      sums[d * dim + d] -= p * V_air;
+
+    pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load;
+    if (with_pressure)
+      pcout << " pressure " << p;
+    pcout << " P";
     for (unsigned int i = 0; i < dim * dim; ++i)
       pcout << " " << sums[i] / box_volume;
-    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1]
-          << std::defaultfloat << std::setprecision(precision) << std::endl;
+    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1];
+    if (surface)
+      pcout << " alveolar area " << reference_area << " -> " << surface_sums[dim * dim + 1]
+            << " mean gamma " << surface_sums[dim * dim] / surface_sums[dim * dim + 1];
+    pcout << std::defaultfloat << std::setprecision(precision) << std::endl;
   };
 
   // load factors 1/n, ..., 1; --first-step=f < 1 puts f/n in front (as the
@@ -625,6 +762,9 @@ run(const Options &options, const Material &material, const std::string &materia
     loads.push_back(options.first_step / n_load_steps);
   for (unsigned int step = 1; step <= n_load_steps; ++step)
     loads.push_back(static_cast<double>(step) / n_load_steps);
+  // --hold-steps: lambda = 1 while the time goes on
+  for (unsigned int step = 0; step < options.hold_steps; ++step)
+    loads.push_back(1.);
 
   // per load step, for the table at the end: the counters and times at its
   // start, closed at the start of the next step and after the last one
@@ -656,6 +796,39 @@ run(const Options &options, const Material &material, const std::string &materia
                             now.time_total - step_start.time_total});
   };
 
+  // after a converged step: the history of the faces from their areas in the
+  // last residual (wiechert), and gamma, Gamma and the area
+  const auto update_surface_tension = [&]()
+  {
+    const bool equilibrating = time < options.equilibration_time;
+    pcout << "  surface tension: t = " << time;
+    if (wiechert)
+      {
+        surface->update_states(surfactant_states,
+                               surfactant,
+                               options.time_step,
+                               time <= options.equilibration_time);
+        const auto summary = surface->summary(surfactant_states, surfactant);
+        if (equilibrating)
+          pcout << ", gamma " << ramped_gamma() << " (equilibrating)";
+        else
+          pcout << ", gamma " << summary.gamma_min << " ... " << summary.gamma_max << ", Gamma "
+                << summary.concentration_min << " ... " << summary.concentration_max;
+        pcout << ", area " << summary.area / reference_area << " S0" << std::endl;
+      }
+    else
+      pcout << ", gamma " << ramped_gamma() << ", area " << surface->total_area() / reference_area
+            << " S0" << std::endl;
+  };
+  double last_reference_norm = 0.;
+  // the masked vectors of the surface tangent
+  VectorType surface_src, surface_dst;
+  if (surface && options.surface_tangent)
+    {
+      surface_src.reinit(free_mask);
+      surface_dst.reinit(free_mask);
+    }
+
   setup_part.reset();
   setup_timing.reset();
   SolverTimings::memory("end of the setup");
@@ -666,16 +839,23 @@ run(const Options &options, const Material &material, const std::string &materia
       if (step > 1)
         close_step();
       step_start = step_counters(load);
-      pcout << "load step " << step << ", lambda = " << load << std::endl;
+      time       = step * options.time_step;
+      pcout << "load step " << step << ", lambda = " << load;
+      if (surface)
+        pcout << ", t = " << time;
+      if (with_pressure)
+        pcout << ", p = " << alveolar_pressure();
+      pcout << std::endl;
 
       // initial guess: the homogeneous deformation of the load increment, or
       // (--extrapolate, from the second step on) the last displacement
       // increment scaled by the ratio of the load increments; both give the
       // prescribed DoFs their new values
       const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
-      if (options.extrapolate && step > 1)
+      const double last_increment =
+        (step > 1) ? loads[step - 2] - (step > 2 ? loads[step - 3] : 0.) : 0.;
+      if (options.extrapolate && step > 1 && load_increment > 0. && last_increment > 0.)
         {
-          const double last_increment = loads[step - 2] - (step > 2 ? loads[step - 3] : 0.);
           du_step.sadd(-1., 1., u); // u_n - u_{n-1}
           u_previous = u;
           u.add(load_increment / last_increment, du_step);
@@ -688,7 +868,7 @@ run(const Options &options, const Material &material, const std::string &materia
       du_step = u_previous;
       // the tolerance of the small first step is that of a regular step: its
       // own would be below round-off
-      const double step_scale     = (1. / n_load_steps) / load_increment;
+      const double step_scale     = load_increment > 0. ? (1. / n_load_steps) / load_increment : 1.;
       double       reference_norm = step_scale * load * force_norm;
 
       double residual_norm = compute_residual(load);
@@ -697,6 +877,10 @@ run(const Options &options, const Material &material, const std::string &materia
                              ": more load steps needed"));
       if (has_stretch)
         reference_norm = std::max(reference_norm, step_scale * residual_norm);
+      // a hold step (--hold-steps): the tolerance of the last load step
+      if (load_increment == 0. && step > 1)
+        reference_norm = last_reference_norm;
+      last_reference_norm = reference_norm;
 
       double       previous_norm = 0.;
       bool         converged     = false;
@@ -743,16 +927,37 @@ run(const Options &options, const Material &material, const std::string &materia
           // the fine tangent as CG applies it, timed
           struct TimedTangent
           {
-            const FineLevel &tangent;
+            const FineLevel                                     &tangent;
+            const Portable::SurfaceTensionOperator<dim, Number> *surface;
+            const VectorType                                    &free_mask;
+            VectorType                                          &surface_src, &surface_dst;
 
             void
             vmult(VectorType &dst, const VectorType &src) const
             {
-              const SolverTimings::Scope timing("CG: tangent, fine level");
-              tangent.vmult(dst, src);
+              {
+                const SolverTimings::Scope timing("CG: tangent, fine level");
+                tangent.vmult(dst, src);
+              }
+              if (surface != nullptr)
+                {
+                  // on the free DoFs only, as the residual
+                  const SolverTimings::Scope timing("CG: tangent, surface tension");
+                  surface_src = src;
+                  surface_src.scale(free_mask);
+                  surface_dst = 0.;
+                  surface->vmult_add(surface_dst, surface_src);
+                  surface_dst.scale(free_mask);
+                  dst += surface_dst;
+                }
             }
           };
-          const TimedTangent timed_tangent{fine_level};
+          const TimedTangent timed_tangent{fine_level,
+                                           (surface && options.surface_tangent) ? surface.get() :
+                                                                                  nullptr,
+                                           free_mask,
+                                           surface_src,
+                                           surface_dst};
           bool               rebuild_amg = false;
           if (pmg)
             {
@@ -873,6 +1078,8 @@ run(const Options &options, const Material &material, const std::string &materia
             }
         }
       AssertThrow(converged, ExcMessage("Newton did not converge"));
+      if (surface)
+        update_surface_tension();
       if (options.macroscopic)
         print_macroscopic(load);
       if (output)
@@ -1020,11 +1227,48 @@ main(int argc, char *argv[])
         options.coarse_tolerance = std::stod(a.substr(13));
       else if (a.rfind("--smoothing-degree=", 0) == 0)
         options.smoothing_degree = std::stoi(a.substr(19));
+      else if (a.rfind("--newton-max=", 0) == 0)
+        options.newton_max = std::stoi(a.substr(13));
+      else if (a.rfind("--surface-tension=", 0) == 0)
+        {
+          options.surface_tension = a.substr(18);
+          AssertThrow(options.surface_tension == "none" || options.surface_tension == "constant" ||
+                        options.surface_tension == "wiechert",
+                      ExcMessage("--surface-tension: none, constant or wiechert"));
+        }
+      else if (a.rfind("--surface-tension-tangent=", 0) == 0)
+        {
+          const std::string value = a.substr(26);
+          AssertThrow(value == "consistent" || value == "dead",
+                      ExcMessage("--surface-tension-tangent: consistent or dead"));
+          options.surface_tangent = (value == "consistent");
+        }
+      else if (a.rfind("--surface-tension-value=", 0) == 0)
+        options.surface_tension_value = std::stod(a.substr(24));
+      else if (a.rfind("--surface-tension-id=", 0) == 0)
+        options.surface_tension_id = std::stoi(a.substr(21));
+      else if (a.rfind("--time-step=", 0) == 0)
+        options.time_step = std::stod(a.substr(12));
+      else if (a.rfind("--equilibration-time=", 0) == 0)
+        options.equilibration_time = std::stod(a.substr(21));
+      else if (a.rfind("--hold-steps=", 0) == 0)
+        options.hold_steps = std::stoi(a.substr(13));
+      else if (a.rfind("--pressure-baseline=", 0) == 0)
+        options.pressure_baseline = std::stod(a.substr(20));
+      else if (a.rfind("--pressure-amplitude=", 0) == 0)
+        options.pressure_amplitude = std::stod(a.substr(21));
+      else if (a.rfind("--pressure-period=", 0) == 0)
+        options.pressure_period = std::stod(a.substr(18));
       else
         args.push_back(argv[i]);
     }
   argc = args.size();
   argv = args.data();
+  AssertThrow(options.surface_tension == "none" || options.time_step > 0.,
+              ExcMessage("--surface-tension needs --time-step=dt > 0"));
+  AssertThrow((options.pressure_baseline == 0. && options.pressure_amplitude == 0.) ||
+                options.surface_tension != "none",
+              ExcMessage("--pressure-* needs --surface-tension"));
 
   const int degree = (argc > 1) ? std::atoi(argv[1]) : 2;
   if (argc > 2)
@@ -1055,7 +1299,12 @@ main(int argc, char *argv[])
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
-                << " [--macroscopic]" << std::endl;
+                << " [--macroscopic] [--surface-tension=none|constant|wiechert]"
+                << " [--surface-tension-value=gamma] [--surface-tension-id=id]"
+                << " [--surface-tension-tangent=consistent|dead]"
+                << " [--time-step=dt] [--equilibration-time=t] [--hold-steps=N]"
+                << " [--newton-max=N] [--pressure-baseline=p0] [--pressure-amplitude=p1]"
+                << " [--pressure-period=T]" << std::endl;
     return 1;
   };
 
