@@ -186,7 +186,7 @@ namespace Benchmark
 
       Kokkos::parallel_for(
         "Benchmark::ElasticityTetElementKernel", policy, KOKKOS_LAMBDA(member_type team) {
-          T *s_db    = (T *)team.team_scratch(scratch_level).get_shmem(shmem_size);
+          T *s_db    = (T *)tet_team_scratch(team, scratch_level).get_shmem(shmem_size);
           T *s_state = s_db + (useShmemDb ? nDb : 1u);
 
           const unsigned int threadIdx  = team.team_rank();

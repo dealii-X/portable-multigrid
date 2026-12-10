@@ -54,6 +54,23 @@
 
 namespace Benchmark
 {
+  // the team scratch of the tet kernels: on the GPU always team_shmem() (level
+  // 0, a compile-time choice, else the pointer is generic: more registers);
+  // the host backends limit level 0 to 32 KB, there `level`
+  template <typename Member>
+  KOKKOS_INLINE_FUNCTION const auto &
+  tet_team_scratch(const Member &team, [[maybe_unused]] const int level)
+  {
+    if constexpr (std::is_same_v<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>)
+      {
+        return team.team_scratch(level);
+      }
+    else
+      {
+        return team.team_shmem();
+      }
+  }
+
   // the element-local arrays of the benchmark, [component][element][i] with
   // component stride n_elements * nm
   template <typename T, unsigned int nm>
@@ -365,7 +382,7 @@ namespace Benchmark
 
       Kokkos::parallel_for(
         "Benchmark::LinearElasticityTetKernel", policy, KOKKOS_LAMBDA(member_type team) {
-          Packet *s_db = (Packet *)team.team_scratch(scratch_level)
+          Packet *s_db = (Packet *)tet_team_scratch(team, scratch_level)
                            .get_shmem_aligned(shmem_size, alignof(Packet));
           Packet *s_in = s_db + (useShmemDb ? nDbPkts : 0u);
           Packet *s_state = s_in + nFieldPkts;
