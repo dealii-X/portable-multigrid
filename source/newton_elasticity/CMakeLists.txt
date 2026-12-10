@@ -51,6 +51,8 @@ target_include_directories(${TARGET} PUBLIC
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/amg_number.cmake)
 newton_elasticity_amg_number(${TARGET})
+include(${CMAKE_CURRENT_SOURCE_DIR}/pmg_number.cmake)
+newton_elasticity_pmg_number(${TARGET})
 
 
 

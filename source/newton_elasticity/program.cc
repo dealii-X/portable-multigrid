@@ -138,6 +138,7 @@
 #include <utility>
 #include <vector>
 
+#include "mixed_precision.h"
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
 #include "tangent_pmg.h"
@@ -146,6 +147,13 @@ using namespace dealii;
 
 using Number     = double;
 using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
+
+// number type of the p-multigrid levels (CMake: NEWTON_ELASTICITY_PMG_NUMBER);
+// float: own fine level in float, MueLu in AMGNumber
+#ifndef NEWTON_ELASTICITY_PMG_NUMBER
+#  define NEWTON_ELASTICITY_PMG_NUMBER double
+#endif
+using PMGNumber = NEWTON_ELASTICITY_PMG_NUMBER;
 
 // number type of the MueLu matrix and hierarchy (CMake:
 // NEWTON_ELASTICITY_AMG_NUMBER, float needs Tpetra with float)
@@ -212,6 +220,20 @@ run(const Options &options, const Material &material, const std::string &materia
 {
   using Operator  = Portable::ElasticityOperator<dim, degree, Number, Material>;
   using FineLevel = Portable::ElasticityTangentLevelOperator<dim, degree, Number, Material>;
+
+  // the p-multigrid in PMGNumber: with float its own fine level, linearized
+  // at u rounded to float
+  constexpr bool mixed = !std::is_same_v<PMGNumber, Number>;
+  using PMGMaterial    = typename RebindMaterial<Material, PMGNumber>::type;
+  using PMGVector      = LinearAlgebra::distributed::Vector<PMGNumber, MemorySpace::Default>;
+  using PMGFineLevel =
+    Portable::ElasticityTangentLevelOperator<dim, degree, PMGNumber, PMGMaterial>;
+  using PMG                      = TangentPMG<dim,
+                         PMGNumber,
+                         PMGMaterial,
+                         HexTangentLevels<dim, PMGNumber, PMGMaterial>,
+                         Material>;
+  const PMGMaterial pmg_material = RebindMaterial<Material, PMGNumber>::convert(material);
 
   const unsigned int    n_refinements = options.n_refinements;
   const unsigned int    n_load_steps  = options.n_load_steps;
@@ -338,17 +360,52 @@ run(const Options &options, const Material &material, const std::string &materia
   Operator &op = fine_level.get_operator();
 
   setup_part.emplace("setup: p-multigrid");
-  std::unique_ptr<TangentPMG<dim, Number, Material>> pmg;
+  std::unique_ptr<PMG>          pmg;
+  std::unique_ptr<PMGFineLevel> pmg_fine;
+  AffineConstraints<PMGNumber>  pmg_constraints;
+  // u and the vectors of the preconditioner in PMGNumber (mixed only)
+  PMGVector u_pmg, src_pmg, dst_pmg;
   if (options.pmg)
     {
-      pmg = std::make_unique<TangentPMG<dim, Number, Material>>(fine_level,
-                                                                constraints,
-                                                                prescribed,
-                                                                material,
-                                                                level_setup,
-                                                                options.smoothing_degree,
-                                                                options.coarse_tolerance,
-                                                                options.coarse_solver);
+      const auto pmg_level_setup = [&](const DoFHandler<dim>        &level_dof_handler,
+                                       AffineConstraints<PMGNumber> &level_constraints,
+                                       IndexSet                     &level_prescribed)
+      {
+        if constexpr (mixed)
+          {
+            AffineConstraints<Number> level_constraints_number;
+            level_setup(level_dof_handler, level_constraints_number, level_prescribed);
+            level_constraints.copy_from(level_constraints_number);
+          }
+        else
+          level_setup(level_dof_handler, level_constraints, level_prescribed);
+      };
+      PMGFineLevel *pmg_fine_level = nullptr;
+      if constexpr (mixed)
+        {
+          setup_part.emplace("setup: p-multigrid: fine level in float");
+          pmg_constraints.copy_from(constraints);
+          pmg_fine =
+            std::make_unique<PMGFineLevel>(dof_handler, pmg_constraints, pmg_material, prescribed);
+          pmg_fine_level = pmg_fine.get();
+          for (PMGVector *v : {&u_pmg, &src_pmg, &dst_pmg})
+            pmg_fine->initialize_dof_vector(*v);
+          setup_part.emplace("setup: p-multigrid");
+        }
+      else
+        {
+          pmg_constraints.copy_from(constraints);
+          pmg_fine_level = &fine_level;
+        }
+      pmg = std::make_unique<PMG>(*pmg_fine_level,
+                                  pmg_constraints,
+                                  prescribed,
+                                  pmg_material,
+                                  material,
+                                  pmg_level_setup,
+                                  options.smoothing_degree,
+                                  options.coarse_tolerance,
+                                  options.coarse_solver);
       pmg->set_coarse_timers(options.amg_timers);
       pmg->set_coarse_deterministic(options.amg_deterministic);
       pmg->set_coarse_assembly(options.amg_assembly);
@@ -366,7 +423,8 @@ run(const Options &options, const Material &material, const std::string &materia
                 options.coarse_solver == CoarseSolver::amg_cg ?
                   "CG + MueLu to " + std::to_string(options.coarse_tolerance) :
                   std::string("MueLu V-cycle"))
-            << ", outer " << (options.flexible_cg ? "FCG" : "CG") << ", AMG in "
+            << ", outer " << (options.flexible_cg ? "FCG" : "CG")
+            << (mixed ? ", levels in float" : "") << ", AMG in "
             << (std::is_same_v<AMGNumber, float> ? "float" : "double") << std::endl;
     }
 
@@ -702,7 +760,18 @@ run(const Options &options, const Material &material, const std::string &materia
                 options.amg_adaptive > 0. ? amg_rebuild_next : (it % options.amg_every == 0);
               {
                 const SolverTimings::Scope timing("update");
-                pmg->update(u, rebuild_amg);
+                if constexpr (mixed)
+                  {
+                    {
+                      const SolverTimings::Scope timing(
+                        "update: fine level in float, state + linearize");
+                      convert_vector(u_pmg, u);
+                      pmg_fine->linearize(u_pmg);
+                    }
+                    pmg->update(u_pmg, rebuild_amg);
+                  }
+                else
+                  pmg->update(u, rebuild_amg);
               }
               if (n_cg_total == 0)
                 SolverTimings::memory("after the first update of the preconditioner");
@@ -713,11 +782,36 @@ run(const Options &options, const Material &material, const std::string &materia
                   ++n_amg_rebuilds;
                 }
               pmg->n_coarse_iterations = 0;
+              // the V-cycle in PMGNumber, the outer solver in Number
+              struct MixedPreconditioner
+              {
+                const PMG &pmg;
+                PMGVector &src, &dst;
+
+                void
+                vmult(VectorType &out, const VectorType &in) const
+                {
+                  {
+                    const SolverTimings::Scope timing("CG: preconditioner: conversion");
+                    convert_vector(src, in);
+                  }
+                  pmg.vmult(dst, src);
+                  const SolverTimings::Scope timing("CG: preconditioner: conversion");
+                  convert_vector(out, dst);
+                }
+              };
+              const auto solve = [&](const auto &preconditioner)
+              {
+                if (options.flexible_cg)
+                  fcg.solve(timed_tangent, du, residual, preconditioner);
+                else
+                  cg.solve(timed_tangent, du, residual, preconditioner);
+              };
               const SolverTimings::Scope timing("CG");
-              if (options.flexible_cg)
-                fcg.solve(timed_tangent, du, residual, *pmg);
+              if constexpr (mixed)
+                solve(MixedPreconditioner{*pmg, src_pmg, dst_pmg});
               else
-                cg.solve(timed_tangent, du, residual, *pmg);
+                solve(*pmg);
             }
           else
             {

@@ -245,6 +245,7 @@ run(const Options &options, const Material &material, const std::string &materia
                                                               constraints,
                                                               prescribed,
                                                               material,
+                                                              material,
                                                               level_setup,
                                                               options.smoothing_degree,
                                                               options.coarse_tolerance,

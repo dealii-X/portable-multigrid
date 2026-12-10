@@ -129,6 +129,8 @@ endif()
 if(TARGET source.newton_elasticity)
   include(${CMAKE_SOURCE_DIR}/source/newton_elasticity/amg_number.cmake)
   newton_elasticity_amg_number(source.newton_elasticity)
+  include(${CMAKE_SOURCE_DIR}/source/newton_elasticity/pmg_number.cmake)
+  newton_elasticity_pmg_number(source.newton_elasticity)
 endif()
 
 add_subdirectory(tests)
