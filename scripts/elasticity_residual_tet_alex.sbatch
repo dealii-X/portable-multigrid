@@ -45,7 +45,7 @@ for number in $NUMBERS; do
 done
 echo "commit $(git -C "$(dirname "$BUILD")" rev-parse --short HEAD)"
 cmake "$BUILD" > /dev/null
-make -C "$BUILD" -j 2 $targets || exit 1
+make -C "$BUILD" -j ${SLURM_CPUS_PER_TASK:-16} $targets || exit 1
 
 DIR=$BUILD/performance_tests/elasticity_residual_tet
 ldd $DIR/program | grep -E 'libdeal_II|libkokkoscore'

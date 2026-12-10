@@ -147,6 +147,14 @@ if(TARGET performance_tests.elasticity_residual_tet)
     ${CMAKE_SOURCE_DIR}/include)
   target_compile_definitions(performance_tests.elasticity_residual_tet_float PRIVATE
     ELASTICITY_RESIDUAL_TET_NUMBER=float)
+  include(${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual_tet/instantiations.cmake)
+  # one translation unit per (material, degree), compiled in parallel
+  elasticity_residual_tet_sources(_elasticity_residual_tet_src)
+  foreach(_target performance_tests.elasticity_residual_tet
+                  performance_tests.elasticity_residual_tet_float)
+    target_sources(${_target} PRIVATE ${_elasticity_residual_tet_src})
+    elasticity_residual_tet_instantiations(${_target})
+  endforeach()
 endif()
 
 if(TARGET source.newton_elasticity)
