@@ -130,6 +130,8 @@ namespace multigrid
 
     ConvergenceTable vmult_timing_table;
 
+    ConvergenceTable vmult_throughput_table;
+
     ConvergenceTable vmult_speedup_table;
 
     ConvergenceTable vmult_norm_table;
@@ -232,7 +234,6 @@ namespace multigrid
 
     system_matrix = std::make_unique<Portable::LaplaceOperator<dim, fe_degree, double>>(
       dof_handler, constraints, overlap_communication_computation);
-    system_matrix->set_cells_per_batch(cells_per_batch);
 
     system_matrix->initialize_dof_vector(solution_device);
     system_rhs_device.reinit(solution_device);
@@ -615,9 +616,23 @@ namespace multigrid
     vmult_timing_table.add_value("t_batched_copy_fused", best_batched_copy_fused);
     vmult_timing_table.add_value("t_batched_copy_fused_G", best_batched_copy_fused_G);
 
+    // throughput in GDoF/s
+    vmult_throughput_table.add_value("cells", triangulation.n_global_active_cells());
+    vmult_throughput_table.add_value("dofs", dof_handler.n_dofs());
+    vmult_throughput_table.add_value("batch", system_matrix->get_cells_per_batch());
+    vmult_throughput_table.add_value("bk3", 1e-9 * dof_handler.n_dofs() / best_bk3);
+    vmult_throughput_table.add_value("bk3_abstracted", 1e-9 * dof_handler.n_dofs() / best_bk3_abstracted);
+    vmult_throughput_table.add_value("batched", 1e-9 * dof_handler.n_dofs() / best_batched);
+    vmult_throughput_table.add_value("batched_fused", 1e-9 * dof_handler.n_dofs() / best_batched_fused);
+    vmult_throughput_table.add_value("batched_view", 1e-9 * dof_handler.n_dofs() / best_batched_view);
+    vmult_throughput_table.add_value("batched_copy", 1e-9 * dof_handler.n_dofs() / best_batched_copy);
+    vmult_throughput_table.add_value("batched_copy_fused", 1e-9 * dof_handler.n_dofs() / best_batched_copy_fused);
+    vmult_throughput_table.add_value("batched_copy_fused_G", 1e-9 * dof_handler.n_dofs() / best_batched_copy_fused_G);
+
     // Speedups relative to vmult_bk3()
     vmult_speedup_table.add_value("cells", triangulation.n_global_active_cells());
     vmult_speedup_table.add_value("dofs", dof_handler.n_dofs());
+    vmult_speedup_table.add_value("batch", system_matrix->get_cells_per_batch());
     vmult_speedup_table.add_value("bk3_abstracted_vs_bk3", best_bk3 / best_bk3_abstracted);
     vmult_speedup_table.add_value("batched_vs_bk3", best_bk3 / best_batched);
     vmult_speedup_table.add_value("batched_view_vs_bk3", best_bk3 / best_batched_view);
@@ -631,6 +646,7 @@ namespace multigrid
     // ground truth.
     vmult_norm_table.add_value("cells", triangulation.n_global_active_cells());
     vmult_norm_table.add_value("dofs", dof_handler.n_dofs());
+    vmult_norm_table.add_value("batch", system_matrix->get_cells_per_batch());
     vmult_norm_table.add_value("rel_err_bk3_abstracted_vs_bk3", rel_err_bk3_abstracted);
     vmult_norm_table.add_value("rel_err_batched_vs_bk3", rel_err_batched);
     vmult_norm_table.add_value("rel_err_batched_fused_vs_bk3", rel_err_batched_fused);
@@ -741,7 +757,21 @@ namespace multigrid
         pcout << "Total setup time: " << setup_time << std::endl;
         pcout << std::endl;
 
-        vmult_comparison_timing();
+        // the batch size is read by each vmult, nothing to set up again
+        for (const unsigned int batch : cells_per_batch)
+          {
+            system_matrix->set_cells_per_batch(batch);
+            // a batch beyond a kernel's team-size or scratch limit throws at
+            // launch; skip it, the table rows are only added at the end
+            try
+              {
+                vmult_comparison_timing();
+              }
+            catch (const std::exception &e)
+              {
+                pcout << "cells_per_batch " << batch << " skipped: " << e.what() << std::endl;
+              }
+          }
         pcout << std::endl;
         pcout << std::endl;
 
@@ -764,6 +794,15 @@ namespace multigrid
             vmult_timing_table.set_precision("t_batched_copy_fused", 4);
             vmult_timing_table.set_scientific("t_batched_copy_fused_G", true);
             vmult_timing_table.set_precision("t_batched_copy_fused_G", 4);
+
+            vmult_throughput_table.set_precision("bk3", 3);
+            vmult_throughput_table.set_precision("bk3_abstracted", 3);
+            vmult_throughput_table.set_precision("batched", 3);
+            vmult_throughput_table.set_precision("batched_fused", 3);
+            vmult_throughput_table.set_precision("batched_view", 3);
+            vmult_throughput_table.set_precision("batched_copy", 3);
+            vmult_throughput_table.set_precision("batched_copy_fused", 3);
+            vmult_throughput_table.set_precision("batched_copy_fused_G", 3);
 
             vmult_speedup_table.set_precision("bk3_abstracted_vs_bk3", 3);
             vmult_speedup_table.set_precision("batched_vs_bk3", 3);
@@ -790,6 +829,10 @@ namespace multigrid
 
             std::cout << "-- vmult timing comparison --" << std::endl;
             vmult_timing_table.write_text(std::cout);
+
+            std::cout << std::endl;
+            std::cout << "-- vmult throughput [GDoF/s] --" << std::endl;
+            vmult_throughput_table.write_text(std::cout);
 
             std::cout << std::endl;
 
