@@ -293,6 +293,59 @@ namespace Custom
     }
 
     /**
+     * apply() for axes of different 1d sizes: n_blocks2 is the combined
+     * extent of the axes above @p direction (still at dofs), the axes below
+     * are at n_columns quadrature points.
+     */
+    template <int  dim,
+              int  direction,
+              int  n_rows,
+              int  n_columns,
+              int  n_blocks2,
+              bool contract_over_rows,
+              bool add,
+              typename Number>
+    DEAL_II_HOST_DEVICE inline void
+    apply_anisotropic(const TeamHandle &team_member,
+                      const Number     *matrix,
+                      const Number     *in,
+                      Number           *out,
+                      const int         n_elements_in_current_batch,
+                      const int         thread_id,
+                      const int         block_size)
+    {
+      static_assert(direction >= 0 && direction < dim, "direction must be in [0, dim)");
+
+      constexpr int mm        = contract_over_rows ? n_rows : n_columns;
+      constexpr int nn        = contract_over_rows ? n_columns : n_rows;
+      constexpr int n_blocks1 = Utilities::pow(n_columns, direction);
+
+      constexpr int n_in_per_elmt  = n_blocks1 * mm * n_blocks2;
+      constexpr int n_out_per_elmt = n_blocks1 * nn * n_blocks2;
+
+      for (int tid = thread_id; tid < n_elements_in_current_batch * n_blocks1 * n_blocks2;
+           tid += block_size)
+        {
+          const int e   = tid / (n_blocks1 * n_blocks2);
+          const int rem = tid % (n_blocks1 * n_blocks2);
+          const int i2  = rem / n_blocks1;
+          const int i1  = rem % n_blocks1;
+
+          apply_matrix_vector_product<n_rows,
+                                      n_columns,
+                                      contract_over_rows,
+                                      add,
+                                      n_blocks1,
+                                      n_blocks1>(matrix,
+                                                 in + e * n_in_per_elmt + i2 * n_blocks1 * mm + i1,
+                                                 out + e * n_out_per_elmt + i2 * n_blocks1 * nn +
+                                                   i1);
+        }
+
+      team_member.team_barrier();
+    }
+
+    /**
      * View-based overload of apply() above.
      */
     template <int  dim,
@@ -804,6 +857,79 @@ namespace Custom
       const Number     *shape_gradients;
       const Number     *co_shape_gradients;
       Number           *temp;
+      const int         n_elements_in_current_batch;
+      const int         thread_id;
+      const int         block_size;
+    };
+
+
+
+    /**
+     * Values of one component of a Raviart-Thomas element, as deal.II's
+     * EvaluatorTensorProductAnisotropic: fe_degree + 1 basis functions along
+     * @p normal_direction, fe_degree along the others.
+     */
+    template <int dim, int fe_degree, int n_q_points_1d, int normal_direction, typename Number>
+    struct EvaluatorTensorProductAnisotropic
+    {
+      static_assert(normal_direction >= 0 && normal_direction < dim, "normal_direction < dim");
+
+      DEAL_II_HOST_DEVICE
+      EvaluatorTensorProductAnisotropic(const TeamHandle &team_member,
+                                        const Number     *shape_values_normal,
+                                        const Number     *shape_values_tangential,
+                                        const int         n_elements_in_current_batch,
+                                        const int         thread_id,
+                                        const int         block_size)
+        : team_member(team_member)
+        , shape_values_normal(shape_values_normal)
+        , shape_values_tangential(shape_values_tangential)
+        , n_elements_in_current_batch(n_elements_in_current_batch)
+        , thread_id(thread_id)
+        , block_size(block_size)
+      {}
+
+      /**
+       * Evaluate/integrate the values for a given @p direction.
+       */
+      template <int direction, bool dof_to_quad, bool add>
+      DEAL_II_HOST_DEVICE void
+      value(const Number *in, Number *out) const
+      {
+        constexpr int n_rows = n_dofs_1d(direction);
+
+        constexpr int n_blocks2 = n_dofs_above(direction);
+
+        apply_anisotropic<dim, direction, n_rows, n_q_points_1d, n_blocks2, dof_to_quad, add>(
+          team_member,
+          (direction == normal_direction) ? shape_values_normal : shape_values_tangential,
+          in,
+          out,
+          n_elements_in_current_batch,
+          thread_id,
+          block_size);
+      }
+
+      DEAL_II_HOST_DEVICE static constexpr int
+      n_dofs_1d(const int direction)
+      {
+        return (direction == normal_direction) ? fe_degree + 1 : fe_degree;
+      }
+
+      // combined dof extent of the axes above direction
+      DEAL_II_HOST_DEVICE static constexpr int
+      n_dofs_above(const int direction)
+      {
+        int n = 1;
+        for (int d = direction + 1; d < dim; ++d)
+          n *= n_dofs_1d(d);
+        return n;
+      }
+
+    private:
+      const TeamHandle &team_member;
+      const Number     *shape_values_normal;
+      const Number     *shape_values_tangential;
       const int         n_elements_in_current_batch;
       const int         thread_id;
       const int         block_size;

@@ -19,17 +19,10 @@ endif()
 deal_ii_initialize_cached_variables()
 project(${TARGET} CXX)
 
-# 5. Define Macros for the Performance Driver
-# These are required by your "performance_test_driver.h"
-# add_definitions(-DENABLE_MPI)
-# add_definitions(-DENABLE_PERFORMANCE_TESTS)
-# add_definitions(-DTESTING_ENVIRONMENT=light) # Change to medium/heavy as needed
-
-# 6. Autopilot handles linking, flags (-O3), and Kokkos/MPI setup
+# 5. Autopilot handles linking, flags (-O3), and Kokkos/MPI setup
 deal_ii_invoke_autopilot()
 
-# 7. Include Directories
-# This points to where your "multigrid/" and "operators/" folders are
+# 6. Include Directories
 target_include_directories(${TARGET} PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/../../include

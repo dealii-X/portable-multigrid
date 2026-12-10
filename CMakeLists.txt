@@ -25,8 +25,6 @@ option(PORTABLE_MULTIGRID_DRIVERS "Build the drivers in source/" ON)
 option(PORTABLE_MULTIGRID_BENCHMARKS "Build the benchmarks in performance_tests/" ON)
 option(PORTABLE_MULTIGRID_PERFORMANCE_TESTS "Performance tests with a stored baseline" OFF)
 
-# not yet: source/raviart-thomas, performance_tests/raviart_thomas_operator
-# (do not build against the current include/)
 set(_drivers
   cph_multigrid
   domain_decomposition
@@ -60,6 +58,7 @@ set(_benchmarks
   hanging_nodes_comparison
   hanging_nodes_operator
   laplace_dg_vmult
+  raviart_thomas_vmult
   mg_transfer_comparison
   performance
   poisson_cube

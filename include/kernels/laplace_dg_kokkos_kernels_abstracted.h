@@ -92,7 +92,8 @@ namespace BK3
     // quad_to_boundary: 4 x nq, rows value at x=0, value at x=1, derivative at
     // x=0, derivative at x=1. Face point m enumerates the tangential
     // directions lexicographically. A thread per face point and the line of
-    // cell points through it along the direction.
+    // cell points through it along the direction. size_t cell: Kokkos
+    // computes the LayoutLeft offset in the type of the indices.
     template <int dim, int nq, bool transpose, typename Number>
     DEAL_II_HOST_DEVICE inline void
     interpolate_faces(
@@ -101,7 +102,7 @@ namespace BK3
       Number                                                             *values,
       const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> &face_values,
       const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> &face_normal_derivatives,
-      const int                                                           first_cell,
+      const std::size_t                                                   first_cell,
       const int                                                           n_cells_in_batch,
       const int                                                           thread_id,
       const int                                                           block_size)
@@ -116,7 +117,7 @@ namespace BK3
             {
               const int e    = tid / nq_total_face;
               const int m    = tid % nq_total_face;
-              const int cell = first_cell + e;
+              const std::size_t cell = first_cell + e;
 
               int stride = 1;
               for (int d = 0; d < dim; ++d)
@@ -149,7 +150,7 @@ namespace BK3
                 {
                   const int e    = tid / nq_total_face;
                   const int m    = tid % nq_total_face;
-                  const int cell = first_cell + e;
+                  const std::size_t cell = first_cell + e;
 
                   const int offset = e * nq_total + (m / stride) * stride * nq + m % stride;
 
@@ -229,16 +230,29 @@ namespace BK3
     // with registers_per_thread each (sm_70 to sm_90: 4 sub-partitions of 16K
     // registers, each holding whole warps). Without bounds nvcc spends spare
     // registers on loads in flight, which costs occupancy with these small
-    // teams. registers_per_thread = 0: no bounds.
+    // teams. Capped at the teams the shared memory of an SM holds (1 KB for
+    // the fixed arrays, Kokkos' 8 (team size + 2) bytes), else Kokkos finds
+    // no valid team size. registers_per_thread = 0: no bounds.
     template <typename Number, int scratch_per_cell, int threads_per_cell, int registers_per_thread>
     struct BatchedLaunchBounds
     {
+#if defined(KOKKOS_ARCH_AMPERE80)
+      static constexpr int shared_memory_per_sm = 167936;
+#elif defined(KOKKOS_ARCH_HOPPER90)
+      static constexpr int shared_memory_per_sm = 233472;
+#else
+      static constexpr int shared_memory_per_sm = 98304;
+#endif
       static constexpr int cells_per_batch =
         std::max<int>(1, shmemPerBlock / (scratch_per_cell * sizeof(Number)));
       static constexpr int max_threads = threads_per_cell * cells_per_batch;
+      static constexpr int shared_memory_per_team =
+        cells_per_batch * scratch_per_cell * sizeof(Number) + 1024 + 8 * (max_threads + 2);
       static constexpr int min_teams =
         (registers_per_thread > 0) ?
-          std::max(1, 4 * (16384 / (32 * registers_per_thread)) / ((max_threads + 31) / 32)) :
+          std::max(1,
+                   std::min(4 * (16384 / (32 * registers_per_thread)) / ((max_threads + 31) / 32),
+                            shared_memory_per_sm / shared_memory_per_team)) :
           0;
 
       using type = std::conditional_t<(registers_per_thread > 0),
