@@ -297,6 +297,17 @@ namespace Portable
     void
     add_linearized_matrix(const MatrixAccess &matrix) const;
 
+    // the stored linearization data, shared with an operator of another
+    // number type on the same mesh (same storage type, quadrature and layout)
+    const typename StoredData::ViewType &
+    get_linearization_values() const
+    {
+      return linearization_data.values;
+    }
+
+    void
+    set_linearization_values(const typename StoredData::ViewType &values);
+
     // dst = src on the constrained DoFs, linearized: and on the prescribed
     // ones (public for nvcc: it has a kernel)
     void
@@ -363,7 +374,8 @@ namespace Portable
     std::unique_ptr<LinearizedKernel> linearized_kernel;
 
     // the data of the last evaluate_residual_and_linearize() and its kernels,
-    // set up at the first call (in the constructor if nothing is stored)
+    // set up at the first call (in the constructor if nothing is stored);
+    // allocated unless set by set_linearization_values()
     void
     setup_stored_kernels();
 
@@ -608,7 +620,8 @@ namespace Portable
   void
   TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::setup_stored_kernels()
   {
-    if (n_linearization_components > 0)
+    if (n_linearization_components > 0 &&
+        linearization_data.values.extent(0) != n_owned_cells * n_q_points)
       linearization_data.values =
         typename StoredData::ViewType("TetElasticityOperator linearization data",
                                       n_owned_cells * n_q_points);
@@ -624,6 +637,27 @@ namespace Portable
                                                    dbasis[2],
                                                    StoredStress{material, linearization_data},
                                                    weights);
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::set_linearization_values(
+    const typename StoredData::ViewType &values)
+  {
+    if constexpr (n_linearization_components > 0)
+      {
+        AssertThrow(values.extent(0) == n_owned_cells * n_q_points,
+                    ExcMessage("set_linearization_values(): other number of points"));
+        linearization_data.values = values;
+        // the kernels hold a copy of the view
+        setup_stored_kernels();
+      }
   }
 
 
