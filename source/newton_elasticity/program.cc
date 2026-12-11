@@ -15,6 +15,7 @@
 //             [output (default 1)] [--mesh=file.msh] [--stretch=d or dx,dy,dz]
 //             [--no-predictor] [--cg-monitor=N] [--material=svk|ogden]
 //             [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]
+//             [--tangent=double|float]
 //             [--coarse=cg|amg-cg|amg] [--amg-every=K] [--coarse-tol=tol]
 //             [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]
 //             [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]
@@ -194,6 +195,35 @@ using PMGNumber = NEWTON_ELASTICITY_PMG_NUMBER;
 #endif
 using AMGNumber = NEWTON_ELASTICITY_AMG_NUMBER;
 
+// linearization data stored in float (CMake: NEWTON_ELASTICITY_LINEARIZATION_FLOAT);
+// with float levels the float fine level shares the data of the double one
+#ifdef PORTABLE_ELASTICITY_LINEARIZATION_SINGLE_PRECISION
+constexpr bool linearization_float = true;
+#else
+constexpr bool linearization_float = false;
+#endif
+
+// Ogden storage level (CMake: NEWTON_ELASTICITY_OGDEN_LEVEL): 0 nothing stored
+// (grad u recomputed), 1..5 OgdenLinearization gradient .. folded
+#ifndef NEWTON_ELASTICITY_OGDEN_LEVEL
+#  define NEWTON_ELASTICITY_OGDEN_LEVEL 1
+#endif
+constexpr int ogden_level = NEWTON_ELASTICITY_OGDEN_LEVEL;
+static_assert(ogden_level >= 0 && ogden_level <= 5, "Ogden storage level 0..5");
+
+template <int dim, typename Number>
+using OgdenStored = Portable::OgdenMaterial<
+  dim,
+  Number,
+  Portable::EigenSolver::closed_form,
+  static_cast<Portable::OgdenLinearization>(ogden_level == 0 ? 0 : ogden_level - 1)>;
+
+template <int dim, typename Number>
+using OgdenForLevel =
+  std::conditional_t<ogden_level == 0,
+                     Portable::RecomputedLinearization<dim, Number, OgdenStored<dim, Number>>,
+                     OgdenStored<dim, Number>>;
+
 constexpr int dim = 3;
 
 // E = 1, nu = 0.3
@@ -220,6 +250,7 @@ struct Options
   std::string    ogden_parameters;
   bool           pmg                  = false;
   bool           flexible_cg          = true;
+  bool           float_tangent        = false;
   double         coarse_tolerance     = 1e-3;
   CoarseSolver   coarse_solver        = CoarseSolver::cg;
   unsigned int   amg_every            = 1;
@@ -281,6 +312,11 @@ run(const Options &options, const Material &material, const std::string &materia
                          HexTangentLevels<dim, PMGNumber, PMGMaterial>,
                          Material>;
   const PMGMaterial pmg_material = RebindMaterial<Material, PMGNumber>::convert(material);
+  // the float fine level reads the data the residual stores
+  constexpr bool shared_data =
+    mixed && linearization_float && Operator::n_linearization_components > 0;
+  AssertThrow(!options.float_tangent || (mixed && options.pmg),
+              ExcMessage("--tangent=float needs --pmg and levels in float"));
 
   const unsigned int    n_refinements = options.n_refinements;
   const unsigned int    n_load_steps  = options.n_load_steps;
@@ -472,7 +508,11 @@ run(const Options &options, const Material &material, const std::string &materia
                   std::string("MueLu V-cycle"))
             << ", outer " << (options.flexible_cg ? "FCG" : "CG")
             << (mixed ? ", levels in float" : "") << ", AMG in "
-            << (std::is_same_v<AMGNumber, float> ? "float" : "double") << std::endl;
+            << (std::is_same_v<AMGNumber, float> ? "float" : "double")
+            << (shared_data         ? ", linearization data in float, shared" :
+                linearization_float ? ", linearization data in float" :
+                                      "")
+            << (options.float_tangent ? ", tangent solve in float" : "") << std::endl;
     }
 
   SolverTimings::memory("after the p-multigrid setup");
@@ -967,12 +1007,20 @@ run(const Options &options, const Material &material, const std::string &materia
                 const SolverTimings::Scope timing("update");
                 if constexpr (mixed)
                   {
-                    {
-                      const SolverTimings::Scope timing(
-                        "update: fine level in float, state + linearize");
-                      convert_vector(u_pmg, u);
-                      pmg_fine->linearize(u_pmg);
-                    }
+                    if constexpr (shared_data)
+                      {
+                        const SolverTimings::Scope timing(
+                          "update: fine level in float, state + shared data");
+                        convert_vector(u_pmg, u);
+                        pmg_fine->linearize_shared(u_pmg, op);
+                      }
+                    else
+                      {
+                        const SolverTimings::Scope timing(
+                          "update: fine level in float, state + linearize");
+                        convert_vector(u_pmg, u);
+                        pmg_fine->linearize(u_pmg);
+                      }
                     pmg->update(u_pmg, rebuild_amg);
                   }
                 else
@@ -1012,9 +1060,44 @@ run(const Options &options, const Material &material, const std::string &materia
                 else
                   cg.solve(timed_tangent, du, residual, preconditioner);
               };
+              // --tangent=float: the outer CG in float on the float fine level
+              const auto solve_float = [&]()
+              {
+                AssertThrow(timed_tangent.surface == nullptr,
+                            ExcMessage("--tangent=float: no surface tension tangent"));
+                struct TimedFloatTangent
+                {
+                  const PMGFineLevel &tangent;
+
+                  void
+                  vmult(PMGVector &dst, const PMGVector &src) const
+                  {
+                    const SolverTimings::Scope timing("CG: tangent, fine level");
+                    tangent.vmult(dst, src);
+                  }
+                };
+                {
+                  const SolverTimings::Scope timing("CG: float tangent: conversion");
+                  convert_vector(src_pmg, residual);
+                }
+                dst_pmg = 0.;
+                SolverCG<PMGVector>         cg_float(control);
+                SolverFlexibleCG<PMGVector> fcg_float(control);
+                if (options.flexible_cg)
+                  fcg_float.solve(TimedFloatTangent{*pmg_fine}, dst_pmg, src_pmg, *pmg);
+                else
+                  cg_float.solve(TimedFloatTangent{*pmg_fine}, dst_pmg, src_pmg, *pmg);
+                const SolverTimings::Scope timing("CG: float tangent: conversion");
+                convert_vector(du, dst_pmg);
+              };
               const SolverTimings::Scope timing("CG");
               if constexpr (mixed)
-                solve(MixedPreconditioner{*pmg, src_pmg, dst_pmg});
+                {
+                  if (options.float_tangent)
+                    solve_float();
+                  else
+                    solve(MixedPreconditioner{*pmg, src_pmg, dst_pmg});
+                }
               else
                 solve(*pmg);
             }
@@ -1188,6 +1271,10 @@ main(int argc, char *argv[])
         options.flexible_cg = false;
       else if (a == "--outer=fcg")
         options.flexible_cg = true;
+      else if (a == "--tangent=float")
+        options.float_tangent = true;
+      else if (a == "--tangent=double")
+        options.float_tangent = false;
       else if (a == "--coarse=cg")
         options.coarse_solver = CoarseSolver::cg;
       else if (a == "--coarse=amg-cg")
@@ -1292,6 +1379,7 @@ main(int argc, char *argv[])
                 << " [--mesh=file.msh] [--stretch=d or dx,dy,dz] [--no-predictor]"
                 << " [--cg-monitor=N] [--material=svk|ogden]"
                 << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
+                << " [--tangent=double|float]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
                 << " [--device-memory] [--stretch-field=device|host|check]"
                 << " [--amg-assembly=cells|host|check]"
@@ -1338,7 +1426,7 @@ main(int argc, char *argv[])
     }
   else if (options.material == "ogden")
     {
-      Portable::OgdenMaterial<dim, Number> material{6.24, 16.714, 935., 4.456, 2.1e4};
+      OgdenStored<dim, Number> base{6.24, 16.714, 935., 4.456, 2.1e4};
       if (!options.ogden_parameters.empty())
         {
           std::vector<double> p;
@@ -1347,12 +1435,13 @@ main(int argc, char *argv[])
             p.push_back(std::stod(item));
           if (p.size() != 5)
             return usage();
-          material = {p[0], p[1], p[2], p[3], p[4]};
+          base = {p[0], p[1], p[2], p[3], p[4]};
         }
-      std::ostringstream description;
-      description << "Ogden mu1=" << material.mu1 << " alpha1=" << material.alpha1
-                  << " mu2=" << material.mu2 << " alpha2=" << material.alpha2
-                  << " kappa=" << material.kappa;
+      const OgdenForLevel<dim, Number> material(base);
+      std::ostringstream               description;
+      description << "Ogden mu1=" << base.mu1 << " alpha1=" << base.alpha1 << " mu2=" << base.mu2
+                  << " alpha2=" << base.alpha2 << " kappa=" << base.kappa
+                  << " storage level " << ogden_level;
       return run_degree(material, description.str());
     }
   else

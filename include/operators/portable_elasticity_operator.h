@@ -264,6 +264,23 @@ namespace Portable
     void
     vmult_linearized_fused(VectorType &dst, const VectorType &src, const VectorType &u) const;
 
+    // the stored linearization data, shared with an operator of another
+    // number type on the same mesh (same storage type and point order)
+    const auto &
+    get_linearization_values() const
+    {
+      return linearization_data.values;
+    }
+
+    template <typename ViewType>
+    void
+    set_linearization_values(const ViewType &values)
+    {
+      AssertThrow(values.extent(0) == n_q_points_total,
+                  ExcMessage("set_linearization_values(): other number of points"));
+      linearization_data.values = values;
+    }
+
     // the diagonal of the operator linearized at u, 1 on the constrained DoFs,
     // with kernels/portable_elasticity_diagonal_kernel.h; with hanging nodes
     // as compute_linearized_diagonal_dealii()
