@@ -130,6 +130,8 @@ namespace multigrid
 
     ConvergenceTable vmult_timing_table;
 
+    ConvergenceTable vmult_throughput_table;
+
     ConvergenceTable vmult_speedup_table;
 
     ConvergenceTable vmult_norm_table;
@@ -232,7 +234,6 @@ namespace multigrid
 
     system_matrix = std::make_unique<Portable::LaplaceOperator<dim, fe_degree, double>>(
       dof_handler, constraints, overlap_communication_computation);
-    system_matrix->set_cells_per_batch(cells_per_batch);
 
     system_matrix->initialize_dof_vector(solution_device);
     system_rhs_device.reinit(solution_device);
@@ -471,28 +472,20 @@ namespace multigrid
   //   ghost_timing_table.add_value("mv_ghost_only", best_only_ghost);
   // }
 
-  // Correctness + performance comparison of LaplaceOperator's seven vmult
-  // variants -- vmult_dealii() (standard, unbatched, real deal.II kernels --
-  // the speedup baseline every other variant except vmult_bk3_not_
-  // abstracted() is measured against here), vmult_bk3() (best-performing,
-  // fully-abstracted BK3 kernel -- the correctness ground truth, not the
-  // speedup baseline), vmult_bk3_not_abstracted() (same math, but through
+  // Correctness + performance comparison of LaplaceOperator's vmult
+  // variants against vmult_bk3() (fully-abstracted BK3 kernel -- the
+  // correctness ground truth and the speedup baseline; vmult_dealii(), one
+  // cell per team, is not run: it took most of the time and does not depend
+  // on the batch size): vmult_bk3_not_abstracted() (same math, but through
   // BK3::Parallel::KokkosKernel -- the original, hand-specialized kernel
-  // before it was rewritten to be generically sum-factorized -- measured
-  // against vmult_bk3() instead of vmult_dealii(), since the point of this
-  // one is "what did abstracting the kernel cost/gain"), vmult_dealii_
+  // before it was rewritten to be generically sum-factorized), vmult_dealii_
   // batched() (step-64-style batched, combined evaluate()/integrate()),
   // vmult_dealii_batched_fused() (same, via the split evaluate_values()/
   // evaluate_gradients()/integrate_gradients()/integrate_values()), and
   // their View-based counterparts vmult_dealii_batched_view()
   // (kernels/portable_local_laplace_
-  // operator_batched_view.h, Custom::Parallel::FEEvaluationView-based), and
-  // vmult_dealii_new() (LocalLaplaceOperatorNew in portable_laplace_
-  // operator.h -- real deal.II's own Portable::FEEvaluation call sequence,
-  // but driven by the local matrix_free_dealii/ port of MatrixFree/
-  // FEEvaluation instead, whose FEEvaluationImpl now stages shape data into
-  // shared memory via SharedData::reinit() rather than reading it from
-  // global memory every time). Per Ivan's direction, this deliberately does
+  // operator_batched_view.h, Custom::Parallel::FEEvaluationView-based).
+  // Per Ivan's direction, this deliberately does
   // not exercise the CG solver --
   // see solve() above, currently uncalled from run(). Timing, speedup, and
   // norm (correctness) results go into three separate tables
@@ -503,11 +496,10 @@ namespace multigrid
   void
   LaplaceProblem<dim, fe_degree>::vmult_comparison_timing()
   {
-    LinearAlgebra::distributed::Vector<double, MemorySpace::Default> src, dst_dealii, dst_bk3,
-      dst_bk3_abstracted, dst_batched, dst_batched_fused, dst_batched_view, src_new, dst_dealii_new,
+    LinearAlgebra::distributed::Vector<double, MemorySpace::Default> src, dst_bk3,
+      dst_bk3_abstracted, dst_batched, dst_batched_fused, dst_batched_view,
       dst_batched_copy, dst_batched_copy_fused, dst_batched_copy_fused_G;
     system_matrix->initialize_dof_vector(src);
-    system_matrix->initialize_dof_vector(dst_dealii);
     system_matrix->initialize_dof_vector(dst_bk3);
     system_matrix->initialize_dof_vector(dst_bk3_abstracted);
     system_matrix->initialize_dof_vector(dst_batched);
@@ -516,16 +508,6 @@ namespace multigrid
     system_matrix->initialize_dof_vector(dst_batched_copy);
     system_matrix->initialize_dof_vector(dst_batched_copy_fused);
     system_matrix->initialize_dof_vector(dst_batched_copy_fused_G);
-    // vmult_dealii_new() drives Copy::Portable::MatrixFree, a separate
-    // MatrixFree instance from the one above (matrix_free_new vs. matrix_
-    // free in LaplaceOperator) -- its distributed_cell_loop() matches
-    // dof_handler_index by comparing the dst vector's partitioner pointer
-    // against its own registered DoFHandler's partitioner by identity, so
-    // src/dst for this variant specifically must come from its own
-    // initialize_dof_vector_new(), not the shared initialize_dof_vector()
-    // above.
-    system_matrix->initialize_dof_vector_new(src_new);
-    system_matrix->initialize_dof_vector_new(dst_dealii_new);
 
     {
       std::mt19937                           gen(42);
@@ -535,45 +517,33 @@ namespace multigrid
       for (const auto idx : locally_owned_dofs)
         rw(idx) = dist(gen);
       src.import_elements(rw, VectorOperation::insert);
-      src_new.import_elements(rw, VectorOperation::insert);
     }
 
-    // vmult_dealii() drives real deal.II's own Portable::FEEvaluation/
-    // MatrixFree::cell_loop(), which -- unlike this project's own masked
-    // kernels -- reads the actual src value at Dirichlet-constrained DoFs
-    // instead of always treating it as zero. Zero those entries up front so
-    // every variant below sees the same input; this project's own kernels
-    // are invariant to this already (they never read src at constrained
-    // DoFs at all).
+    // Zero the Dirichlet-constrained entries of src so that every variant
+    // below sees the same input.
     system_matrix->get_matrix_free().set_constrained_values(0., src);
-    system_matrix->get_matrix_free_new().set_constrained_values(0., src_new);
 
     // -- correctness: vmult_bk3() is ground truth --
     system_matrix->vmult_bk3(dst_bk3, src);
     system_matrix->vmult_bk3_abstracted(dst_bk3_abstracted, src);
-    system_matrix->vmult_dealii(dst_dealii, src);
     system_matrix->vmult_dealii_batched(dst_batched, src);
     system_matrix->vmult_dealii_batched_fused(dst_batched_fused, src);
     system_matrix->vmult_dealii_batched_view(dst_batched_view, src);
-    system_matrix->vmult_dealii_new(dst_dealii_new, src_new);
     system_matrix->vmult_batched(dst_batched_copy, src);
     system_matrix->vmult_fused(dst_batched_copy_fused, src);
     system_matrix->vmult_fused_G(dst_batched_copy_fused_G, src);
 
     // Belt-and-suspenders: each vmult already leaves the constrained entries
-    // at 0 given the zeroed src above (via either copy_constrained_values()
-    // in vmult_dealii(), or simply never writing them in the masked
-    // kernels) -- this just makes that explicit.
+    // at 0 given the zeroed src above (the masked kernels never write them)
+    // -- this just makes that explicit.
     system_matrix->get_matrix_free().set_constrained_values(0., dst_bk3);
     system_matrix->get_matrix_free().set_constrained_values(0., dst_bk3_abstracted);
-    system_matrix->get_matrix_free().set_constrained_values(0., dst_dealii);
     system_matrix->get_matrix_free().set_constrained_values(0., dst_batched);
     system_matrix->get_matrix_free().set_constrained_values(0., dst_batched_fused);
     system_matrix->get_matrix_free().set_constrained_values(0., dst_batched_view);
     system_matrix->get_matrix_free().set_constrained_values(0., dst_batched_copy);
     system_matrix->get_matrix_free().set_constrained_values(0., dst_batched_copy_fused);
     system_matrix->get_matrix_free().set_constrained_values(0., dst_batched_copy_fused_G);
-    system_matrix->get_matrix_free_new().set_constrained_values(0., dst_dealii_new);
 
     const double norm_bk3 = dst_bk3.l2_norm();
 
@@ -585,12 +555,10 @@ namespace multigrid
         return norm_bk3 > 0 ? diff.l2_norm() / norm_bk3 : 0.;
       };
 
-    const double rel_err_dealii         = rel_err_vs_bk3(dst_dealii);
     const double rel_err_bk3_abstracted = rel_err_vs_bk3(dst_bk3_abstracted);
     const double rel_err_batched        = rel_err_vs_bk3(dst_batched);
     const double rel_err_batched_fused  = rel_err_vs_bk3(dst_batched_fused);
     const double rel_err_batched_view   = rel_err_vs_bk3(dst_batched_view);
-    const double rel_err_dealii_new     = rel_err_vs_bk3(dst_dealii_new);
     const double rel_err_batched_copy   = rel_err_vs_bk3(dst_batched_copy);
     const double rel_err_batched_copy_fused = rel_err_vs_bk3(dst_batched_copy_fused);
     const double rel_err_batched_copy_fused_G = rel_err_vs_bk3(dst_batched_copy_fused_G);
@@ -618,7 +586,6 @@ namespace multigrid
         return best;
       };
 
-    const double best_dealii = time_vmult([&]() { system_matrix->vmult_dealii(dst_dealii, src); });
     const double best_bk3    = time_vmult([&]() { system_matrix->vmult_bk3(dst_bk3, src); });
     const double best_bk3_abstracted =
       time_vmult([&]() { system_matrix->vmult_bk3_abstracted(dst_bk3_abstracted, src); });
@@ -628,8 +595,6 @@ namespace multigrid
       time_vmult([&]() { system_matrix->vmult_dealii_batched_fused(dst_batched_fused, src); });
     const double best_batched_view =
       time_vmult([&]() { system_matrix->vmult_dealii_batched_view(dst_batched_view, src); });
-    const double best_dealii_new =
-      time_vmult([&]() { system_matrix->vmult_dealii_new(dst_dealii_new, src_new); });
     // the batched FEEvaluation copied from deal.II, without and with
     // evaluate_and_apply()
     const double best_batched_copy =
@@ -644,32 +609,35 @@ namespace multigrid
     vmult_timing_table.add_value("batch", system_matrix->get_cells_per_batch());
     vmult_timing_table.add_value("t_bk3", best_bk3);
     vmult_timing_table.add_value("t_bk3_abstracted", best_bk3_abstracted);
-    vmult_timing_table.add_value("t_dealii", best_dealii);
     vmult_timing_table.add_value("t_batched", best_batched);
     vmult_timing_table.add_value("t_batched_fused", best_batched_fused);
     vmult_timing_table.add_value("t_batched_view", best_batched_view);
-    vmult_timing_table.add_value("t_dealii_new", best_dealii_new);
     vmult_timing_table.add_value("t_batched_copy", best_batched_copy);
     vmult_timing_table.add_value("t_batched_copy_fused", best_batched_copy_fused);
     vmult_timing_table.add_value("t_batched_copy_fused_G", best_batched_copy_fused_G);
 
-    // Speedups are relative to vmult_dealii() (real deal.II kernels) --
-    // that's the baseline this whole comparison is meant to answer "how
-    // much faster than actual deal.II" for. bk3_not_abstracted is the one
-    // exception: it's measured against vmult_bk3() instead, since the
-    // question there is specifically "how much did abstracting the kernel
-    // cost/gain", not "how much faster than deal.II".
+    // throughput in GDoF/s
+    vmult_throughput_table.add_value("cells", triangulation.n_global_active_cells());
+    vmult_throughput_table.add_value("dofs", dof_handler.n_dofs());
+    vmult_throughput_table.add_value("batch", system_matrix->get_cells_per_batch());
+    vmult_throughput_table.add_value("bk3", 1e-9 * dof_handler.n_dofs() / best_bk3);
+    vmult_throughput_table.add_value("bk3_abstracted", 1e-9 * dof_handler.n_dofs() / best_bk3_abstracted);
+    vmult_throughput_table.add_value("batched", 1e-9 * dof_handler.n_dofs() / best_batched);
+    vmult_throughput_table.add_value("batched_fused", 1e-9 * dof_handler.n_dofs() / best_batched_fused);
+    vmult_throughput_table.add_value("batched_view", 1e-9 * dof_handler.n_dofs() / best_batched_view);
+    vmult_throughput_table.add_value("batched_copy", 1e-9 * dof_handler.n_dofs() / best_batched_copy);
+    vmult_throughput_table.add_value("batched_copy_fused", 1e-9 * dof_handler.n_dofs() / best_batched_copy_fused);
+    vmult_throughput_table.add_value("batched_copy_fused_G", 1e-9 * dof_handler.n_dofs() / best_batched_copy_fused_G);
+
+    // Speedups relative to vmult_bk3()
     vmult_speedup_table.add_value("cells", triangulation.n_global_active_cells());
     vmult_speedup_table.add_value("dofs", dof_handler.n_dofs());
+    vmult_speedup_table.add_value("batch", system_matrix->get_cells_per_batch());
     vmult_speedup_table.add_value("bk3_abstracted_vs_bk3", best_bk3 / best_bk3_abstracted);
-    vmult_speedup_table.add_value("bk3_vs_dealii", best_dealii / best_bk3);
-    vmult_speedup_table.add_value("batched_vs_dealii", best_dealii / best_batched);
-    vmult_speedup_table.add_value("batched_view_vs_dealii", best_dealii / best_batched_view);
-    vmult_speedup_table.add_value("batched_fused_vs_dealii", best_dealii / best_batched_fused);
-    vmult_speedup_table.add_value("dealii_new_vs_dealii", best_dealii / best_dealii_new);
-    vmult_speedup_table.add_value("batched_copy_vs_dealii", best_dealii / best_batched_copy);
-    vmult_speedup_table.add_value("batched_copy_fused_vs_dealii",
-                                  best_dealii / best_batched_copy_fused);
+    vmult_speedup_table.add_value("batched_vs_bk3", best_bk3 / best_batched);
+    vmult_speedup_table.add_value("batched_view_vs_bk3", best_bk3 / best_batched_view);
+    vmult_speedup_table.add_value("batched_fused_vs_bk3", best_bk3 / best_batched_fused);
+    vmult_speedup_table.add_value("batched_copy_vs_bk3", best_bk3 / best_batched_copy);
     vmult_speedup_table.add_value("batched_copy_fused_vs_bk3", best_bk3 / best_batched_copy_fused);
     vmult_speedup_table.add_value("batched_copy_fused_G_vs_bk3",
                                   best_bk3 / best_batched_copy_fused_G);
@@ -678,12 +646,11 @@ namespace multigrid
     // ground truth.
     vmult_norm_table.add_value("cells", triangulation.n_global_active_cells());
     vmult_norm_table.add_value("dofs", dof_handler.n_dofs());
+    vmult_norm_table.add_value("batch", system_matrix->get_cells_per_batch());
     vmult_norm_table.add_value("rel_err_bk3_abstracted_vs_bk3", rel_err_bk3_abstracted);
-    vmult_norm_table.add_value("rel_err_dealii_vs_bk3", rel_err_dealii);
     vmult_norm_table.add_value("rel_err_batched_vs_bk3", rel_err_batched);
     vmult_norm_table.add_value("rel_err_batched_fused_vs_bk3", rel_err_batched_fused);
     vmult_norm_table.add_value("rel_err_batched_view_vs_bk3", rel_err_batched_view);
-    vmult_norm_table.add_value("rel_err_dealii_new_vs_bk3", rel_err_dealii_new);
     vmult_norm_table.add_value("rel_err_batched_copy_vs_bk3", rel_err_batched_copy);
     vmult_norm_table.add_value("rel_err_batched_copy_fused_vs_bk3", rel_err_batched_copy_fused);
     vmult_norm_table.add_value("rel_err_batched_copy_fused_G_vs_bk3", rel_err_batched_copy_fused_G);
@@ -790,15 +757,27 @@ namespace multigrid
         pcout << "Total setup time: " << setup_time << std::endl;
         pcout << std::endl;
 
-        vmult_comparison_timing();
+        // the batch size is read by each vmult, nothing to set up again
+        for (const unsigned int batch : cells_per_batch)
+          {
+            system_matrix->set_cells_per_batch(batch);
+            // a batch beyond a kernel's team-size or scratch limit throws at
+            // launch; skip it, the table rows are only added at the end
+            try
+              {
+                vmult_comparison_timing();
+              }
+            catch (const std::exception &e)
+              {
+                pcout << "cells_per_batch " << batch << " skipped: " << e.what() << std::endl;
+              }
+          }
         pcout << std::endl;
         pcout << std::endl;
 
 
         if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
           {
-            vmult_timing_table.set_scientific("t_dealii", true);
-            vmult_timing_table.set_precision("t_dealii", 4);
             vmult_timing_table.set_scientific("t_bk3", true);
             vmult_timing_table.set_precision("t_bk3", 4);
             vmult_timing_table.set_scientific("t_bk3_abstracted", true);
@@ -809,8 +788,6 @@ namespace multigrid
             vmult_timing_table.set_precision("t_batched_fused", 4);
             vmult_timing_table.set_scientific("t_batched_view", true);
             vmult_timing_table.set_precision("t_batched_view", 4);
-            vmult_timing_table.set_scientific("t_dealii_new", true);
-            vmult_timing_table.set_precision("t_dealii_new", 4);
             vmult_timing_table.set_scientific("t_batched_copy", true);
             vmult_timing_table.set_precision("t_batched_copy", 4);
             vmult_timing_table.set_scientific("t_batched_copy_fused", true);
@@ -818,19 +795,23 @@ namespace multigrid
             vmult_timing_table.set_scientific("t_batched_copy_fused_G", true);
             vmult_timing_table.set_precision("t_batched_copy_fused_G", 4);
 
-            vmult_speedup_table.set_precision("bk3_vs_dealii", 3);
+            vmult_throughput_table.set_precision("bk3", 3);
+            vmult_throughput_table.set_precision("bk3_abstracted", 3);
+            vmult_throughput_table.set_precision("batched", 3);
+            vmult_throughput_table.set_precision("batched_fused", 3);
+            vmult_throughput_table.set_precision("batched_view", 3);
+            vmult_throughput_table.set_precision("batched_copy", 3);
+            vmult_throughput_table.set_precision("batched_copy_fused", 3);
+            vmult_throughput_table.set_precision("batched_copy_fused_G", 3);
+
             vmult_speedup_table.set_precision("bk3_abstracted_vs_bk3", 3);
-            vmult_speedup_table.set_precision("batched_vs_dealii", 3);
-            vmult_speedup_table.set_precision("batched_view_vs_dealii", 3);
-            vmult_speedup_table.set_precision("batched_fused_vs_dealii", 3);
-            vmult_speedup_table.set_precision("dealii_new_vs_dealii", 3);
-            vmult_speedup_table.set_precision("batched_copy_vs_dealii", 3);
-            vmult_speedup_table.set_precision("batched_copy_fused_vs_dealii", 3);
+            vmult_speedup_table.set_precision("batched_vs_bk3", 3);
+            vmult_speedup_table.set_precision("batched_view_vs_bk3", 3);
+            vmult_speedup_table.set_precision("batched_fused_vs_bk3", 3);
+            vmult_speedup_table.set_precision("batched_copy_vs_bk3", 3);
             vmult_speedup_table.set_precision("batched_copy_fused_vs_bk3", 3);
             vmult_speedup_table.set_precision("batched_copy_fused_G_vs_bk3", 3);
 
-            vmult_norm_table.set_scientific("rel_err_dealii_vs_bk3", true);
-            vmult_norm_table.set_precision("rel_err_dealii_vs_bk3", 3);
             vmult_norm_table.set_scientific("rel_err_bk3_abstracted_vs_bk3", true);
             vmult_norm_table.set_precision("rel_err_bk3_abstracted_vs_bk3", 3);
             vmult_norm_table.set_scientific("rel_err_batched_vs_bk3", true);
@@ -839,8 +820,6 @@ namespace multigrid
             vmult_norm_table.set_precision("rel_err_batched_fused_vs_bk3", 3);
             vmult_norm_table.set_scientific("rel_err_batched_view_vs_bk3", true);
             vmult_norm_table.set_precision("rel_err_batched_view_vs_bk3", 3);
-            vmult_norm_table.set_scientific("rel_err_dealii_new_vs_bk3", true);
-            vmult_norm_table.set_precision("rel_err_dealii_new_vs_bk3", 3);
             vmult_norm_table.set_scientific("rel_err_batched_copy_vs_bk3", true);
             vmult_norm_table.set_precision("rel_err_batched_copy_vs_bk3", 3);
             vmult_norm_table.set_scientific("rel_err_batched_copy_fused_vs_bk3", true);
@@ -852,8 +831,12 @@ namespace multigrid
             vmult_timing_table.write_text(std::cout);
 
             std::cout << std::endl;
+            std::cout << "-- vmult throughput [GDoF/s] --" << std::endl;
+            vmult_throughput_table.write_text(std::cout);
 
-            std::cout << "-- vmult speedup comparison (vs. vmult_dealii) --" << std::endl;
+            std::cout << std::endl;
+
+            std::cout << "-- vmult speedup comparison (vs. vmult_bk3) --" << std::endl;
             vmult_speedup_table.write_text(std::cout);
 
             std::cout << std::endl;

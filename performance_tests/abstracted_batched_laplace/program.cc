@@ -10,6 +10,7 @@
 #include <deal.II/base/utilities.h>
 
 #include <iostream>
+#include <sstream>
 #include <string>
 
 #include "abstracted_batched_laplace.h"
@@ -45,8 +46,8 @@
 
 namespace multigrid
 {
-  bool         deform_grid     = false;
-  unsigned int cells_per_batch = 0;
+  bool                      deform_grid     = false;
+  std::vector<unsigned int> cells_per_batch = {0};
 } // namespace multigrid
 
 using namespace dealii;
@@ -72,6 +73,8 @@ main(int argc, char *argv[])
                       << "Usage:" << std::endl
                       << "./program dimension degree minsize maxsize doubling deformed "
                       << "cells_per_batch" << std::endl
+                      << "cells_per_batch: comma-separated list, e.g. 0,1,2,4 "
+                      << "(0: the default rule), all timed on the same mesh" << std::endl
                       << "The parameters degree to maxsize are integers, "
                       << "the last selects between a square mesh or a doubling mesh" << std::endl;
           return 1;
@@ -90,7 +93,14 @@ main(int argc, char *argv[])
       if (argc > 6)
         deform_grid = argv[6][0] == 'd';
       if (argc > 7)
-        cells_per_batch = std::atoi(argv[7]);
+        {
+          cells_per_batch.clear();
+          std::stringstream list(argv[7]);
+          std::string       entry;
+          while (std::getline(list, entry, ','))
+            cells_per_batch.push_back(std::stoi(entry));
+          AssertThrow(!cells_per_batch.empty(), ExcMessage("Empty cells_per_batch list."));
+        }
 
       dimension = 3;
       AssertThrow(dimension == 2 || dimension == 3, ExcMessage("Dimension must be 2 or 3."));
@@ -105,8 +115,13 @@ main(int argc, char *argv[])
                   << "Maximum size:                   " << maxsize << std::endl
                   << "Use doubling mesh:              " << use_doubling_mesh << std::endl
                   << "Deformed mesh:                  " << deform_grid << std::endl
-                  << "Cells per batch (0: default):   " << cells_per_batch << std::endl
-                  << std::endl;
+                  << "Cells per batch (0: default):  ";
+      if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
+        {
+          for (const unsigned int batch : cells_per_batch)
+            std::cout << ' ' << batch;
+          std::cout << std::endl << std::endl;
+        }
 
       switch (degree)
         {
