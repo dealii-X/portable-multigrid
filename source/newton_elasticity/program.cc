@@ -88,6 +88,9 @@
 // --smoothing-range=r (default 15) sets the range [lambda_max / r,
 // lambda_max] the Chebyshev smoothers damp, --smoother-eig-iterations=N
 // (default 15) the CG iterations of their eigenvalue estimate.
+// --cg-eigenvalues prints with each solve the smallest and largest eigenvalue
+// of the preconditioned tangent that CG estimates (Lanczos; CG, not FCG),
+// signed, and the number of CG steps with negative curvature p'Ap < 0.
 // --amg-param=name=value or --amg-param=sublist>name=value (repeatable) sets
 // a MueLu parameter after the driver's own, e.g.
 // --amg-param="smoother: params>chebyshev: degree=4".
@@ -149,6 +152,7 @@
 #include <deal.II/lac/read_write_vector.h>
 #include <deal.II/lac/solver_cg.h>
 #include <deal.II/lac/solver_control.h>
+#include <deal.II/lac/tridiagonal_matrix.h>
 
 #include <deal.II/numerics/data_component_interpretation.h>
 #include <deal.II/numerics/data_out.h>
@@ -261,6 +265,7 @@ struct Options
   bool           device_memory        = false;
   bool           amg_deterministic    = false;
   bool           smoother_eigenvalues = false;
+  bool           cg_eigenvalues       = false;
   unsigned int   amg_eig_iterations   = 30;
   bool           macroscopic          = false;
   unsigned int   smoothing_degree     = 3;
@@ -951,6 +956,11 @@ run(const Options &options, const Material &material, const std::string &materia
           SolverFlexibleCG<VectorType> fcg(control);
           SolverBase<VectorType>      &solver =
             (pmg && options.flexible_cg) ? static_cast<SolverBase<VectorType> &>(fcg) : cg;
+          // (alpha, beta) per CG step; deal.II's eigenvalue slot drops the sign
+          std::vector<std::pair<double, double>> cg_coefficients;
+          if (options.cg_eigenvalues)
+            cg.connect_coefficients_slot([&](const double alpha, const double beta)
+                                         { cg_coefficients.emplace_back(alpha, beta); });
           if (cg_monitor > 0)
             solver.connect(
               [&](const unsigned int i, const double r, const VectorType &)
@@ -1110,6 +1120,27 @@ run(const Options &options, const Material &material, const std::string &materia
           time_cg += timer.wall_time();
 
           pcout << "  CG " << control.last_step();
+          if (cg_coefficients.size() > 1)
+            {
+              // Lanczos matrix as in SolverCG::compute_eigs_and_cond
+              const unsigned int        n = cg_coefficients.size();
+              TridiagonalMatrix<double> T(n, true);
+              double                    beta_alpha = 0.;
+              unsigned int              negative   = 0;
+              for (unsigned int i = 0; i < n; ++i)
+                {
+                  const auto [alpha, beta] = cg_coefficients[i];
+                  negative += (alpha < 0.);
+                  T(i, i)    = 1. / alpha + beta_alpha;
+                  beta_alpha = beta / alpha;
+                  if (i + 1 < n)
+                    T(i, i + 1) = std::sqrt(beta) / alpha;
+                }
+              T.compute_eigenvalues();
+              pcout << " [eigenvalues " << std::setprecision(3) << T.eigenvalue(0) << " ... "
+                    << T.eigenvalue(n - 1) << ", alpha < 0: " << negative << "]"
+                    << std::setprecision(6);
+            }
           if (pmg && options.amg_adaptive > 0.)
             {
               const double digits =
@@ -1306,6 +1337,8 @@ main(int argc, char *argv[])
         options.amg_eig_iterations = std::stoi(a.substr(21));
       else if (a.rfind("--amg-param=", 0) == 0)
         options.amg_parameters.push_back(a.substr(12));
+      else if (a == "--cg-eigenvalues")
+        options.cg_eigenvalues = true;
       else if (a == "--smoother-eigenvalues")
         options.smoother_eigenvalues = true;
       else if (a.rfind("--smoother-eig-iterations=", 0) == 0)
@@ -1390,6 +1423,7 @@ main(int argc, char *argv[])
                 << " [--amg-assembly=cells|host|check]"
                 << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
+                << " [--cg-eigenvalues]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
                 << " [--macroscopic] [--surface-tension=none|constant|wiechert]"
