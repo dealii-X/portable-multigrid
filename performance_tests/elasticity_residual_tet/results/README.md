@@ -64,6 +64,42 @@ p=1 ran only the element layout. linear stops at the same size in both
 precisions: host memory at p=1, the 2^30 local-DoF limit at p=2, 3. svk and
 ogden5 stop at GPU memory for the stored linearization.
 
+## Stored data: double, float, mixed
+
+In the tables above st stores in the precision of the row: double rows compute
+and store in double, float rows both in float. `program_mixed` computes in
+double and stores only the linearization data in float.
+
+Stored per point and bytes per mesh DoF (top sizes; float exactly half):
+
+```text
+material  per point   p=1 double/float   p=2 double/float   p=3 double/float
+linear      0              0 / 0              0 / 0              0 / 0
+svk         9 (grad u)   713 / 357          238 / 119          181 / 91
+ogden5     27 (folded)  2126 / 1066         712 / 357          542 / 272
+```
+
+p=1, element, mixed from job 5174786 (commit 92d5140,
+`tet-ladder-alex-5174786.out`), double and float from the tables above:
+
+```text
+                    tets     op    st    lin
+svk     double    128.4M   2.06  0.97  1.29
+svk     mixed     128.4M   2.09  1.36  1.43
+svk     float     255.3M   3.27  1.42  2.17
+ogden5  double     32.2M   0.43  0.26  0.65
+ogden5  mixed      64.1M   0.43  0.27  0.94
+ogden5  float      64.1M   1.23  0.77  1.01
+```
+
+- Size: ogden5 doubles (as float); svk unchanged (255M fails on the
+  linearization data in mixed, 51 GiB, as in double).
+- lin reads the data in every application: ogden5 0.65 -> 0.94, most of
+  float's 1.01; svk 1.29 -> 1.43, compute still in double.
+- st writes it once: svk 0.97 -> 1.36; ogden5 unchanged, the eigensolver
+  still runs in double.
+- op stores nothing: unchanged.
+
 ## Hex reference
 
 `performance_tests/elasticity_residual` on Alex, jobs 5155331 (p=2 double),
