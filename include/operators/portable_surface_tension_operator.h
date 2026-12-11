@@ -70,9 +70,10 @@ namespace Portable
 
   namespace internal
   {
-    // the data of the faces and the parts of both kernels: one team per face,
-    // the cell DoFs of a vector in team scratch, Grad u at a face point, and
-    // the test integral (Grad v, X_q) over dS0 added to dst
+    // the data of the faces and the parts of the kernels: one face per thread
+    // of a team, its work over the vector lanes, the cell DoFs of a vector in
+    // thread scratch, Grad u at a face point, and the test integral
+    // (Grad v, X_q) over dS0 added to dst
     template <int dim, typename Number>
     struct SurfaceTensionKernelBase
     {
@@ -91,13 +92,34 @@ namespace Portable
       unsigned int                                     n_base;
       unsigned int                                     n_q;
 
+      // the face of a thread; past the last face if the league is not full
+      KOKKOS_FUNCTION unsigned int
+      face_index(const TeamHandle &team) const
+      {
+        return team.league_rank() * team.team_size() + team.team_rank();
+      }
+
+      KOKKOS_FUNCTION bool
+      valid(const unsigned int face) const
+      {
+        return face < face_numbers.extent(0);
+      }
+
+      // makes the scratch writes of all lanes of a face visible to all
+      // (Kokkos::single ends with __syncwarp of the lanes on CUDA)
+      KOKKOS_FUNCTION static void
+      lane_barrier(const TeamHandle &team)
+      {
+        Kokkos::single(Kokkos::PerThread(team), []() {});
+      }
+
       KOKKOS_FUNCTION void
       load(const TeamHandle  &team,
            const unsigned int face,
            const Number      *src,
            const ScratchView &values) const
       {
-        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, dim * n_base),
+        Kokkos::parallel_for(Kokkos::ThreadVectorRange(team, dim * n_base),
                              [&](const unsigned int i) { values(i) = src[dof_indices(face, i)]; });
       }
 
@@ -160,7 +182,7 @@ namespace Portable
                 Number            *dst) const
       {
         const unsigned int face_no = face_numbers(face);
-        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, dim * n_base),
+        Kokkos::parallel_for(Kokkos::ThreadVectorRange(team, dim * n_base),
                              [&](const unsigned int i)
                              {
                                const unsigned int c = i / n_base, b = i % n_base;
@@ -203,16 +225,18 @@ namespace Portable
       KOKKOS_FUNCTION void
       operator()(const TeamHandle &team) const
       {
-        const unsigned int face = team.league_rank();
-        ScratchView        u(team.team_scratch(0), dim * this->n_base);
-        ScratchView        grad(team.team_scratch(0), this->n_q * dim * dim);
+        const unsigned int face = this->face_index(team);
+        if (!this->valid(face))
+          return;
+        ScratchView u(team.thread_scratch(0), dim * this->n_base);
+        ScratchView grad(team.thread_scratch(0), this->n_q * dim * dim);
 
         this->load(team, face, src, u);
-        team.team_barrier();
+        this->lane_barrier(team);
 
         Number area = 0.;
         Kokkos::parallel_reduce(
-          Kokkos::TeamThreadRange(team, this->n_q),
+          Kokkos::ThreadVectorRange(team, this->n_q),
           [&](const unsigned int q, Number &sum)
           {
             const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
@@ -224,19 +248,18 @@ namespace Portable
           area);
 
         const Number gamma = tension(face, area);
-        Kokkos::single(Kokkos::PerTeam(team),
+        Kokkos::single(Kokkos::PerThread(team),
                        [&]()
                        {
                          areas(face)             = area;
                          tension_values(face, 0) = gamma;
                          tension_values(face, 1) = tension.derivative(face, area);
                        });
-        team.team_barrier();
 
         if (dst == nullptr)
           return;
 
-        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, this->n_q),
+        Kokkos::parallel_for(Kokkos::ThreadVectorRange(team, this->n_q),
                              [&](const unsigned int q)
                              {
                                Tensor<2, dim, Number> grad_u;
@@ -250,7 +273,7 @@ namespace Portable
                                                        q,
                                                        (gamma * this->JxW(face, q)) * P);
                              });
-        team.team_barrier();
+        this->lane_barrier(team);
         this->integrate(team, face, grad, dst);
       }
     };
@@ -259,7 +282,7 @@ namespace Portable
 
     // the tangent in the direction w at the linearization u:
     // (Grad v, gamma (d^2||n*||/dF^2) : Grad w + dgamma/dS dS[w] d||n*||/dF)
-    // over dS0, dS[w] = sum_q (d||n*||/dF : Grad w) dS0 by a team reduction
+    // over dS0, dS[w] = sum_q (d||n*||/dF : Grad w) dS0 by a lane reduction
     template <int dim, typename Number>
     struct SurfaceTensionTangentKernel : SurfaceTensionKernelBase<dim, Number>
     {
@@ -284,21 +307,23 @@ namespace Portable
       KOKKOS_FUNCTION void
       operator()(const TeamHandle &team) const
       {
-        const unsigned int face = team.league_rank();
-        ScratchView        u(team.team_scratch(0), dim * this->n_base);
-        ScratchView        w(team.team_scratch(0), dim * this->n_base);
-        ScratchView        tensors(team.team_scratch(0), this->n_q * dim * dim);
+        const unsigned int face = this->face_index(team);
+        if (!this->valid(face))
+          return;
+        ScratchView u(team.thread_scratch(0), dim * this->n_base);
+        ScratchView w(team.thread_scratch(0), dim * this->n_base);
+        ScratchView tensors(team.thread_scratch(0), this->n_q * dim * dim);
 
         this->load(team, face, linearization, u);
         this->load(team, face, src, w);
-        team.team_barrier();
+        this->lane_barrier(team);
 
         const Number gamma   = tension_values(face, 0);
         const Number d_gamma = tension_values(face, 1);
 
         Number d_area = 0.;
         Kokkos::parallel_reduce(
-          Kokkos::TeamThreadRange(team, this->n_q),
+          Kokkos::ThreadVectorRange(team, this->n_q),
           [&](const unsigned int q, Number &sum)
           {
             const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
@@ -317,11 +342,10 @@ namespace Portable
             sum += P_H * dS0;
           },
           d_area);
-        team.team_barrier();
 
         if (d_gamma != Number(0.))
           {
-            Kokkos::parallel_for(Kokkos::TeamThreadRange(team, this->n_q),
+            Kokkos::parallel_for(Kokkos::ThreadVectorRange(team, this->n_q),
                                  [&](const unsigned int q)
                                  {
                                    const Tensor<2, dim, Number> P =
@@ -338,8 +362,8 @@ namespace Portable
                                          tensors(q * dim * dim + c * dim + d) += factor * value;
                                        }
                                  });
-            team.team_barrier();
           }
+        this->lane_barrier(team);
         this->integrate(team, face, tensors, dst);
       }
     };
@@ -410,8 +434,7 @@ namespace Portable
     };
 
 
-    // dst += scale int N . v dS0: one team per face, the sum over the face
-    // points per cell DoF
+    // dst += scale int N . v dS0: the sum over the face points per cell DoF
     template <int dim, typename Number>
     struct NormalLoadKernel : SurfaceTensionKernelBase<dim, Number>
     {
@@ -427,8 +450,11 @@ namespace Portable
       KOKKOS_FUNCTION void
       operator()(const TeamHandle &team) const
       {
-        const unsigned int face = team.league_rank(), face_no = this->face_numbers(face);
-        Kokkos::parallel_for(Kokkos::TeamThreadRange(team, dim * this->n_base),
+        const unsigned int face = this->face_index(team);
+        if (!this->valid(face))
+          return;
+        const unsigned int face_no = this->face_numbers(face);
+        Kokkos::parallel_for(Kokkos::ThreadVectorRange(team, dim * this->n_base),
                              [&](const unsigned int i)
                              {
                                const unsigned int c = i / this->n_base, b = i % this->n_base;
@@ -531,6 +557,33 @@ namespace Portable
     template <typename Tension>
     void
     run(const VectorType &u, const Tension &tension, VectorType *dst) const;
+
+    // one face per thread of a team, the work of a face over the smallest
+    // power of two of vector lanes >= max(dim n_base, n_q), up to 32;
+    // threads_per_team / lanes faces per team
+    template <typename Kernel>
+    Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>
+    face_policy(const Kernel &kernel, const std::size_t scratch_per_face) const
+    {
+      using Policy                   = Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>;
+      constexpr int threads_per_team = 128;
+      const int     n_lanes          = std::max<int>(dim * n_base, n_q);
+      int           lanes            = 1;
+      while (lanes < n_lanes && lanes < 32)
+        lanes *= 2;
+      lanes = std::min(lanes, Policy::vector_length_max());
+
+      Policy probe(1, Kokkos::AUTO, lanes);
+      probe.set_scratch_size(0, Kokkos::PerThread(scratch_per_face));
+      const int faces_per_team =
+        std::max(1,
+                 std::min(threads_per_team / lanes,
+                          probe.team_size_max(kernel, Kokkos::ParallelForTag())));
+
+      Policy policy((n_faces() + faces_per_team - 1) / faces_per_team, faces_per_team, lanes);
+      policy.set_scratch_size(0, Kokkos::PerThread(scratch_per_face));
+      return policy;
+    }
 
     void
     set_base(internal::SurfaceTensionKernelBase<dim, Number> &kernel) const
@@ -722,10 +775,9 @@ namespace Portable
         kernel.dst            = (dst != nullptr) ? r_local.get_values() : nullptr;
         kernel.tension        = tension;
 
-        using Policy = Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>;
-        Policy policy(n_faces(), Kokkos::AUTO);
-        policy.set_scratch_size(0, Kokkos::PerTeam(Kernel::scratch_size(n_base, n_q)));
-        Kokkos::parallel_for("SurfaceTensionOperator::residual", policy, kernel);
+        Kokkos::parallel_for("SurfaceTensionOperator::residual",
+                             face_policy(kernel, Kernel::scratch_size(n_base, n_q)),
+                             kernel);
         Kokkos::fence();
       }
     linearized = (dst != nullptr);
@@ -770,10 +822,9 @@ namespace Portable
         kernel.src            = src_local.get_values();
         kernel.dst            = r_local.get_values();
 
-        using Policy = Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>;
-        Policy policy(n_faces(), Kokkos::AUTO);
-        policy.set_scratch_size(0, Kokkos::PerTeam(Kernel::scratch_size(n_base, n_q)));
-        Kokkos::parallel_for("SurfaceTensionOperator::vmult", policy, kernel);
+        Kokkos::parallel_for("SurfaceTensionOperator::vmult",
+                             face_policy(kernel, Kernel::scratch_size(n_base, n_q)),
+                             kernel);
         Kokkos::fence();
       }
 
@@ -798,8 +849,7 @@ namespace Portable
         kernel.dst          = r_local.get_values();
         kernel.scale        = scale;
         Kokkos::parallel_for("SurfaceTensionOperator::add_normal_load",
-                             Kokkos::TeamPolicy<typename Kernel::ExecutionSpace>(n_faces(),
-                                                                                 Kokkos::AUTO),
+                             face_policy(kernel, 0),
                              kernel);
         Kokkos::fence();
       }
