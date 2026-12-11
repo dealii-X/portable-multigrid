@@ -100,9 +100,36 @@ ogden5  float      64.1M   1.23  0.77  1.01
   still runs in double.
 - op stores nothing: the same kernel as double ("=").
 
-p=2 and p=3, all three precisions in one job: 5174785 (commit 92d5140,
-`tet-levels-alex-5174785.out`), A100 **40 GB**, 3,645,000 tets (15.6M mesh
-DoFs at p=2, 51.0M at p=3), min time. Layouts as in the double tables.
+p=2 and p=3, mixed at the largest size from jobs 5174787 (p=2) and 5174788
+(p=3) (commit 92d5140, `tet-ladder-alex-5174787.out`, `-5174788.out`), double
+and float from the tables above. Layouts as in the double tables.
+
+```text
+p  material  layout   precision    tets     op    st    lin
+2  svk       element  double      64.1M   4.14  2.87  2.47
+2  svk       element  mixed       64.1M      =  3.31  2.48
+2  svk       element  float       64.1M   6.84  4.58  4.61
+2  ogden5    element  double      15.9M   1.11  0.58  1.39
+2  ogden5    element  mixed       32.2M      =  0.61  1.93
+2  ogden5    element  float       32.2M   2.90  1.44  2.85
+3  svk       packed   double      15.9M   2.03  1.94  1.50
+3  svk       packed   mixed       32.2M      =  1.97  1.50
+3  svk       packed   float       32.2M   4.53  4.15  3.85
+3  ogden5    packed   double       8.0M   0.87  0.43  1.38
+3  ogden5    packed   mixed       15.9M      =  0.43  1.43
+3  ogden5    packed   float       15.9M   2.89  1.65  3.15
+```
+
+- Size: mixed reaches the float size where the stored data is the limit
+  (ogden5 p=2, 3; svk p=3); svk p=2 stops at 64.1M in all three.
+- lin: ogden5 1.39x at p=2, 1.04x at p=3 (compute-bound); svk unchanged.
+- st: svk p=2 1.15x; otherwise unchanged.
+- svk p=3 element (not shown): mixed lin slower than double, 0.77 -> 0.68,
+  as in the level run below.
+
+The same comparison at one size, all three precisions in one job: 5174785
+(commit 92d5140, `tet-levels-alex-5174785.out`), A100 **40 GB**, 3,645,000
+tets (15.6M mesh DoFs at p=2, 51.0M at p=3), min time.
 
 ```text
 p  material  layout   precision    op    st    lin
