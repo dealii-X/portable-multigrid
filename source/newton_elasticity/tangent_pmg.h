@@ -537,7 +537,8 @@ TangentPMG<dim, Number, Material, Levels, AMGMaterial>::update(const VectorType 
       data.degree              = smoothing_degree;
       data.eig_cg_n_iterations = smoother_eigenvalue_iterations;
       data.preconditioner      = levels[l].matrix->get_matrix_diagonal_inverse();
-      data.constraints.copy_from(*levels[l].transfer_constraints);
+      // no constraints: the level operators are the identity with diagonal 1
+      // on constrained and prescribed DoFs, and copying them costs O(n)
       smoothers[l].initialize(*levels[l].matrix, data);
       if (report_smoother_eigenvalues)
         {
