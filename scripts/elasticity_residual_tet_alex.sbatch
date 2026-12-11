@@ -11,7 +11,8 @@
 # every material (= storage level) with every layout of the threads and
 # degree, QGaussSimplex(degree + 1), in double (program) and float
 # (program_float). One program run per combination; the GPU memory is sampled
-# every 0.5 s and its peak printed per run.
+# every 0.5 s and its peak printed per run. The job first builds the programs
+# of NUMBERS in BUILD (cmake re-run: new targets of the checked-out commit).
 #
 #   NUMBERS="double float"
 #   MATERIALS="linear svk svk0 ogden ogden0 ogden2 ogden3 ogden4 ogden5"
@@ -34,6 +35,17 @@ RUN_TIMEOUT=${RUN_TIMEOUT:-900}
 ENV=${ENV:-$HOME/sw/env-alex-a100.sh}
 
 source "$ENV"
+
+targets=""
+for number in $NUMBERS; do
+  case $number in
+    double) targets="$targets performance_tests.elasticity_residual_tet" ;;
+    float) targets="$targets performance_tests.elasticity_residual_tet_float" ;;
+  esac
+done
+echo "commit $(git -C "$(dirname "$BUILD")" rev-parse --short HEAD)"
+cmake "$BUILD" > /dev/null
+make -C "$BUILD" -j ${SLURM_CPUS_PER_TASK:-16} $targets || exit 1
 
 DIR=$BUILD/performance_tests/elasticity_residual_tet
 ldd $DIR/program | grep -E 'libdeal_II|libkokkoscore'
