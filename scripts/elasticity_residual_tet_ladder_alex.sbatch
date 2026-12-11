@@ -17,7 +17,7 @@
 # left by a killed build: rmdir BUILD/.elasticity_residual_tet.lock). One job
 # per degree: sbatch --export=ALL,DEGREES=1 (p=1 is the slowest, host setup).
 #
-#   NUMBERS="double float"
+#   NUMBERS="double float"  (mixed: double, the linearization data in float)
 #   MATERIALS="linear svk ogden5"
 #   DEGREES="1 2 3"
 #   LAYOUTS_1="element" LAYOUTS_2="element packed" LAYOUTS_3="packed"
@@ -48,6 +48,7 @@ for number in $NUMBERS; do
   case $number in
     double) targets="$targets performance_tests.elasticity_residual_tet" ;;
     float) targets="$targets performance_tests.elasticity_residual_tet_float" ;;
+    mixed) targets="$targets performance_tests.elasticity_residual_tet_mixed" ;;
   esac
 done
 echo "commit $(git -C "$(dirname "$BUILD")" rev-parse --short HEAD)"
@@ -80,6 +81,7 @@ for degree in $DEGREES; do
     case $number in
       double) PROGRAM=$DIR/program ;;
       float) PROGRAM=$DIR/program_float ;;
+      mixed) PROGRAM=$DIR/program_mixed ;;
     esac
     for material in $MATERIALS; do
       for layout in $layouts; do

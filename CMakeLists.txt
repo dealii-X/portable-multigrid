@@ -147,11 +147,24 @@ if(TARGET performance_tests.elasticity_residual_tet)
     ${CMAKE_SOURCE_DIR}/include)
   target_compile_definitions(performance_tests.elasticity_residual_tet_float PRIVATE
     ELASTICITY_RESIDUAL_TET_NUMBER=float)
+  # double, the linearization data stored in float
+  add_executable(performance_tests.elasticity_residual_tet_mixed
+    ${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual_tet/program.cc)
+  deal_ii_setup_target(performance_tests.elasticity_residual_tet_mixed)
+  set_target_properties(performance_tests.elasticity_residual_tet_mixed PROPERTIES
+    OUTPUT_NAME program_mixed
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/performance_tests/elasticity_residual_tet)
+  target_include_directories(performance_tests.elasticity_residual_tet_mixed PRIVATE
+    ${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual_tet
+    ${CMAKE_SOURCE_DIR}/include)
+  target_compile_definitions(performance_tests.elasticity_residual_tet_mixed PRIVATE
+    PORTABLE_ELASTICITY_LINEARIZATION_SINGLE_PRECISION)
   include(${CMAKE_SOURCE_DIR}/performance_tests/elasticity_residual_tet/instantiations.cmake)
   # one translation unit per (material, degree), compiled in parallel
   elasticity_residual_tet_sources(_elasticity_residual_tet_src)
   foreach(_target performance_tests.elasticity_residual_tet
-                  performance_tests.elasticity_residual_tet_float)
+                  performance_tests.elasticity_residual_tet_float
+                  performance_tests.elasticity_residual_tet_mixed)
     target_sources(${_target} PRIVATE ${_elasticity_residual_tet_src})
     elasticity_residual_tet_instantiations(${_target})
   endforeach()

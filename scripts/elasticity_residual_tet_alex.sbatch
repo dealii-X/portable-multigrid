@@ -9,8 +9,9 @@
 # Storage levels of the linearized elasticity operator on tetrahedra
 # (performance_tests/elasticity_residual_tet) on one A100 (40 GB) of Alex:
 # every material (= storage level) with every layout of the threads and
-# degree, QGaussSimplex(degree + 1), in double (program) and float
-# (program_float). One program run per combination; the GPU memory is sampled
+# degree, QGaussSimplex(degree + 1), in double (program), float
+# (program_float) or double with the linearization data in float
+# (program_mixed). One program run per combination; the GPU memory is sampled
 # every 0.5 s and its peak printed per run. The job first builds the programs
 # of NUMBERS in BUILD (cmake re-run: new targets of the checked-out commit).
 #
@@ -41,6 +42,7 @@ for number in $NUMBERS; do
   case $number in
     double) targets="$targets performance_tests.elasticity_residual_tet" ;;
     float) targets="$targets performance_tests.elasticity_residual_tet_float" ;;
+    mixed) targets="$targets performance_tests.elasticity_residual_tet_mixed" ;;
   esac
 done
 echo "commit $(git -C "$(dirname "$BUILD")" rev-parse --short HEAD)"
@@ -61,6 +63,7 @@ for number in $NUMBERS; do
   case $number in
     double) PROGRAM=$DIR/program ;;
     float) PROGRAM=$DIR/program_float ;;
+    mixed) PROGRAM=$DIR/program_mixed ;;
   esac
   for degree in $DEGREES; do
     case $degree in
