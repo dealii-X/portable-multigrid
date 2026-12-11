@@ -100,6 +100,34 @@ ogden5  float      64.1M   1.23  0.77  1.01
   still runs in double.
 - op stores nothing: the same kernel as double ("=").
 
+p=2 and p=3, all three precisions in one job: 5174785 (commit 92d5140,
+`tet-levels-alex-5174785.out`), A100 **40 GB**, 3,645,000 tets (15.6M mesh
+DoFs at p=2, 51.0M at p=3), min time. Layouts as in the double tables.
+
+```text
+p  material  layout   precision    op    st    lin
+2  svk       element  double     3.13  2.71  2.43
+2  svk       element  mixed         =  3.26  2.42
+2  svk       element  float      5.34  4.62  4.38
+2  ogden5    element  double     1.05  0.57  1.27
+2  ogden5    element  mixed         =  0.59  1.81
+2  ogden5    element  float      2.47  1.37  2.48
+3  svk       packed   double     2.03  1.96  1.51
+3  svk       packed   mixed         =  1.98  1.51
+3  svk       packed   float      4.50  4.26  3.94
+3  ogden5    packed   double     0.87  0.43  1.31
+3  ogden5    packed   mixed         =  0.43  1.43
+3  ogden5    packed   float      2.89  1.64  3.08
+```
+
+- lin: ogden5 gains 1.43x at p=2, 1.10x at p=3; svk unchanged.
+- st: svk p=2 1.20x (writes 9 numbers per point); otherwise unchanged.
+- svk p=3 element (not shown) is the exception: mixed lin is slower than
+  double, 0.74 -> 0.62. Not explained.
+- op min times are bimodal in this job (svk p=2 packed double: min 6.84 ms,
+  median 8.71 ms; mixed: 8.70 / 8.70), so double and mixed op can differ
+  in the file although they are the same kernel.
+
 ## Hex reference
 
 `performance_tests/elasticity_residual` on Alex, jobs 5155331 (p=2 double),
