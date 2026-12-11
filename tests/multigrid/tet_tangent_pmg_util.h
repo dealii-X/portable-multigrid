@@ -153,7 +153,7 @@ test(const std::string &name,
   FineLevel fine_level(dof_handler, constraints, material, prescribed);
 
   TetTangentPMG<double, Material> pmg(
-    fine_level, constraints, prescribed, material, level_setup, 3, 1e-6, coarse_solver);
+    fine_level, constraints, prescribed, material, material, level_setup, 3, 1e-6, coarse_solver);
 
   const IndexSet relevant = DoFTools::extract_locally_relevant_dofs(dof_handler);
   HostVector     u(dof_handler.locally_owned_dofs(), relevant, comm), b(u);
