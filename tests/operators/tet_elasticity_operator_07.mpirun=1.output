@@ -1,0 +1,13 @@
+
+DEAL::svk, degree = 1, cells = 135, volume 1.01643 -> 1.06189
+DEAL::P: OK, volumes: OK
+DEAL::svk, degree = 2, cells = 135, volume 1.01643 -> 1.06255
+DEAL::P: OK, volumes: OK
+DEAL::svk, degree = 3, cells = 135, volume 1.01643 -> 1.06255
+DEAL::P: OK, volumes: OK
+DEAL::ogden folded, degree = 1, cells = 135, volume 1.01643 -> 1.06189
+DEAL::P: OK, volumes: OK
+DEAL::ogden folded, degree = 2, cells = 135, volume 1.01643 -> 1.06255
+DEAL::P: OK, volumes: OK
+DEAL::ogden folded, degree = 3, cells = 135, volume 1.01643 -> 1.06255
+DEAL::P: OK, volumes: OK
