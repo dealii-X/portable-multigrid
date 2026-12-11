@@ -23,6 +23,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -296,6 +297,12 @@ namespace Portable
     template <typename MatrixAccess>
     void
     add_linearized_matrix(const MatrixAccess &matrix) const;
+
+    // the integrals over the domain of P = material.stress(grad u)
+    // (row-major, dim * dim numbers), of 1 and of det(F), summed over the
+    // ranks, as ElasticityOperator::integrate_stress()
+    std::array<double, dim * dim + 2>
+    integrate_stress(const VectorType &u) const;
 
     // the stored linearization data, shared with an operator of another
     // number type on the same mesh (same storage type, quadrature and layout)
@@ -1114,6 +1121,91 @@ namespace Portable
           });
         Kokkos::fence();
       }
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  std::array<double, 3 * 3 + 2>
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::integrate_stress(
+    const VectorType &u) const
+  {
+    constexpr unsigned int nm     = n_shape_functions;
+    constexpr unsigned int nq     = n_q_points;
+    constexpr unsigned int n_sums = dim * dim + 2;
+
+    const Kokkos::View<double *[n_sums], DeviceSpace> sums("TetElasticityOperator stress sums",
+                                                           n_owned_cells);
+    const internal::TetGlobalAccess<number, nm>       access{dof_indices, u.get_values(), nullptr};
+    const Material                                    point_material = material;
+    const Kokkos::View<const number *, DeviceSpace>   G(geometry);
+    const Kokkos::View<const number *, DeviceSpace>   db(shape_gradients);
+    const Kokkos::View<const number *, DeviceSpace>   weights(quadrature_weights);
+
+    u.update_ghost_values();
+    Kokkos::parallel_for(
+      "TetElasticityOperator stress sums",
+      Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
+      KOKKOS_LAMBDA(const std::size_t cell) {
+        // J[d][a] = d xi_d / d x_a
+        const number det = G(10 * cell);
+        number       J[3][3];
+        for (unsigned int d = 0; d < 3; ++d)
+          for (unsigned int a = 0; a < 3; ++a)
+            J[d][a] = G(10 * cell + 1 + 3 * d + a);
+        number values[3][nm];
+        for (unsigned int c = 0; c < 3; ++c)
+          for (unsigned int i = 0; i < nm; ++i)
+            values[c][i] = access.read(c, cell, i);
+
+        double local[n_sums] = {};
+        for (unsigned int q = 0; q < nq; ++q)
+          {
+            Tensor<2, dim, number> grad_u;
+            for (unsigned int i = 0; i < nm; ++i)
+              for (unsigned int a = 0; a < 3; ++a)
+                {
+                  const number grad = db((0 * nq + q) * nm + i) * J[0][a] +
+                                      db((1 * nq + q) * nm + i) * J[1][a] +
+                                      db((2 * nq + q) * nm + i) * J[2][a];
+                  for (unsigned int c = 0; c < 3; ++c)
+                    grad_u[c][a] += values[c][i] * grad;
+                }
+            const Tensor<2, dim, number> P = point_material.stress(grad_u);
+            Tensor<2, dim, number>       F = grad_u;
+            for (unsigned int d = 0; d < 3; ++d)
+              F[d][d] += number(1.);
+            const double JxW = static_cast<double>(det * weights(q));
+            for (unsigned int d = 0; d < 3; ++d)
+              for (unsigned int e = 0; e < 3; ++e)
+                local[3 * d + e] += static_cast<double>(P[d][e]) * JxW;
+            local[9] += JxW;
+            local[10] += static_cast<double>(determinant(F)) * JxW;
+          }
+        for (unsigned int k = 0; k < n_sums; ++k)
+          sums(cell, k) = local[k];
+      });
+    Kokkos::fence();
+    u.zero_out_ghost_values();
+
+    std::array<double, n_sums> result;
+    for (unsigned int k = 0; k < n_sums; ++k)
+      {
+        double sum = 0.;
+        Kokkos::parallel_reduce(
+          "TetElasticityOperator stress sum",
+          Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_owned_cells),
+          KOKKOS_LAMBDA(const std::size_t cell, double &partial) { partial += sums(cell, k); },
+          sum);
+        result[k] = sum;
+      }
+    for (double &value : result)
+      value = Utilities::MPI::sum(value, partitioner->get_mpi_communicator());
+    return result;
   }
 
 
