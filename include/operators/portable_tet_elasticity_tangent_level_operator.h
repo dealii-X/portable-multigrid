@@ -61,6 +61,16 @@ namespace Portable
       linearize(tmp, u);
     }
 
+    // linearized at u with the data stored by other, a TetElasticityOperator
+    // of another number type on the same mesh: shared, not recomputed
+    template <typename OtherOperator>
+    void
+    linearize_shared(const VectorType &u, const OtherOperator &other)
+    {
+      op.set_linearization_values(other.get_linearization_values());
+      linearization_point = &u;
+    }
+
     Operator &
     get_operator()
     {
