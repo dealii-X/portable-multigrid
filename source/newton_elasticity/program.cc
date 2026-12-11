@@ -62,10 +62,10 @@
 // --pmg preconditions CG by polynomial multigrid (tangent_pmg.h): degrees
 // p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 5), CG to
 // the relative --coarse-tol (default 1e-3) on degree 1, flexible CG outside
-// (--outer=fcg, default) or plain CG (--outer=cg). With a deal.II with
+// (--outer=fcg) or plain CG (--outer=cg). With a deal.II with
 // Trilinos Tpetra + MueLu, --coarse=amg-cg preconditions that CG by a MueLu
 // V-cycle and --coarse=amg replaces it by one V-cycle (tangent_muelu.h; then
-// the multigrid is a fixed operator and --outer=cg applies); also for
+// the multigrid is a fixed operator and plain CG is the default); also for
 // degree 1, where the V-cycle is the whole preconditioner. --amg-every=K
 // rebuilds the MueLu hierarchy in every K-th Newton iteration of a load step
 // (default 1; large K: once per load step). --amg-adaptive=f keeps the
@@ -1227,6 +1227,7 @@ main(int argc, char *argv[])
 
   Options             options;
   std::vector<char *> args;
+  bool                outer_given = false;
   for (int i = 0; i < argc; ++i)
     {
       const std::string a = argv[i];
@@ -1267,10 +1268,11 @@ main(int argc, char *argv[])
         options.macroscopic = true;
       else if (a == "--pmg")
         options.pmg = true;
-      else if (a == "--outer=cg")
-        options.flexible_cg = false;
-      else if (a == "--outer=fcg")
-        options.flexible_cg = true;
+      else if (a == "--outer=cg" || a == "--outer=fcg")
+        {
+          options.flexible_cg = (a == "--outer=fcg");
+          outer_given         = true;
+        }
       else if (a == "--tangent=float")
         options.float_tangent = true;
       else if (a == "--tangent=double")
@@ -1351,6 +1353,9 @@ main(int argc, char *argv[])
     }
   argc = args.size();
   argv = args.data();
+  // one MueLu V-cycle on degree 1: a fixed preconditioner, plain CG suffices
+  if (!outer_given)
+    options.flexible_cg = options.coarse_solver != CoarseSolver::amg_vcycle;
   AssertThrow(options.surface_tension == "none" || options.time_step > 0.,
               ExcMessage("--surface-tension needs --time-step=dt > 0"));
   AssertThrow((options.pressure_baseline == 0. && options.pressure_amplitude == 0.) ||
