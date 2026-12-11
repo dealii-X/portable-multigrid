@@ -12,9 +12,10 @@
 
 // Test the launch parameters of a batched cell loop,
 // Copy::Portable::internal::batched::compute_batch_size() and make_team_policy():
-// the automatic batch size is the largest one whose cell data fits
-// cell_data_bytes_per_batch, the team scratch memory fits the limit of the
-// backend and is enough for SharedData::reinit(), and teams that handle the
+// the automatic batch size is batched::default_batch_size() for one thread
+// per line of quadrature points, reduced only as far as needed for the team
+// scratch memory to fit the limit of the backend, the team scratch memory fits
+// the limit of the backend and is enough for SharedData::reinit(), and teams that handle the
 // batches league_rank(), league_rank() + league_size(), ... visit each cell
 // of each color exactly once. Team and league sizes and the limit of the
 // team scratch memory depend on the backend and are only checked, not
@@ -149,22 +150,17 @@ test(const bool use_coloring)
 
             if (requested_batch_size == numbers::invalid_unsigned_int)
               {
-                // values, gradients and scratch pad of one cell
-                const std::size_t cell_data_bytes =
-                  (n_components * (1 + dim) * n_q_points_per_cell +
-                   precomputed_data[0].scratch_pad_size) *
-                  sizeof(Number);
-                ok = ok &&
-                     (batch_size == 1 || batch_size * cell_data_bytes <=
-                                           batched::cell_data_bytes_per_batch);
+                const int default_batch_size =
+                  batched::default_batch_size(n_q_points_per_cell /
+                                              n_q_points_1d);
+                ok = ok && batch_size <= default_batch_size;
                 // not a smaller batch than necessary
-                if (batched::shmem_size<dim, Number>(n_q_points_per_cell,
-                                                     batch_size + 1,
-                                                     1,
-                                                     precomputed_data) <=
-                    scratch_size_max)
-                  ok = ok && (batch_size + 1) * cell_data_bytes >
-                               batched::cell_data_bytes_per_batch;
+                if (batch_size < default_batch_size)
+                  ok = ok && batched::shmem_size<dim, Number>(
+                               n_q_points_per_cell,
+                               batch_size + 1,
+                               1,
+                               precomputed_data) > scratch_size_max;
               }
             else
               ok = ok && batch_size <= static_cast<int>(requested_batch_size);
@@ -242,7 +238,7 @@ main()
       test<3, 2, 3, 3>(use_coloring);
       // more quadrature points than dofs per cell
       test<3, 2, 4, 1>(use_coloring);
-      // one cell needs more than cell_data_bytes_per_batch
+      // five cells per batch, fewer where the scratch memory limit requires
       test<3, 4, 5, 3>(use_coloring);
     }
 

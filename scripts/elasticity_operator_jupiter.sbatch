@@ -23,7 +23,7 @@
 #   RUN_TIMEOUT=1800   seconds per program run (an OOM can hang the ranks)
 #   REPS=20            repetitions per variant
 #   BATCHES="0"        cells per batch for all but vmult_dealii, one program
-#                      run each; 0 = the benchmark's rule
+#                      run each; 0 = the default rule
 #   BUILD=$HOME/codes/dealiiX-elasticity/build-elasticity-operator
 # A run whose srun fails with a SLURM communication error ("Unable to confirm
 # allocation", "Socket timed out") is retried up to 3 times, 60 s apart.

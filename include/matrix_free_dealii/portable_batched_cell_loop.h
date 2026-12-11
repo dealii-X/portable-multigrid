@@ -37,11 +37,45 @@ namespace Copy
       namespace batched
       {
         /**
-         * Team scratch memory in bytes that the cells of one batch may use
-         * for values, gradients and scratch pads when the batch size is chosen
-         * automatically. The shape data of a team comes on top.
+         * Threads of a warp and the largest team of the automatic batch size,
+         * see default_batch_size().
          */
-        inline constexpr std::size_t cell_data_bytes_per_batch = 10800;
+        inline constexpr unsigned int warp_size             = 32;
+        inline constexpr unsigned int max_threads_per_batch = 128;
+
+
+
+        /**
+         * Default number of cells per batch for teams of
+         * @p n_threads_per_cell threads per cell: the smallest batch that fills
+         * the warps best among the teams of at most max_threads_per_batch
+         * threads, one cell if a cell needs more. Tuned on A100 for the
+         * Laplace and elasticity operators of degrees 1 to 6.
+         */
+        inline unsigned int
+        default_batch_size(const unsigned int n_threads_per_cell)
+        {
+          unsigned int best_batch = 1;
+          unsigned int best_threads = n_threads_per_cell;
+          unsigned int best_lanes =
+            (n_threads_per_cell + warp_size - 1) / warp_size * warp_size;
+          for (unsigned int batch = 2;
+               batch * n_threads_per_cell <= max_threads_per_batch;
+               ++batch)
+            {
+              const unsigned int threads = batch * n_threads_per_cell;
+              const unsigned int lanes =
+                (threads + warp_size - 1) / warp_size * warp_size;
+              // threads / lanes > best_threads / best_lanes
+              if (threads * best_lanes > best_threads * lanes)
+                {
+                  best_batch   = batch;
+                  best_threads = threads;
+                  best_lanes   = lanes;
+                }
+            }
+          return best_batch;
+        }
 
 
 
@@ -93,8 +127,8 @@ namespace Copy
 
         /**
          * Number of cells per batch. If @p requested_batch_size is not given,
-         * as many cells as fit into cell_data_bytes_per_batch are taken. In
-         * both cases the batch size is reduced until the team scratch memory
+         * default_batch_size() for one thread per line of quadrature points.
+         * In both cases the batch size is reduced until the team scratch memory
          * fits the limit of the backend.
          */
         template <int dim, typename Number>
@@ -106,17 +140,14 @@ namespace Copy
                               n_max_dof_handlers> &precomputed_data,
           const unsigned int requested_batch_size = numbers::invalid_unsigned_int)
         {
-          std::size_t cell_data_bytes = 0;
-          for (unsigned int d = 0; d < n_dof_handler; ++d)
-            cell_data_bytes += (precomputed_data[d].n_components * (1 + dim) *
-                                  n_q_points_per_cell +
-                                SharedData<dim, Number>::scratch_pad_size(
-                                  n_q_points_per_cell, precomputed_data[d])) *
-                               sizeof(Number);
+          unsigned int n_q_points_1d = 1;
+          while (Utilities::pow(n_q_points_1d, dim) < n_q_points_per_cell)
+            ++n_q_points_1d;
 
           int batch_size =
             (requested_batch_size == numbers::invalid_unsigned_int) ?
-              static_cast<int>(cell_data_bytes_per_batch / cell_data_bytes) :
+              static_cast<int>(
+                default_batch_size(n_q_points_per_cell / n_q_points_1d)) :
               static_cast<int>(requested_batch_size);
           batch_size = std::max(1, batch_size);
 
