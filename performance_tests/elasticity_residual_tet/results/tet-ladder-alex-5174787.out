@@ -1,0 +1,979 @@
+### Starting TaskPrologue of job 5174787 on a0631 at Fri Dec 11 03:22:52 PM CET 2026
+Running on cores 80-95 with governor schedutil
+Fri Dec 11 15:22:52 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 620.70.10              KMD Version: 620.70.10     CUDA UMD Version: 13.5     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-80GB          On  |   00000000:CC:00.0 Off |                    0 |
+| N/A   36C    P0             66W /  400W |       0MiB /  81920MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+### Finished TaskPrologue
+
+Loading openmpi/5.0.8-gcc11.5.0-cuda13.2
+  Loading requirement: prrte/4.0.0-cuda13.2.0
+commit 92d5140
+make: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[2]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+[100%] Built target performance_tests.elasticity_residual_tet_mixed
+make[2]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+	libdeal_II.so.9.9.0-pre => /home/hpc/k108eb/k108eb18/sw/dealii/dealii-trilinos-a100/lib/libdeal_II.so.9.9.0-pre (0x0000152d72574000)
+	libkokkoscore.so.5.2 => /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2 (0x0000152d4cfa4000)
+name, memory.total [MiB], clocks.max.sm [MHz]
+NVIDIA A100-SXM4-80GB, 81920 MiB, 1410 MHz
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 250000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=253265 (operator only)
+  setup 1.01 s, mesh dofs 1113666
+  operator: setup 1.3 s
+  operator: time min 0.4139 ms, median 0.4177 ms
+  operator: 2.69 GDoFs/s (mesh)
+  operator: norm 2.94707341e-03
+  store: 9 numbers per point, 114.6 bytes per mesh DoF, 0.1276 GB, single precision
+  store: time min 0.4865 ms, median 0.4921 ms
+  store: 2.289 GDoFs/s (mesh), 1.175 x the time of the operator
+  store: norm 2.94707341e-03
+  linearized: time min 0.6337 ms, median 0.6394 ms
+  linearized: 1.758 GDoFs/s (mesh), 1.531 x the time of the operator
+  linearized: norm 3.50734790e-03
+  diagonal: time min 3.03 ms, median 3.042 ms
+  diagonal: 0.3676 GDoFs/s (mesh), 4.782 x the time of the linearized operator
+  diagonal: norm 1.26601001e+02
+
+peak GPU memory during the run: 497 MiB (of 81920), wall 9 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 500000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=486680 (operator only)
+  setup 1.64 s, mesh dofs 2121063
+  operator: setup 2.41 s
+  operator: time min 0.7216 ms, median 0.7243 ms
+  operator: 2.939 GDoFs/s (mesh)
+  operator: norm 2.36578711e-03
+  store: 9 numbers per point, 115.6 bytes per mesh DoF, 0.2453 GB, single precision
+  store: time min 0.8512 ms, median 0.8565 ms
+  store: 2.492 GDoFs/s (mesh), 1.18 x the time of the operator
+  store: norm 2.36578711e-03
+  linearized: time min 1.149 ms, median 1.153 ms
+  linearized: 1.846 GDoFs/s (mesh), 1.592 x the time of the operator
+  linearized: norm 2.81671608e-03
+  diagonal: time min 5.71 ms, median 5.73 ms
+  diagonal: 0.3715 GDoFs/s (mesh), 4.969 x the time of the linearized operator
+  diagonal: norm 1.41474200e+02
+
+peak GPU memory during the run: 557 MiB (of 81920), wall 8 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 1000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=975560 (operator only)
+  setup 3.28 s, mesh dofs 4219503
+  operator: setup 4.91 s
+  operator: time min 1.366 ms, median 1.372 ms
+  operator: 3.088 GDoFs/s (mesh)
+  operator: norm 1.87309146e-03
+  store: 9 numbers per point, 116.5 bytes per mesh DoF, 0.4917 GB, single precision
+  store: time min 1.632 ms, median 1.642 ms
+  store: 2.586 GDoFs/s (mesh), 1.194 x the time of the operator
+  store: norm 1.87309146e-03
+  linearized: time min 2.233 ms, median 2.241 ms
+  linearized: 1.89 GDoFs/s (mesh), 1.634 x the time of the operator
+  linearized: norm 2.23089877e-03
+  diagonal: time min 9.21 ms, median 11.34 ms
+  diagonal: 0.4581 GDoFs/s (mesh), 4.125 x the time of the linearized operator
+  diagonal: norm 1.59158287e+02
+
+peak GPU memory during the run: 683 MiB (of 81920), wall 12 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 2000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=2026120 (operator only)
+  setup 6.87 s, mesh dofs 8708175
+  operator: setup 10.3 s
+  operator: time min 2.792 ms, median 2.797 ms
+  operator: 3.119 GDoFs/s (mesh)
+  operator: norm 1.46597101e-03
+  store: 9 numbers per point, 117.3 bytes per mesh DoF, 1.021 GB, single precision
+  store: time min 3.322 ms, median 3.329 ms
+  store: 2.621 GDoFs/s (mesh), 1.19 x the time of the operator
+  store: norm 1.46597101e-03
+  linearized: time min 3.811 ms, median 4.483 ms
+  linearized: 2.285 GDoFs/s (mesh), 1.365 x the time of the operator
+  linearized: norm 1.74652187e-03
+  diagonal: time min 18.96 ms, median 19.01 ms
+  diagonal: 0.4592 GDoFs/s (mesh), 4.977 x the time of the linearized operator
+  diagonal: norm 1.80055885e+02
+
+peak GPU memory during the run: 1925 MiB (of 81920), wall 21 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 4000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=4021785 (operator only)
+  setup 13.7 s, mesh dofs 17204538
+  operator: setup 20.7 s
+  operator: time min 5.229 ms, median 5.234 ms
+  operator: 3.29 GDoFs/s (mesh)
+  operator: norm 1.16520176e-03
+  store: 9 numbers per point, 117.8 bytes per mesh DoF, 2.027 GB, single precision
+  store: time min 5.518 ms, median 6.474 ms
+  store: 3.118 GDoFs/s (mesh), 1.055 x the time of the operator
+  store: norm 1.16520176e-03
+  linearized: time min 7.15 ms, median 7.217 ms
+  linearized: 2.406 GDoFs/s (mesh), 1.367 x the time of the operator
+  linearized: norm 1.38849641e-03
+  diagonal: time min 37.64 ms, median 37.67 ms
+  diagonal: 0.4571 GDoFs/s (mesh), 5.265 x the time of the linearized operator
+  diagonal: norm 2.02084590e+02
+
+peak GPU memory during the run: 3395 MiB (of 81920), wall 39 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 8000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=8008065 (operator only)
+  setup 27.9 s, mesh dofs 34128786
+  operator: setup 41.5 s
+  operator: time min 8.349 ms, median 10.09 ms
+  operator: 4.088 GDoFs/s (mesh)
+  operator: norm 9.25371832e-04
+  store: 9 numbers per point, 118.3 bytes per mesh DoF, 4.036 GB, single precision
+  store: time min 10.61 ms, median 10.72 ms
+  store: 3.216 GDoFs/s (mesh), 1.271 x the time of the operator
+  store: norm 9.25371832e-04
+  linearized: time min 13.8 ms, median 13.81 ms
+  linearized: 2.473 GDoFs/s (mesh), 1.653 x the time of the operator
+  linearized: norm 1.10289969e-03
+  diagonal: time min 74.78 ms, median 74.82 ms
+  diagonal: 0.4564 GDoFs/s (mesh), 5.419 x the time of the linearized operator
+  diagonal: norm 2.26873628e+02
+
+peak GPU memory during the run: 6331 MiB (of 81920), wall 76 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 16000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=15882615 (operator only)
+  setup 57.6 s, mesh dofs 67487556
+  operator: setup 81.4 s
+  operator: time min 16.17 ms, median 19.62 ms
+  operator: 4.175 GDoFs/s (mesh)
+  operator: norm 7.36004071e-04
+  store: 9 numbers per point, 118.6 bytes per mesh DoF, 8.005 GB, single precision
+  store: time min 20.73 ms, median 21.03 ms
+  store: 3.255 GDoFs/s (mesh), 1.282 x the time of the operator
+  store: norm 7.36004071e-04
+  linearized: time min 27.03 ms, median 27.26 ms
+  linearized: 2.497 GDoFs/s (mesh), 1.672 x the time of the operator
+  linearized: norm 8.77324579e-04
+  diagonal: time min 148.1 ms, median 148.2 ms
+  diagonal: 0.4556 GDoFs/s (mesh), 5.481 x the time of the linearized operator
+  diagonal: norm 2.54486866e+02
+
+peak GPU memory during the run: 12125 MiB (of 81920), wall 147 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 32000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=32174280 (operator only)
+  setup 116 s, mesh dofs 136380783
+  operator: setup 172 s
+  operator: time min 32.73 ms, median 33.08 ms
+  operator: 4.166 GDoFs/s (mesh)
+  operator: norm 5.81344892e-04
+  store: 9 numbers per point, 118.9 bytes per mesh DoF, 16.22 GB, single precision
+  store: time min 40.82 ms, median 41.18 ms
+  store: 3.341 GDoFs/s (mesh), 1.247 x the time of the operator
+  store: norm 5.81344892e-04
+  linearized: time min 54.82 ms, median 54.94 ms
+  linearized: 2.488 GDoFs/s (mesh), 1.675 x the time of the operator
+  linearized: norm 6.93048116e-04
+  diagonal: time min 300.2 ms, median 300.2 ms
+  diagonal: 0.4543 GDoFs/s (mesh), 5.476 x the time of the linearized operator
+  diagonal: norm 2.86431743e+02
+
+peak GPU memory during the run: 24117 MiB (of 81920), wall 301 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 64000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=64064520 (operator only)
+  setup 234 s, mesh dofs 271046415
+  operator: setup 346 s
+  operator: time min 65.46 ms, median 65.71 ms
+  operator: 4.141 GDoFs/s (mesh)
+  operator: norm 4.61887326e-04
+  store: 9 numbers per point, 119.1 bytes per mesh DoF, 32.29 GB, single precision
+  store: time min 81.92 ms, median 81.96 ms
+  store: 3.309 GDoFs/s (mesh), 1.251 x the time of the operator
+  store: norm 4.61887326e-04
+  linearized: time min 109.3 ms, median 109.9 ms
+  linearized: 2.48 GDoFs/s (mesh), 1.669 x the time of the operator
+  linearized: norm 5.50685787e-04
+  diagonal: time min 597.5 ms, median 597.6 ms
+  diagonal: 0.4536 GDoFs/s (mesh), 5.468 x the time of the linearized operator
+  diagonal: norm 3.21419317e+02
+
+peak GPU memory during the run: 47577 MiB (of 81920), wall 603 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element, target 128000000 elements
+svk number=double degree=2 n_q_points=14 layout=element elements=128361875 (operator only)
+  setup 468 s, mesh dofs 542258088
+  operator: setup 716 s
+  operator: time min 131.5 ms, median 132.7 ms
+  operator: 4.124 GDoFs/s (mesh)
+  operator: norm 3.66246148e-04
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 60.25 GiB (label="TetElasticityOperator linearization data").
+[a0631:35469] *** Process received signal ***
+[a0631:35469] Signal: Aborted (6)
+[a0631:35469] Signal code:  (-6)
+[a0631:35469] [ 0] /lib64/libc.so.6(+0x3fae0)[0x1497cd03fae0]
+[a0631:35469] [ 1] /lib64/libc.so.6(+0x8d2fc)[0x1497cd08d2fc]
+[a0631:35469] [ 2] /lib64/libc.so.6(raise+0x16)[0x1497cd03fa36]
+[a0631:35469] [ 3] /lib64/libc.so.6(abort+0xd3)[0x1497cd029873]
+[a0631:35469] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x1497cd4a1b01]
+[a0631:35469] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x1497cd4ad4fc]
+[a0631:35469] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x1497cd4ad567]
+[a0631:35469] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x1497cd4ad7c9]
+[a0631:35469] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x1497cd7c321f]
+[a0631:35469] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x1497cd7f553d]
+[a0631:35469] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x1497cd7f55a7]
+[a0631:35469] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x1497cd7f7db3]
+[a0631:35469] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed[0x14bb82f]
+[a0631:35469] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_28SaintVenantKirchhoffMaterialILi3EdEELj14ELN9Benchmark9TetLayoutE2EE20setup_stored_kernelsEv+0x76)[0x1539996]
+[a0631:35469] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_28SaintVenantKirchhoffMaterialILi3EdEELj14ELN9Benchmark9TetLayoutE2EE31evaluate_residual_and_linearizeERNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSC_+0x215)[0x1539f85]
+[a0631:35469] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZZ3runILj2ELj14EN6dealii8Portable28SaintVenantKirchhoffMaterialILi3EdEELb1ELN9Benchmark9TetLayoutE2EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmiENKUlRKT_E1_clIZS_ILj2ELj14ES3_Lb1ELS5_2EEiSD_miEUlvE4_EEDaSG_+0x20)[0x153a010]
+[a0631:35469] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_Z3runILj2ELj14EN6dealii8Portable28SaintVenantKirchhoffMaterialILi3EdEELb1ELN9Benchmark9TetLayoutE2EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmi+0x13f7)[0x156f5f7]
+[a0631:35469] [17] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(main+0x853)[0x106b2d3]
+[a0631:35469] [18] /lib64/libc.so.6(+0x2a610)[0x1497cd02a610]
+[a0631:35469] [19] /lib64/libc.so.6(__libc_start_main+0x80)[0x1497cd02a6c0]
+[a0631:35469] [20] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_start+0x25)[0x107c865]
+[a0631:35469] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5174787/slurm_script: line 87: 35468 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $elements $REPS $material $nq affine $layout operator
+peak GPU memory during the run: 33187 MiB (of 81920), wall 1196 s
+mixed svk degree 2 element: failed or timed out at 128000000 elements, next one
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 250000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=253265 (operator only)
+  setup 0.852 s, mesh dofs 1113666
+  operator: setup 1.26 s
+  operator: time min 0.6614 ms, median 0.6635 ms
+  operator: 1.684 GDoFs/s (mesh)
+  operator: norm 2.94707341e-03
+  store: 9 numbers per point, 114.6 bytes per mesh DoF, 0.1276 GB, single precision
+  store: time min 0.6906 ms, median 0.6935 ms
+  store: 1.613 GDoFs/s (mesh), 1.044 x the time of the operator
+  store: norm 2.94707341e-03
+  linearized: time min 0.9093 ms, median 0.9102 ms
+  linearized: 1.225 GDoFs/s (mesh), 1.375 x the time of the operator
+  linearized: norm 3.50734790e-03
+  diagonal: time min 2.766 ms, median 2.795 ms
+  diagonal: 0.4026 GDoFs/s (mesh), 3.042 x the time of the linearized operator
+  diagonal: norm 1.26601001e+02
+
+peak GPU memory during the run: 619 MiB (of 81920), wall 5 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 500000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=486680 (operator only)
+  setup 1.64 s, mesh dofs 2121063
+  operator: setup 2.42 s
+  operator: time min 1.197 ms, median 1.199 ms
+  operator: 1.773 GDoFs/s (mesh)
+  operator: norm 2.36578711e-03
+  store: 9 numbers per point, 115.6 bytes per mesh DoF, 0.2453 GB, single precision
+  store: time min 1.249 ms, median 1.253 ms
+  store: 1.698 GDoFs/s (mesh), 1.044 x the time of the operator
+  store: norm 2.36578711e-03
+  linearized: time min 1.664 ms, median 1.667 ms
+  linearized: 1.275 GDoFs/s (mesh), 1.39 x the time of the operator
+  linearized: norm 2.81671608e-03
+  diagonal: time min 5.161 ms, median 5.195 ms
+  diagonal: 0.4109 GDoFs/s (mesh), 3.102 x the time of the linearized operator
+  diagonal: norm 1.41474200e+02
+
+peak GPU memory during the run: 557 MiB (of 81920), wall 8 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 1000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=975560 (operator only)
+  setup 3.41 s, mesh dofs 4219503
+  operator: setup 4.96 s
+  operator: time min 2.28 ms, median 2.282 ms
+  operator: 1.851 GDoFs/s (mesh)
+  operator: norm 1.87309146e-03
+  store: 9 numbers per point, 116.5 bytes per mesh DoF, 0.4917 GB, single precision
+  store: time min 2.249 ms, median 2.386 ms
+  store: 1.876 GDoFs/s (mesh), 0.9866 x the time of the operator
+  store: norm 1.87309146e-03
+  linearized: time min 3.024 ms, median 3.027 ms
+  linearized: 1.395 GDoFs/s (mesh), 1.327 x the time of the operator
+  linearized: norm 2.23089877e-03
+  diagonal: time min 8.383 ms, median 9.641 ms
+  diagonal: 0.5033 GDoFs/s (mesh), 2.772 x the time of the linearized operator
+  diagonal: norm 1.59158287e+02
+
+peak GPU memory during the run: 1153 MiB (of 81920), wall 13 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 2000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=2026120 (operator only)
+  setup 6.86 s, mesh dofs 8708175
+  operator: setup 10.3 s
+  operator: time min 4.609 ms, median 4.614 ms
+  operator: 1.889 GDoFs/s (mesh)
+  operator: norm 1.46597101e-03
+  store: 9 numbers per point, 117.3 bytes per mesh DoF, 1.021 GB, single precision
+  store: time min 4.826 ms, median 4.83 ms
+  store: 1.805 GDoFs/s (mesh), 1.047 x the time of the operator
+  store: norm 1.46597101e-03
+  linearized: time min 5.46 ms, median 6.513 ms
+  linearized: 1.595 GDoFs/s (mesh), 1.185 x the time of the operator
+  linearized: norm 1.74652187e-03
+  diagonal: time min 17.18 ms, median 17.23 ms
+  diagonal: 0.5069 GDoFs/s (mesh), 3.146 x the time of the linearized operator
+  diagonal: norm 1.80055885e+02
+
+peak GPU memory during the run: 1925 MiB (of 81920), wall 21 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 4000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=4021785 (operator only)
+  setup 13.9 s, mesh dofs 17204538
+  operator: setup 20.4 s
+  operator: time min 9.075 ms, median 9.079 ms
+  operator: 1.896 GDoFs/s (mesh)
+  operator: norm 1.16520176e-03
+  store: 9 numbers per point, 117.8 bytes per mesh DoF, 2.027 GB, single precision
+  store: time min 7.894 ms, median 7.898 ms
+  store: 2.179 GDoFs/s (mesh), 0.8699 x the time of the operator
+  store: norm 1.16520176e-03
+  linearized: time min 10.73 ms, median 10.73 ms
+  linearized: 1.603 GDoFs/s (mesh), 1.182 x the time of the operator
+  linearized: norm 1.38849641e-03
+  diagonal: time min 33.97 ms, median 34.08 ms
+  diagonal: 0.5065 GDoFs/s (mesh), 3.165 x the time of the linearized operator
+  diagonal: norm 2.02084590e+02
+
+peak GPU memory during the run: 3395 MiB (of 81920), wall 40 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 8000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=8008065 (operator only)
+  setup 27.9 s, mesh dofs 34128786
+  operator: setup 40.7 s
+  operator: time min 14.84 ms, median 17.99 ms
+  operator: 2.299 GDoFs/s (mesh)
+  operator: norm 9.25371832e-04
+  store: 9 numbers per point, 118.3 bytes per mesh DoF, 4.036 GB, single precision
+  store: time min 15.59 ms, median 15.62 ms
+  store: 2.189 GDoFs/s (mesh), 1.05 x the time of the operator
+  store: norm 9.25371832e-04
+  linearized: time min 21.28 ms, median 21.28 ms
+  linearized: 1.604 GDoFs/s (mesh), 1.433 x the time of the operator
+  linearized: norm 1.10289969e-03
+  diagonal: time min 67.38 ms, median 67.66 ms
+  diagonal: 0.5065 GDoFs/s (mesh), 3.167 x the time of the linearized operator
+  diagonal: norm 2.26873628e+02
+
+peak GPU memory during the run: 6331 MiB (of 81920), wall 75 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 16000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=15882615 (operator only)
+  setup 58.5 s, mesh dofs 67487556
+  operator: setup 80.9 s
+  operator: time min 29.36 ms, median 29.37 ms
+  operator: 2.299 GDoFs/s (mesh)
+  operator: norm 7.36004071e-04
+  store: 9 numbers per point, 118.6 bytes per mesh DoF, 8.005 GB, single precision
+  store: time min 30.84 ms, median 30.93 ms
+  store: 2.188 GDoFs/s (mesh), 1.05 x the time of the operator
+  store: norm 7.36004071e-04
+  linearized: time min 42.15 ms, median 42.28 ms
+  linearized: 1.601 GDoFs/s (mesh), 1.436 x the time of the operator
+  linearized: norm 8.77324579e-04
+  diagonal: time min 133.7 ms, median 134 ms
+  diagonal: 0.5049 GDoFs/s (mesh), 3.171 x the time of the linearized operator
+  diagonal: norm 2.54486866e+02
+
+peak GPU memory during the run: 12125 MiB (of 81920), wall 148 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 32000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=32174280 (operator only)
+  setup 115 s, mesh dofs 136380783
+  operator: setup 170 s
+  operator: time min 59.4 ms, median 59.42 ms
+  operator: 2.296 GDoFs/s (mesh)
+  operator: norm 5.81344892e-04
+  store: 9 numbers per point, 118.9 bytes per mesh DoF, 16.22 GB, single precision
+  store: time min 62.59 ms, median 62.64 ms
+  store: 2.179 GDoFs/s (mesh), 1.054 x the time of the operator
+  store: norm 5.81344892e-04
+  linearized: time min 85.41 ms, median 85.63 ms
+  linearized: 1.597 GDoFs/s (mesh), 1.438 x the time of the operator
+  linearized: norm 6.93048116e-04
+  diagonal: time min 270.2 ms, median 271.5 ms
+  diagonal: 0.5048 GDoFs/s (mesh), 3.163 x the time of the linearized operator
+  diagonal: norm 2.86431743e+02
+
+peak GPU memory during the run: 24117 MiB (of 81920), wall 302 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 64000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=64064520 (operator only)
+  setup 232 s, mesh dofs 271046415
+  operator: setup 340 s
+  operator: time min 118.2 ms, median 118.3 ms
+  operator: 2.293 GDoFs/s (mesh)
+  operator: norm 4.61887326e-04
+  store: 9 numbers per point, 119.1 bytes per mesh DoF, 32.29 GB, single precision
+  store: time min 124.7 ms, median 124.7 ms
+  store: 2.174 GDoFs/s (mesh), 1.055 x the time of the operator
+  store: norm 4.61887326e-04
+  linearized: time min 170.4 ms, median 170.7 ms
+  linearized: 1.59 GDoFs/s (mesh), 1.442 x the time of the operator
+  linearized: norm 5.50685787e-04
+  diagonal: time min 538.7 ms, median 540.4 ms
+  diagonal: 0.5031 GDoFs/s (mesh), 3.161 x the time of the linearized operator
+  diagonal: norm 3.21419317e+02
+
+peak GPU memory during the run: 47577 MiB (of 81920), wall 600 s
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed, target 128000000 elements
+svk number=double degree=2 n_q_points=14 layout=packed elements=128361875 (operator only)
+  setup 472 s, mesh dofs 542258088
+  operator: setup 720 s
+  operator: time min 236.8 ms, median 237.6 ms
+  operator: 2.29 GDoFs/s (mesh)
+  operator: norm 3.66246148e-04
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 60.25 GiB (label="TetElasticityOperator linearization data").
+[a0631:60555] *** Process received signal ***
+[a0631:60555] Signal: Aborted (6)
+[a0631:60555] Signal code:  (-6)
+[a0631:60555] [ 0] /lib64/libc.so.6(+0x3fae0)[0x14e3f743fae0]
+[a0631:60555] [ 1] /lib64/libc.so.6(+0x8d2fc)[0x14e3f748d2fc]
+[a0631:60555] [ 2] /lib64/libc.so.6(raise+0x16)[0x14e3f743fa36]
+[a0631:60555] [ 3] /lib64/libc.so.6(abort+0xd3)[0x14e3f7429873]
+[a0631:60555] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x14e3f78a1b01]
+[a0631:60555] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x14e3f78ad4fc]
+[a0631:60555] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x14e3f78ad567]
+[a0631:60555] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x14e3f78ad7c9]
+[a0631:60555] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x14e3f7bb821f]
+[a0631:60555] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x14e3f7bea53d]
+[a0631:60555] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x14e3f7bea5a7]
+[a0631:60555] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x14e3f7becdb3]
+[a0631:60555] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed[0x14bb82f]
+[a0631:60555] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_28SaintVenantKirchhoffMaterialILi3EdEELj14ELN9Benchmark9TetLayoutE1EE20setup_stored_kernelsEv+0x76)[0x15387f6]
+[a0631:60555] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_28SaintVenantKirchhoffMaterialILi3EdEELj14ELN9Benchmark9TetLayoutE1EE31evaluate_residual_and_linearizeERNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSC_+0x215)[0x1538de5]
+[a0631:60555] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZZ3runILj2ELj14EN6dealii8Portable28SaintVenantKirchhoffMaterialILi3EdEELb1ELN9Benchmark9TetLayoutE1EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmiENKUlRKT_E1_clIZS_ILj2ELj14ES3_Lb1ELS5_1EEiSD_miEUlvE4_EEDaSG_+0x20)[0x1538e70]
+[a0631:60555] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_Z3runILj2ELj14EN6dealii8Portable28SaintVenantKirchhoffMaterialILi3EdEELb1ELN9Benchmark9TetLayoutE1EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmi+0x1407)[0x156bdc7]
+[a0631:60555] [17] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(main+0x853)[0x106b2d3]
+[a0631:60555] [18] /lib64/libc.so.6(+0x2a610)[0x14e3f742a610]
+[a0631:60555] [19] /lib64/libc.so.6(__libc_start_main+0x80)[0x14e3f742a6c0]
+[a0631:60555] [20] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_start+0x25)[0x107c865]
+[a0631:60555] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5174787/slurm_script: line 87: 60554 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $elements $REPS $material $nq affine $layout operator
+peak GPU memory during the run: 33187 MiB (of 81920), wall 1206 s
+mixed svk degree 2 packed: failed or timed out at 128000000 elements, next one
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 250000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=253265 (operator only)
+  setup 0.862 s, mesh dofs 1113666
+  operator: setup 1.27 s
+  operator: time min 1.463 ms, median 1.468 ms
+  operator: 0.7614 GDoFs/s (mesh)
+  operator: norm 1.17602197e+01
+  store: 27 numbers per point, 343.9 bytes per mesh DoF, 0.3829 GB, single precision
+  store: time min 2.496 ms, median 2.504 ms
+  store: 0.4462 GDoFs/s (mesh), 1.707 x the time of the operator
+  store: norm 1.17602197e+01
+  linearized: time min 0.7371 ms, median 0.7434 ms
+  linearized: 1.511 GDoFs/s (mesh), 0.504 x the time of the operator
+  linearized: norm 1.62682171e+01
+  diagonal: time min 3.173 ms, median 3.188 ms
+  diagonal: 0.351 GDoFs/s (mesh), 4.305 x the time of the linearized operator
+  diagonal: norm 8.70165058e+05
+
+peak GPU memory during the run: 497 MiB (of 81920), wall 9 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 500000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=486680 (operator only)
+  setup 1.65 s, mesh dofs 2121063
+  operator: setup 2.41 s
+  operator: time min 2.655 ms, median 2.659 ms
+  operator: 0.7988 GDoFs/s (mesh)
+  operator: norm 9.44411155e+00
+  store: 27 numbers per point, 346.9 bytes per mesh DoF, 0.7359 GB, single precision
+  store: time min 4.581 ms, median 4.604 ms
+  store: 0.463 GDoFs/s (mesh), 1.725 x the time of the operator
+  store: norm 9.44411155e+00
+  linearized: time min 1.178 ms, median 1.183 ms
+  linearized: 1.801 GDoFs/s (mesh), 0.4436 x the time of the operator
+  linearized: norm 1.30713495e+01
+  diagonal: time min 4.887 ms, median 4.897 ms
+  diagonal: 0.434 GDoFs/s (mesh), 4.149 x the time of the linearized operator
+  diagonal: norm 9.72385155e+05
+
+peak GPU memory during the run: 1259 MiB (of 81920), wall 7 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 1000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=975560 (operator only)
+  setup 3.32 s, mesh dofs 4219503
+  operator: setup 4.91 s
+  operator: time min 5.291 ms, median 5.299 ms
+  operator: 0.7975 GDoFs/s (mesh)
+  operator: norm 7.47968020e+00
+  store: 27 numbers per point, 349.6 bytes per mesh DoF, 1.475 GB, single precision
+  store: time min 7.652 ms, median 9.209 ms
+  store: 0.5514 GDoFs/s (mesh), 1.446 x the time of the operator
+  store: norm 7.47968020e+00
+  linearized: time min 2.34 ms, median 2.346 ms
+  linearized: 1.803 GDoFs/s (mesh), 0.4423 x the time of the operator
+  linearized: norm 1.03571730e+01
+  diagonal: time min 9.698 ms, median 9.715 ms
+  diagonal: 0.4351 GDoFs/s (mesh), 4.144 x the time of the linearized operator
+  diagonal: norm 1.09392465e+06
+
+peak GPU memory during the run: 2091 MiB (of 81920), wall 12 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 2000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=2026120 (operator only)
+  setup 6.9 s, mesh dofs 8708175
+  operator: setup 10.2 s
+  operator: time min 9.526 ms, median 9.543 ms
+  operator: 0.9142 GDoFs/s (mesh)
+  operator: norm 5.85552124e+00
+  store: 27 numbers per point, 351.8 bytes per mesh DoF, 3.063 GB, single precision
+  store: time min 15.25 ms, median 15.29 ms
+  store: 0.571 GDoFs/s (mesh), 1.601 x the time of the operator
+  store: norm 5.85552124e+00
+  linearized: time min 4.675 ms, median 4.698 ms
+  linearized: 1.863 GDoFs/s (mesh), 0.4908 x the time of the operator
+  linearized: norm 8.11125588e+00
+  diagonal: time min 20.01 ms, median 20.04 ms
+  diagonal: 0.4352 GDoFs/s (mesh), 4.28 x the time of the linearized operator
+  diagonal: norm 1.23755065e+06
+
+peak GPU memory during the run: 3873 MiB (of 81920), wall 22 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 4000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=4021785 (operator only)
+  setup 13.9 s, mesh dofs 17204538
+  operator: setup 20.4 s
+  operator: time min 16.35 ms, median 16.4 ms
+  operator: 1.053 GDoFs/s (mesh)
+  operator: norm 4.65508966e+00
+  store: 27 numbers per point, 353.4 bytes per mesh DoF, 6.081 GB, single precision
+  store: time min 29.36 ms, median 29.44 ms
+  store: 0.5861 GDoFs/s (mesh), 1.796 x the time of the operator
+  store: norm 4.65508966e+00
+  linearized: time min 9.092 ms, median 9.177 ms
+  linearized: 1.892 GDoFs/s (mesh), 0.5563 x the time of the operator
+  linearized: norm 6.45018282e+00
+  diagonal: time min 39.72 ms, median 39.75 ms
+  diagonal: 0.4332 GDoFs/s (mesh), 4.368 x the time of the linearized operator
+  diagonal: norm 1.38895120e+06
+
+peak GPU memory during the run: 7261 MiB (of 81920), wall 40 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 8000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=8008065 (operator only)
+  setup 27.9 s, mesh dofs 34128786
+  operator: setup 41.4 s
+  operator: time min 31.43 ms, median 31.44 ms
+  operator: 1.086 GDoFs/s (mesh)
+  operator: norm 3.69754063e+00
+  store: 27 numbers per point, 354.8 bytes per mesh DoF, 12.11 GB, single precision
+  store: time min 56.83 ms, median 56.96 ms
+  store: 0.6005 GDoFs/s (mesh), 1.808 x the time of the operator
+  store: norm 3.69754063e+00
+  linearized: time min 17.66 ms, median 17.95 ms
+  linearized: 1.932 GDoFs/s (mesh), 0.5619 x the time of the operator
+  linearized: norm 5.12452707e+00
+  diagonal: time min 78.96 ms, median 79.01 ms
+  diagonal: 0.4322 GDoFs/s (mesh), 4.471 x the time of the linearized operator
+  diagonal: norm 1.55932368e+06
+
+peak GPU memory during the run: 14029 MiB (of 81920), wall 77 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 16000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=15882615 (operator only)
+  setup 58.3 s, mesh dofs 67487556
+  operator: setup 80.4 s
+  operator: time min 61.06 ms, median 61.09 ms
+  operator: 1.105 GDoFs/s (mesh)
+  operator: norm 2.94125277e+00
+  store: 27 numbers per point, 355.8 bytes per mesh DoF, 24.01 GB, single precision
+  store: time min 112 ms, median 112 ms
+  store: 0.6027 GDoFs/s (mesh), 1.834 x the time of the operator
+  store: norm 2.94125277e+00
+  linearized: time min 35.37 ms, median 35.55 ms
+  linearized: 1.908 GDoFs/s (mesh), 0.5793 x the time of the operator
+  linearized: norm 4.07708431e+00
+  diagonal: time min 156.5 ms, median 156.5 ms
+  diagonal: 0.4313 GDoFs/s (mesh), 4.423 x the time of the linearized operator
+  diagonal: norm 1.74910713e+06
+
+peak GPU memory during the run: 27393 MiB (of 81920), wall 151 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 32000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=32174280 (operator only)
+  setup 114 s, mesh dofs 136380783
+  operator: setup 169 s
+  operator: time min 123.1 ms, median 123.1 ms
+  operator: 1.108 GDoFs/s (mesh)
+  operator: norm 2.32344036e+00
+  store: 27 numbers per point, 356.7 bytes per mesh DoF, 48.65 GB, single precision
+  store: time min 223.6 ms, median 223.7 ms
+  store: 0.6099 GDoFs/s (mesh), 1.816 x the time of the operator
+  store: norm 2.32344036e+00
+  linearized: time min 70.86 ms, median 71.49 ms
+  linearized: 1.925 GDoFs/s (mesh), 0.5756 x the time of the operator
+  linearized: norm 3.22115316e+00
+  diagonal: time min 316.8 ms, median 316.9 ms
+  diagonal: 0.4305 GDoFs/s (mesh), 4.471 x the time of the linearized operator
+  diagonal: norm 1.96866205e+06
+
+peak GPU memory during the run: 55045 MiB (of 81920), wall 304 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element, target 64000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=element elements=64064520 (operator only)
+  setup 231 s, mesh dofs 271046415
+  operator: setup 341 s
+  operator: time min 244.3 ms, median 244.7 ms
+  operator: 1.11 GDoFs/s (mesh)
+  operator: norm 1.84615871e+00
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 90.21 GiB (label="TetElasticityOperator linearization data").
+[a0631:71585] *** Process received signal ***
+[a0631:71585] Signal: Aborted (6)
+[a0631:71585] Signal code:  (-6)
+[a0631:71585] [ 0] /lib64/libc.so.6(+0x3fae0)[0x14fd95e3fae0]
+[a0631:71585] [ 1] /lib64/libc.so.6(+0x8d2fc)[0x14fd95e8d2fc]
+[a0631:71585] [ 2] /lib64/libc.so.6(raise+0x16)[0x14fd95e3fa36]
+[a0631:71585] [ 3] /lib64/libc.so.6(abort+0xd3)[0x14fd95e29873]
+[a0631:71585] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x14fd962a1b01]
+[a0631:71585] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x14fd962ad4fc]
+[a0631:71585] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x14fd962ad567]
+[a0631:71585] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x14fd962ad7c9]
+[a0631:71585] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x14fd9666a21f]
+[a0631:71585] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x14fd9669c53d]
+[a0631:71585] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x14fd9669c5a7]
+[a0631:71585] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x14fd9669edb3]
+[a0631:71585] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed[0x207fcd9]
+[a0631:71585] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE4EEELj14ELN9Benchmark9TetLayoutE2EE20setup_stored_kernelsEv+0x76)[0x20c2d86]
+[a0631:71585] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE4EEELj14ELN9Benchmark9TetLayoutE2EE31evaluate_residual_and_linearizeERNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSE_+0x215)[0x20c3375]
+[a0631:71585] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZZ3runILj2ELj14EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE4EEELb1ELN9Benchmark9TetLayoutE2EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmiENKUlRKT_E1_clIZS_ILj2ELj14ES5_Lb1ELS7_2EEiSF_miEUlvE4_EEDaSI_+0x20)[0x20c3400]
+[a0631:71585] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_Z3runILj2ELj14EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE4EEELb1ELN9Benchmark9TetLayoutE2EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmi+0x149a)[0x20de3aa]
+[a0631:71585] [17] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(main+0xb78)[0x106b5f8]
+[a0631:71585] [18] /lib64/libc.so.6(+0x2a610)[0x14fd95e2a610]
+[a0631:71585] [19] /lib64/libc.so.6(__libc_start_main+0x80)[0x14fd95e2a6c0]
+[a0631:71585] [20] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_start+0x25)[0x107c865]
+[a0631:71585] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5174787/slurm_script: line 87: 71584 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $elements $REPS $material $nq affine $layout operator
+peak GPU memory during the run: 16783 MiB (of 81920), wall 585 s
+mixed ogden5 degree 2 element: failed or timed out at 64000000 elements, next one
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 250000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=253265 (operator only)
+  setup 0.861 s, mesh dofs 1113666
+  operator: setup 1.25 s
+  operator: time min 1.668 ms, median 1.67 ms
+  operator: 0.6678 GDoFs/s (mesh)
+  operator: norm 1.17602197e+01
+  store: 27 numbers per point, 343.9 bytes per mesh DoF, 0.3829 GB, single precision
+  store: time min 3.121 ms, median 3.122 ms
+  store: 0.3569 GDoFs/s (mesh), 1.871 x the time of the operator
+  store: norm 1.17602197e+01
+  linearized: time min 0.9729 ms, median 0.9749 ms
+  linearized: 1.145 GDoFs/s (mesh), 0.5834 x the time of the operator
+  linearized: norm 1.62682171e+01
+  diagonal: time min 2.829 ms, median 2.856 ms
+  diagonal: 0.3937 GDoFs/s (mesh), 2.908 x the time of the linearized operator
+  diagonal: norm 8.70165058e+05
+
+peak GPU memory during the run: 863 MiB (of 81920), wall 9 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 500000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=486680 (operator only)
+  setup 1.64 s, mesh dofs 2121063
+  operator: setup 2.4 s
+  operator: time min 3.099 ms, median 3.103 ms
+  operator: 0.6845 GDoFs/s (mesh)
+  operator: norm 9.44411155e+00
+  store: 27 numbers per point, 346.9 bytes per mesh DoF, 0.7359 GB, single precision
+  store: time min 4.908 ms, median 5.917 ms
+  store: 0.4322 GDoFs/s (mesh), 1.584 x the time of the operator
+  store: norm 9.44411155e+00
+  linearized: time min 1.513 ms, median 1.515 ms
+  linearized: 1.401 GDoFs/s (mesh), 0.4884 x the time of the operator
+  linearized: norm 1.30713495e+01
+  diagonal: time min 4.278 ms, median 4.309 ms
+  diagonal: 0.4958 GDoFs/s (mesh), 2.827 x the time of the linearized operator
+  diagonal: norm 9.72385155e+05
+
+peak GPU memory during the run: 557 MiB (of 81920), wall 8 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 1000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=975560 (operator only)
+  setup 3.34 s, mesh dofs 4219503
+  operator: setup 4.89 s
+  operator: time min 5.982 ms, median 5.987 ms
+  operator: 0.7054 GDoFs/s (mesh)
+  operator: norm 7.47968020e+00
+  store: 27 numbers per point, 349.6 bytes per mesh DoF, 1.475 GB, single precision
+  store: time min 9.581 ms, median 9.588 ms
+  store: 0.4404 GDoFs/s (mesh), 1.602 x the time of the operator
+  store: norm 7.47968020e+00
+  linearized: time min 2.904 ms, median 2.908 ms
+  linearized: 1.453 GDoFs/s (mesh), 0.4855 x the time of the operator
+  linearized: norm 1.03571730e+01
+  diagonal: time min 8.472 ms, median 8.514 ms
+  diagonal: 0.4981 GDoFs/s (mesh), 2.917 x the time of the linearized operator
+  diagonal: norm 1.09392465e+06
+
+peak GPU memory during the run: 2091 MiB (of 81920), wall 12 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 2000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=2026120 (operator only)
+  setup 6.91 s, mesh dofs 8708175
+  operator: setup 10.2 s
+  operator: time min 10.07 ms, median 12.2 ms
+  operator: 0.8652 GDoFs/s (mesh)
+  operator: norm 5.85552124e+00
+  store: 27 numbers per point, 351.8 bytes per mesh DoF, 3.063 GB, single precision
+  store: time min 19.51 ms, median 19.56 ms
+  store: 0.4464 GDoFs/s (mesh), 1.938 x the time of the operator
+  store: norm 5.85552124e+00
+  linearized: time min 5.91 ms, median 5.912 ms
+  linearized: 1.473 GDoFs/s (mesh), 0.5872 x the time of the operator
+  linearized: norm 8.11125588e+00
+  diagonal: time min 17.44 ms, median 17.47 ms
+  diagonal: 0.4994 GDoFs/s (mesh), 2.95 x the time of the linearized operator
+  diagonal: norm 1.23755065e+06
+
+peak GPU memory during the run: 3873 MiB (of 81920), wall 22 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 4000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=4021785 (operator only)
+  setup 14.8 s, mesh dofs 17204538
+  operator: setup 20.4 s
+  operator: time min 19.81 ms, median 19.88 ms
+  operator: 0.8683 GDoFs/s (mesh)
+  operator: norm 4.65508966e+00
+  store: 27 numbers per point, 353.4 bytes per mesh DoF, 6.081 GB, single precision
+  store: time min 38.71 ms, median 38.72 ms
+  store: 0.4444 GDoFs/s (mesh), 1.954 x the time of the operator
+  store: norm 4.65508966e+00
+  linearized: time min 11.63 ms, median 11.64 ms
+  linearized: 1.48 GDoFs/s (mesh), 0.5868 x the time of the operator
+  linearized: norm 6.45018282e+00
+  diagonal: time min 34.55 ms, median 34.65 ms
+  diagonal: 0.498 GDoFs/s (mesh), 2.971 x the time of the linearized operator
+  diagonal: norm 1.38895120e+06
+
+peak GPU memory during the run: 7261 MiB (of 81920), wall 41 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 8000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=8008065 (operator only)
+  setup 28.1 s, mesh dofs 34128786
+  operator: setup 41.2 s
+  operator: time min 39.3 ms, median 39.32 ms
+  operator: 0.8683 GDoFs/s (mesh)
+  operator: norm 3.69754063e+00
+  store: 27 numbers per point, 354.8 bytes per mesh DoF, 12.11 GB, single precision
+  store: time min 77.08 ms, median 77.09 ms
+  store: 0.4428 GDoFs/s (mesh), 1.961 x the time of the operator
+  store: norm 3.69754063e+00
+  linearized: time min 23.17 ms, median 23.18 ms
+  linearized: 1.473 GDoFs/s (mesh), 0.5894 x the time of the operator
+  linearized: norm 5.12452707e+00
+  diagonal: time min 68.6 ms, median 68.76 ms
+  diagonal: 0.4975 GDoFs/s (mesh), 2.961 x the time of the linearized operator
+  diagonal: norm 1.55932368e+06
+
+peak GPU memory during the run: 14029 MiB (of 81920), wall 78 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 16000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=15882615 (operator only)
+  setup 58.6 s, mesh dofs 67487556
+  operator: setup 79.9 s
+  operator: time min 77.81 ms, median 77.83 ms
+  operator: 0.8673 GDoFs/s (mesh)
+  operator: norm 2.94125277e+00
+  store: 27 numbers per point, 355.8 bytes per mesh DoF, 24.01 GB, single precision
+  store: time min 152.4 ms, median 152.7 ms
+  store: 0.4428 GDoFs/s (mesh), 1.959 x the time of the operator
+  store: norm 2.94125277e+00
+  linearized: time min 46.01 ms, median 46.02 ms
+  linearized: 1.467 GDoFs/s (mesh), 0.5913 x the time of the operator
+  linearized: norm 4.07708431e+00
+  diagonal: time min 135.5 ms, median 136.1 ms
+  diagonal: 0.498 GDoFs/s (mesh), 2.945 x the time of the linearized operator
+  diagonal: norm 1.74910713e+06
+
+peak GPU memory during the run: 27393 MiB (of 81920), wall 151 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 32000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=32174280 (operator only)
+  setup 115 s, mesh dofs 136380783
+  operator: setup 171 s
+  operator: time min 157.5 ms, median 157.5 ms
+  operator: 0.866 GDoFs/s (mesh)
+  operator: norm 2.32344036e+00
+  store: 27 numbers per point, 356.7 bytes per mesh DoF, 48.65 GB, single precision
+  store: time min 309.3 ms, median 309.3 ms
+  store: 0.441 GDoFs/s (mesh), 1.964 x the time of the operator
+  store: norm 2.32344036e+00
+  linearized: time min 93.54 ms, median 93.58 ms
+  linearized: 1.458 GDoFs/s (mesh), 0.594 x the time of the operator
+  linearized: norm 3.22115316e+00
+  diagonal: time min 274.4 ms, median 275.4 ms
+  diagonal: 0.497 GDoFs/s (mesh), 2.934 x the time of the linearized operator
+  diagonal: norm 1.96866205e+06
+
+peak GPU memory during the run: 55045 MiB (of 81920), wall 311 s
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed, target 64000000 elements
+ogden5 number=double degree=2 n_q_points=14 layout=packed elements=64064520 (operator only)
+  setup 233 s, mesh dofs 271046415
+  operator: setup 335 s
+  operator: time min 313.5 ms, median 313.5 ms
+  operator: 0.8645 GDoFs/s (mesh)
+  operator: norm 1.84615871e+00
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 90.21 GiB (label="TetElasticityOperator linearization data").
+[a0631:82268] *** Process received signal ***
+[a0631:82268] Signal: Aborted (6)
+[a0631:82268] Signal code:  (-6)
+[a0631:82268] [ 0] /lib64/libc.so.6(+0x3fae0)[0x14dbf403fae0]
+[a0631:82268] [ 1] /lib64/libc.so.6(+0x8d2fc)[0x14dbf408d2fc]
+[a0631:82268] [ 2] /lib64/libc.so.6(raise+0x16)[0x14dbf403fa36]
+[a0631:82268] [ 3] /lib64/libc.so.6(abort+0xd3)[0x14dbf4029873]
+[a0631:82268] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x14dbf44a1b01]
+[a0631:82268] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x14dbf44ad4fc]
+[a0631:82268] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x14dbf44ad567]
+[a0631:82268] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x14dbf44ad7c9]
+[a0631:82268] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x14dbf47c621f]
+[a0631:82268] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x14dbf47f853d]
+[a0631:82268] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x14dbf47f85a7]
+[a0631:82268] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x14dbf47fadb3]
+[a0631:82268] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed[0x207fcd9]
+[a0631:82268] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE4EEELj14ELN9Benchmark9TetLayoutE1EE20setup_stored_kernelsEv+0x76)[0x20c24a6]
+[a0631:82268] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZN6dealii8Portable21TetElasticityOperatorILi2EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE4EEELj14ELN9Benchmark9TetLayoutE1EE31evaluate_residual_and_linearizeERNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSE_+0x215)[0x20c2aa5]
+[a0631:82268] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_ZZ3runILj2ELj14EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE4EEELb1ELN9Benchmark9TetLayoutE1EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmiENKUlRKT_E1_clIZS_ILj2ELj14ES5_Lb1ELS7_1EEiSF_miEUlvE4_EEDaSI_+0x20)[0x20c2b30]
+[a0631:82268] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_Z3runILj2ELj14EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE4EEELb1ELN9Benchmark9TetLayoutE1EEiRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmi+0x149a)[0x20da90a]
+[a0631:82268] [17] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(main+0xb78)[0x106b5f8]
+[a0631:82268] [18] /lib64/libc.so.6(+0x2a610)[0x14dbf402a610]
+[a0631:82268] [19] /lib64/libc.so.6(__libc_start_main+0x80)[0x14dbf402a6c0]
+[a0631:82268] [20] /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100/performance_tests/elasticity_residual_tet/program_mixed(_start+0x25)[0x107c865]
+[a0631:82268] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5174787/slurm_script: line 87: 82267 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $elements $REPS $material $nq affine $layout operator
+peak GPU memory during the run: 16783 MiB (of 81920), wall 581 s
+mixed ogden5 degree 2 packed: failed or timed out at 64000000 elements, next one
+
+=============== summary
+
+mixed svk degree 2 element target 250000: exit 0, peak 497 MiB
+mixed svk degree 2 element target 500000: exit 0, peak 557 MiB
+mixed svk degree 2 element target 1000000: exit 0, peak 683 MiB
+mixed svk degree 2 element target 2000000: exit 0, peak 1925 MiB
+mixed svk degree 2 element target 4000000: exit 0, peak 3395 MiB
+mixed svk degree 2 element target 8000000: exit 0, peak 6331 MiB
+mixed svk degree 2 element target 16000000: exit 0, peak 12125 MiB
+mixed svk degree 2 element target 32000000: exit 0, peak 24117 MiB
+mixed svk degree 2 element target 64000000: exit 0, peak 47577 MiB
+mixed svk degree 2 element target 128000000: exit 134, peak 33187 MiB
+mixed svk degree 2 packed target 250000: exit 0, peak 619 MiB
+mixed svk degree 2 packed target 500000: exit 0, peak 557 MiB
+mixed svk degree 2 packed target 1000000: exit 0, peak 1153 MiB
+mixed svk degree 2 packed target 2000000: exit 0, peak 1925 MiB
+mixed svk degree 2 packed target 4000000: exit 0, peak 3395 MiB
+mixed svk degree 2 packed target 8000000: exit 0, peak 6331 MiB
+mixed svk degree 2 packed target 16000000: exit 0, peak 12125 MiB
+mixed svk degree 2 packed target 32000000: exit 0, peak 24117 MiB
+mixed svk degree 2 packed target 64000000: exit 0, peak 47577 MiB
+mixed svk degree 2 packed target 128000000: exit 134, peak 33187 MiB
+mixed ogden5 degree 2 element target 250000: exit 0, peak 497 MiB
+mixed ogden5 degree 2 element target 500000: exit 0, peak 1259 MiB
+mixed ogden5 degree 2 element target 1000000: exit 0, peak 2091 MiB
+mixed ogden5 degree 2 element target 2000000: exit 0, peak 3873 MiB
+mixed ogden5 degree 2 element target 4000000: exit 0, peak 7261 MiB
+mixed ogden5 degree 2 element target 8000000: exit 0, peak 14029 MiB
+mixed ogden5 degree 2 element target 16000000: exit 0, peak 27393 MiB
+mixed ogden5 degree 2 element target 32000000: exit 0, peak 55045 MiB
+mixed ogden5 degree 2 element target 64000000: exit 134, peak 16783 MiB
+mixed ogden5 degree 2 packed target 250000: exit 0, peak 863 MiB
+mixed ogden5 degree 2 packed target 500000: exit 0, peak 557 MiB
+mixed ogden5 degree 2 packed target 1000000: exit 0, peak 2091 MiB
+mixed ogden5 degree 2 packed target 2000000: exit 0, peak 3873 MiB
+mixed ogden5 degree 2 packed target 4000000: exit 0, peak 7261 MiB
+mixed ogden5 degree 2 packed target 8000000: exit 0, peak 14029 MiB
+mixed ogden5 degree 2 packed target 16000000: exit 0, peak 27393 MiB
+mixed ogden5 degree 2 packed target 32000000: exit 0, peak 55045 MiB
+mixed ogden5 degree 2 packed target 64000000: exit 134, peak 16783 MiB
+=== JOB_STATISTICS ===
+=== current date     : Fri Dec 11 17:24:24 CET 2026
+= Job-ID             : 5174787 on alex
+= Job-Name           : tet-ladder
+= Job-Command        : /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/scripts/elasticity_residual_tet_ladder_alex.sbatch
+= Initial workdir    : /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid
+= Queue/Partition    : a100
+= Slurm account      : k108eb with QOS=normal
+= Features           : a100_80
+= Requested resources:  for 05:00:00
+= Elapsed runtime    : 02:01:33
+= Total RAM usage    : 98.6 GiB of assigned  GiB (%)
+= Node list          : a0631
+= Subm/Elig/Start/End: 2026-12-11T14:05:31 / 2026-12-11T14:53:11 / 2026-12-11T15:22:51 / 2026-12-11T17:24:24
+======================
+=== Quota infos ======
+    Path                 Used     SoftQ    HardQ    Gracetime  Filec    FileQ    FiHaQ    FileGrace    
+    /home/hpc              33.9G   104.9G   209.7G        N/A     237K     300K     400K        N/A    
+    /home/vault             0.0K  1048.6G  2097.2G        N/A       1      200K     400K        N/A    
+    /home/atuin          1944.1M     0.0K     0.0K        N/A      58K                          N/A    
+    /lustre                 4.0K     0.0K     0.0K        N/A       1       80K     250K        N/A    
+======================
+=== GPU utilization ==
+gpu_name, gpu_bus_id, pid, gpu_utilization [%], mem_utilization [%], max_memory_usage [MiB], time [ms]
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 11268, 1 %, 0 %, 612 MiB, 5755 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 11588, 0 %, 0 %, 784 MiB, 6302 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 11890, 3 %, 0 %, 1146 MiB, 10610 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 12276, 3 %, 0 %, 1918 MiB, 19891 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 12959, 2 %, 0 %, 3388 MiB, 37868 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 14325, 2 %, 0 %, 6324 MiB, 74125 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 16230, 3 %, 0 %, 12118 MiB, 146208 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 19485, 3 %, 0 %, 24110 MiB, 299829 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 24864, 3 %, 0 %, 47570 MiB, 602152 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 35469, 0 %, 0 %, 33180 MiB, 1193784 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 52074, 0 %, 0 %, 612 MiB, 4419 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 52239, 3 %, 0 %, 784 MiB, 6426 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 52389, 0 %, 0 %, 1146 MiB, 10946 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 52609, 3 %, 0 %, 1918 MiB, 20095 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 52803, 3 %, 0 %, 3388 MiB, 37912 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 53064, 3 %, 0 %, 6324 MiB, 73673 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 53591, 3 %, 0 %, 12118 MiB, 147190 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 54360, 3 %, 0 %, 24110 MiB, 300670 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 55728, 3 %, 0 %, 47570 MiB, 597733 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 60555, 0 %, 0 %, 33180 MiB, 1203845 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 67007, 2 %, 0 %, 856 MiB, 6132 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 67186, 0 %, 0 %, 1252 MiB, 6558 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 67361, 2 %, 0 %, 2084 MiB, 11016 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 67563, 4 %, 0 %, 3866 MiB, 20614 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 67823, 4 %, 1 %, 7254 MiB, 38759 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 68190, 5 %, 1 %, 14022 MiB, 75738 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 68693, 4 %, 1 %, 27386 MiB, 149032 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 70263, 5 %, 1 %, 55038 MiB, 303089 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 71585, 0 %, 0 %, 16776 MiB, 581855 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 74252, 3 %, 0 %, 856 MiB, 5982 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 74430, 0 %, 0 %, 1252 MiB, 6449 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 74589, 5 %, 0 %, 2084 MiB, 10957 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 74788, 5 %, 0 %, 3866 MiB, 20510 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 75003, 5 %, 0 %, 7254 MiB, 39959 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 75412, 5 %, 0 %, 14022 MiB, 76190 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 75932, 5 %, 0 %, 27386 MiB, 149856 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 77927, 6 %, 0 %, 55038 MiB, 308937 ms
+NVIDIA A100-SXM4-80GB, 00000000:CC:00.0, 82268, 1 %, 0 %, 16776 MiB, 579456 ms

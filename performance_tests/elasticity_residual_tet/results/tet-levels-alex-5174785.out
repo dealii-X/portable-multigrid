@@ -1,0 +1,2781 @@
+### Starting TaskPrologue of job 5174785 on a0604 at Fri Dec 11 02:48:30 PM CET 2026
+Running on cores 80-95 with governor schedutil
+Fri Dec 11 14:48:30 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 620.70.10              KMD Version: 620.70.10     CUDA UMD Version: 13.5     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-40GB          On  |   00000000:0E:00.0 Off |                    0 |
+| N/A   43C    P0             59W /  400W |       0MiB /  40960MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+### Finished TaskPrologue
+
+Loading openmpi/5.0.8-gcc11.5.0-cuda13.2
+  Loading requirement: prrte/4.0.0-cuda13.2.0
+commit 92d5140
+make: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[2]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+[100%] Built target performance_tests.elasticity_residual_tet
+make[2]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[2]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+[100%] Built target performance_tests.elasticity_residual_tet_float
+make[2]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[2]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Entering directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[3]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+[100%] Built target performance_tests.elasticity_residual_tet_mixed
+make[2]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make[1]: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+make: Leaving directory '/home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/build-a100'
+	libdeal_II.so.9.9.0-pre => /home/hpc/k108eb/k108eb18/sw/dealii/dealii-trilinos-a100/lib/libdeal_II.so.9.9.0-pre (0x000014cebd174000)
+	libkokkoscore.so.5.2 => /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2 (0x000014ce97b28000)
+name, memory.total [MiB]
+NVIDIA A100-SXM4-40GB, 40960 MiB
+
+=============== double, svk, degree 1, n_q_points 6, layout element
+svk number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.3 s, mesh dofs 2260713, element dofs 43740000
+  time min 1.26 ms, median 1.261 ms
+  1.795 GDoFs/s (mesh), 34.72 GDoFs/s (element), 787 GB/s (vectors and geometry), min time
+  check 6.85009295e-03
+  operator: setup 8.04 s
+  operator: time min 1.437 ms, median 1.444 ms
+  operator: 1.573 GDoFs/s (mesh), 1.141 x the time of the kernel
+  operator: norm 2.18815090e-03
+  store: 9 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB
+  store: time min 2.276 ms, median 2.296 ms
+  store: 0.9933 GDoFs/s (mesh), 1.584 x the time of the operator
+  store: norm 2.18815090e-03
+  linearized: time min 2.141 ms, median 2.147 ms
+  linearized: 1.056 GDoFs/s (mesh), 1.49 x the time of the operator
+  linearized: norm 2.60518066e-03
+  diagonal: time min 14.82 ms, median 14.96 ms
+  diagonal: 0.1525 GDoFs/s (mesh), 6.925 x the time of the linearized operator
+  diagonal: norm 1.15316420e+02
+
+peak GPU memory during the run: 2413 MiB (of 40960)
+
+=============== double, svk, degree 1, n_q_points 6, layout packed
+svk number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.2 s, mesh dofs 2260713, element dofs 43740000
+  time min 1.892 ms, median 2.225 ms
+  1.195 GDoFs/s (mesh), 23.11 GDoFs/s (element), 523.9 GB/s (vectors and geometry), min time
+  check 6.85009295e-03
+  operator: setup 8 s
+  operator: time min 2.554 ms, median 2.559 ms
+  operator: 0.8853 GDoFs/s (mesh), 1.349 x the time of the kernel
+  operator: norm 2.18815090e-03
+  store: 9 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB
+  store: time min 3.042 ms, median 3.047 ms
+  store: 0.7431 GDoFs/s (mesh), 1.191 x the time of the operator
+  store: norm 2.18815090e-03
+  linearized: time min 3.829 ms, median 3.837 ms
+  linearized: 0.5903 GDoFs/s (mesh), 1.5 x the time of the operator
+  linearized: norm 2.60518066e-03
+  diagonal: time min 13.66 ms, median 13.71 ms
+  diagonal: 0.1655 GDoFs/s (mesh), 3.567 x the time of the linearized operator
+  diagonal: norm 1.15316420e+02
+
+peak GPU memory during the run: 2413 MiB (of 40960)
+
+=============== double, ogden, degree 1, n_q_points 6, layout element
+ogden number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.3 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.307 ms, median 6.816 ms
+  0.426 GDoFs/s (mesh), 8.242 GDoFs/s (element), 186.8 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8 s
+  operator: time min 7.012 ms, median 7.015 ms
+  operator: 0.3224 GDoFs/s (mesh), 1.321 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 9 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB
+  store: time min 5.654 ms, median 5.934 ms
+  store: 0.3998 GDoFs/s (mesh), 0.8064 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 9.839 ms, median 9.886 ms
+  linearized: 0.2298 GDoFs/s (mesh), 1.403 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 16.63 ms, median 16.64 ms
+  diagonal: 0.1359 GDoFs/s (mesh), 1.69 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2413 MiB (of 40960)
+
+=============== double, ogden, degree 1, n_q_points 6, layout packed
+ogden number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.3 s, mesh dofs 2260713, element dofs 43740000
+  time min 7.306 ms, median 7.312 ms
+  0.3094 GDoFs/s (mesh), 5.987 GDoFs/s (element), 135.7 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.05 s
+  operator: time min 7.674 ms, median 7.681 ms
+  operator: 0.2946 GDoFs/s (mesh), 1.05 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 9 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB
+  store: time min 9.495 ms, median 9.536 ms
+  store: 0.2381 GDoFs/s (mesh), 1.237 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 13.01 ms, median 13.02 ms
+  linearized: 0.1737 GDoFs/s (mesh), 1.696 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 19.53 ms, median 19.55 ms
+  diagonal: 0.1158 GDoFs/s (mesh), 1.501 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2413 MiB (of 40960)
+
+=============== double, ogden2, degree 1, n_q_points 6, layout element
+ogden2 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.3 s, mesh dofs 2260713, element dofs 43740000
+  time min 6.812 ms, median 6.816 ms
+  0.3319 GDoFs/s (mesh), 6.421 GDoFs/s (element), 145.5 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.1 s
+  operator: time min 5.9 ms, median 7.015 ms
+  operator: 0.3832 GDoFs/s (mesh), 0.8661 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 15 numbers per point, 1161 bytes per mesh DoF, 2.624 GB
+  store: time min 6.174 ms, median 6.178 ms
+  store: 0.3662 GDoFs/s (mesh), 1.046 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 7.14 ms, median 7.151 ms
+  linearized: 0.3166 GDoFs/s (mesh), 1.21 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 14.96 ms, median 14.97 ms
+  diagonal: 0.1511 GDoFs/s (mesh), 2.096 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 3415 MiB (of 40960)
+
+=============== double, ogden2, degree 1, n_q_points 6, layout packed
+ogden2 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.5 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.773 ms, median 7.308 ms
+  0.3916 GDoFs/s (mesh), 7.576 GDoFs/s (element), 171.7 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.03 s
+  operator: time min 7.678 ms, median 7.683 ms
+  operator: 0.2944 GDoFs/s (mesh), 1.33 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 15 numbers per point, 1161 bytes per mesh DoF, 2.624 GB
+  store: time min 9.996 ms, median 10 ms
+  store: 0.2262 GDoFs/s (mesh), 1.302 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 10.7 ms, median 10.7 ms
+  linearized: 0.2113 GDoFs/s (mesh), 1.393 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 17.07 ms, median 17.08 ms
+  diagonal: 0.1324 GDoFs/s (mesh), 1.596 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 3415 MiB (of 40960)
+
+=============== double, ogden3, degree 1, n_q_points 6, layout element
+ogden3 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.5 s, mesh dofs 2260713, element dofs 43740000
+  time min 6.81 ms, median 6.814 ms
+  0.332 GDoFs/s (mesh), 6.423 GDoFs/s (element), 145.6 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.09 s
+  operator: time min 7.008 ms, median 7.013 ms
+  operator: 0.3226 GDoFs/s (mesh), 1.029 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 18 numbers per point, 1393 bytes per mesh DoF, 3.149 GB
+  store: time min 5.77 ms, median 5.775 ms
+  store: 0.3918 GDoFs/s (mesh), 0.8233 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 7.115 ms, median 7.118 ms
+  linearized: 0.3177 GDoFs/s (mesh), 1.015 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 15.04 ms, median 15.06 ms
+  diagonal: 0.1503 GDoFs/s (mesh), 2.114 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 3915 MiB (of 40960)
+
+=============== double, ogden3, degree 1, n_q_points 6, layout packed
+ogden3 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.7 s, mesh dofs 2260713, element dofs 43740000
+  time min 7.305 ms, median 7.31 ms
+  0.3095 GDoFs/s (mesh), 5.987 GDoFs/s (element), 135.7 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.11 s
+  operator: time min 7.674 ms, median 7.68 ms
+  operator: 0.2946 GDoFs/s (mesh), 1.05 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 18 numbers per point, 1393 bytes per mesh DoF, 3.149 GB
+  store: time min 10.21 ms, median 10.23 ms
+  store: 0.2215 GDoFs/s (mesh), 1.33 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 10.73 ms, median 10.73 ms
+  linearized: 0.2107 GDoFs/s (mesh), 1.398 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 17.07 ms, median 17.09 ms
+  diagonal: 0.1324 GDoFs/s (mesh), 1.591 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 3915 MiB (of 40960)
+
+=============== double, ogden4, degree 1, n_q_points 6, layout element
+ogden4 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.1 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.306 ms, median 6.812 ms
+  0.426 GDoFs/s (mesh), 8.243 GDoFs/s (element), 186.8 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.04 s
+  operator: time min 7.011 ms, median 7.015 ms
+  operator: 0.3225 GDoFs/s (mesh), 1.321 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 25 numbers per point, 1935 bytes per mesh DoF, 4.374 GB
+  store: time min 6.027 ms, median 6.048 ms
+  store: 0.3751 GDoFs/s (mesh), 0.8597 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 8.913 ms, median 8.922 ms
+  linearized: 0.2536 GDoFs/s (mesh), 1.271 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 15.52 ms, median 15.54 ms
+  diagonal: 0.1457 GDoFs/s (mesh), 1.741 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 5083 MiB (of 40960)
+
+=============== double, ogden4, degree 1, n_q_points 6, layout packed
+ogden4 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.9 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.778 ms, median 7.309 ms
+  0.3913 GDoFs/s (mesh), 7.57 GDoFs/s (element), 171.6 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 7.99 s
+  operator: time min 7.672 ms, median 7.681 ms
+  operator: 0.2947 GDoFs/s (mesh), 1.328 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 25 numbers per point, 1935 bytes per mesh DoF, 4.374 GB
+  store: time min 10.65 ms, median 10.77 ms
+  store: 0.2123 GDoFs/s (mesh), 1.388 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 12.54 ms, median 12.58 ms
+  linearized: 0.1803 GDoFs/s (mesh), 1.634 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 18.66 ms, median 18.7 ms
+  diagonal: 0.1211 GDoFs/s (mesh), 1.488 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 5083 MiB (of 40960)
+
+=============== double, ogden5, degree 1, n_q_points 6, layout element
+ogden5 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.6 s, mesh dofs 2260713, element dofs 43740000
+  time min 6.813 ms, median 6.819 ms
+  0.3318 GDoFs/s (mesh), 6.42 GDoFs/s (element), 145.5 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.17 s
+  operator: time min 5.469 ms, median 7.019 ms
+  operator: 0.4134 GDoFs/s (mesh), 0.8028 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 27 numbers per point, 2090 bytes per mesh DoF, 4.724 GB
+  store: time min 8.908 ms, median 8.934 ms
+  store: 0.2538 GDoFs/s (mesh), 1.629 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 4.177 ms, median 4.19 ms
+  linearized: 0.5412 GDoFs/s (mesh), 0.7637 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 15.33 ms, median 15.35 ms
+  diagonal: 0.1474 GDoFs/s (mesh), 3.671 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 5417 MiB (of 40960)
+
+=============== double, ogden5, degree 1, n_q_points 6, layout packed
+ogden5 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.2 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.775 ms, median 7.311 ms
+  0.3915 GDoFs/s (mesh), 7.575 GDoFs/s (element), 171.7 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.1 s
+  operator: time min 6.778 ms, median 7.679 ms
+  operator: 0.3336 GDoFs/s (mesh), 1.174 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 27 numbers per point, 2090 bytes per mesh DoF, 4.724 GB
+  store: time min 13.55 ms, median 13.75 ms
+  store: 0.1669 GDoFs/s (mesh), 1.999 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 4.68 ms, median 4.69 ms
+  linearized: 0.4831 GDoFs/s (mesh), 0.6905 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 14.65 ms, median 14.68 ms
+  diagonal: 0.1543 GDoFs/s (mesh), 3.13 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 5417 MiB (of 40960)
+
+=============== double, svk, degree 2, n_q_points 14, layout element
+svk number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.3 s, mesh dofs 15602223, element dofs 109350000
+  time min 4.714 ms, median 4.728 ms
+  3.31 GDoFs/s (mesh), 23.2 GDoFs/s (element), 433 GB/s (vectors and geometry), min time
+  check 9.68404920e-03
+  operator: setup 18.6 s
+  operator: time min 4.988 ms, median 4.993 ms
+  operator: 3.128 GDoFs/s (mesh), 1.058 x the time of the kernel
+  operator: norm 1.20421293e-03
+  store: 9 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB
+  store: time min 5.756 ms, median 5.791 ms
+  store: 2.711 GDoFs/s (mesh), 1.154 x the time of the operator
+  store: norm 1.20421293e-03
+  linearized: time min 6.426 ms, median 6.436 ms
+  linearized: 2.428 GDoFs/s (mesh), 1.288 x the time of the operator
+  linearized: norm 1.43494272e-03
+  diagonal: time min 34.34 ms, median 34.35 ms
+  diagonal: 0.4543 GDoFs/s (mesh), 5.344 x the time of the linearized operator
+  diagonal: norm 1.98768730e+02
+
+peak GPU memory during the run: 4869 MiB (of 40960)
+
+=============== double, svk, degree 2, n_q_points 14, layout packed
+svk number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.3 s, mesh dofs 15602223, element dofs 109350000
+  time min 7.01 ms, median 7.014 ms
+  2.226 GDoFs/s (mesh), 15.6 GDoFs/s (element), 291.2 GB/s (vectors and geometry), min time
+  check 9.68404920e-03
+  operator: setup 19 s
+  operator: time min 6.843 ms, median 8.709 ms
+  operator: 2.28 GDoFs/s (mesh), 0.9762 x the time of the kernel
+  operator: norm 1.20421293e-03
+  store: 9 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB
+  store: time min 7.316 ms, median 7.321 ms
+  store: 2.133 GDoFs/s (mesh), 1.069 x the time of the operator
+  store: norm 1.20421293e-03
+  linearized: time min 9.884 ms, median 9.891 ms
+  linearized: 1.578 GDoFs/s (mesh), 1.444 x the time of the operator
+  linearized: norm 1.43494272e-03
+  diagonal: time min 30.81 ms, median 30.86 ms
+  diagonal: 0.5065 GDoFs/s (mesh), 3.117 x the time of the linearized operator
+  diagonal: norm 1.98768730e+02
+
+peak GPU memory during the run: 4869 MiB (of 40960)
+
+=============== double, ogden, degree 2, n_q_points 14, layout element
+ogden number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.8 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.13 ms, median 15.12 ms
+  1.104 GDoFs/s (mesh), 7.741 GDoFs/s (element), 144.5 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.8 s
+  operator: time min 14.74 ms, median 14.82 ms
+  operator: 1.058 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 9 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB
+  store: time min 16.2 ms, median 16.22 ms
+  store: 0.9628 GDoFs/s (mesh), 1.099 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 26.75 ms, median 26.79 ms
+  linearized: 0.5833 GDoFs/s (mesh), 1.814 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 40.71 ms, median 40.75 ms
+  diagonal: 0.3833 GDoFs/s (mesh), 1.522 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 4869 MiB (of 40960)
+
+=============== double, ogden, degree 2, n_q_points 14, layout packed
+ogden number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 16.1 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.8 ms
+  0.9327 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.8 s
+  operator: time min 17.99 ms, median 19.67 ms
+  operator: 0.8674 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 9 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB
+  store: time min 26.44 ms, median 26.45 ms
+  store: 0.5901 GDoFs/s (mesh), 1.47 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 37.76 ms, median 37.77 ms
+  linearized: 0.4131 GDoFs/s (mesh), 2.1 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 50.34 ms, median 50.36 ms
+  diagonal: 0.31 GDoFs/s (mesh), 1.333 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 4869 MiB (of 40960)
+
+=============== double, ogden2, degree 2, n_q_points 14, layout element
+ogden2 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.3 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.12 ms, median 14.2 ms
+  1.105 GDoFs/s (mesh), 7.745 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.6 s
+  operator: time min 14.74 ms, median 17.76 ms
+  operator: 1.058 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 15 numbers per point, 392.5 bytes per mesh DoF, 6.124 GB
+  store: time min 17.22 ms, median 17.28 ms
+  store: 0.906 GDoFs/s (mesh), 1.168 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 19.89 ms, median 19.91 ms
+  linearized: 0.7844 GDoFs/s (mesh), 1.35 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 37.33 ms, median 37.36 ms
+  diagonal: 0.4179 GDoFs/s (mesh), 1.877 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 7205 MiB (of 40960)
+
+=============== double, ogden2, degree 2, n_q_points 14, layout packed
+ogden2 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.7 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.74 ms
+  0.9327 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.6 s
+  operator: time min 17.99 ms, median 18.09 ms
+  operator: 0.8674 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 15 numbers per point, 392.5 bytes per mesh DoF, 6.124 GB
+  store: time min 27.22 ms, median 27.22 ms
+  store: 0.5733 GDoFs/s (mesh), 1.513 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 31.59 ms, median 31.61 ms
+  linearized: 0.4938 GDoFs/s (mesh), 1.756 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 44.04 ms, median 44.06 ms
+  diagonal: 0.3543 GDoFs/s (mesh), 1.394 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 7205 MiB (of 40960)
+
+=============== double, ogden3, degree 2, n_q_points 14, layout element
+ogden3 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.7 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.11 ms, median 14.19 ms
+  1.105 GDoFs/s (mesh), 7.747 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 19 s
+  operator: time min 14.8 ms, median 18.97 ms
+  operator: 1.054 GDoFs/s (mesh), 1.049 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 18 numbers per point, 471 bytes per mesh DoF, 7.348 GB
+  store: time min 17.82 ms, median 17.87 ms
+  store: 0.8756 GDoFs/s (mesh), 1.204 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 20.07 ms, median 20.09 ms
+  linearized: 0.7774 GDoFs/s (mesh), 1.356 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 37.52 ms, median 37.54 ms
+  diagonal: 0.4158 GDoFs/s (mesh), 1.87 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 8373 MiB (of 40960)
+
+=============== double, ogden3, degree 2, n_q_points 14, layout packed
+ogden3 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.7 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.73 ms
+  0.9326 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.8 s
+  operator: time min 17.99 ms, median 18.07 ms
+  operator: 0.8674 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 18 numbers per point, 471 bytes per mesh DoF, 7.348 GB
+  store: time min 27.5 ms, median 27.5 ms
+  store: 0.5674 GDoFs/s (mesh), 1.529 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 31.49 ms, median 31.51 ms
+  linearized: 0.4954 GDoFs/s (mesh), 1.751 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 44.65 ms, median 44.69 ms
+  diagonal: 0.3494 GDoFs/s (mesh), 1.418 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 8373 MiB (of 40960)
+
+=============== double, ogden4, degree 2, n_q_points 14, layout element
+ogden4 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.8 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.11 ms, median 14.13 ms
+  1.105 GDoFs/s (mesh), 7.748 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.7 s
+  operator: time min 14.74 ms, median 14.81 ms
+  operator: 1.059 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 25 numbers per point, 654.1 bytes per mesh DoF, 10.21 GB
+  store: time min 19.94 ms, median 19.95 ms
+  store: 0.7826 GDoFs/s (mesh), 1.353 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 24.14 ms, median 24.2 ms
+  linearized: 0.6464 GDoFs/s (mesh), 1.638 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 39.49 ms, median 39.53 ms
+  diagonal: 0.3951 GDoFs/s (mesh), 1.636 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 11099 MiB (of 40960)
+
+=============== double, ogden4, degree 2, n_q_points 14, layout packed
+ogden4 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.8 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.81 ms
+  0.9327 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.6 s
+  operator: time min 17.98 ms, median 18.07 ms
+  operator: 0.8676 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 25 numbers per point, 654.1 bytes per mesh DoF, 10.21 GB
+  store: time min 28.48 ms, median 28.48 ms
+  store: 0.5478 GDoFs/s (mesh), 1.584 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 35.99 ms, median 36.08 ms
+  linearized: 0.4335 GDoFs/s (mesh), 2.001 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 48.68 ms, median 48.72 ms
+  diagonal: 0.3205 GDoFs/s (mesh), 1.353 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 11099 MiB (of 40960)
+
+=============== double, ogden5, degree 2, n_q_points 14, layout element
+ogden5 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.1 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.12 ms, median 14.13 ms
+  1.105 GDoFs/s (mesh), 7.747 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.6 s
+  operator: time min 14.8 ms, median 18.78 ms
+  operator: 1.054 GDoFs/s (mesh), 1.048 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 27 numbers per point, 706.5 bytes per mesh DoF, 11.02 GB
+  store: time min 27.22 ms, median 27.34 ms
+  store: 0.5732 GDoFs/s (mesh), 1.84 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 12.31 ms, median 12.32 ms
+  linearized: 1.267 GDoFs/s (mesh), 0.832 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 36.16 ms, median 36.23 ms
+  diagonal: 0.4315 GDoFs/s (mesh), 2.937 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 11877 MiB (of 40960)
+
+=============== double, ogden5, degree 2, n_q_points 14, layout packed
+ogden5 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.2 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.8 ms
+  0.9326 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.5 s
+  operator: time min 17.98 ms, median 18.08 ms
+  operator: 0.8675 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 27 numbers per point, 706.5 bytes per mesh DoF, 11.02 GB
+  store: time min 36.34 ms, median 36.34 ms
+  store: 0.4294 GDoFs/s (mesh), 2.02 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 12.93 ms, median 12.96 ms
+  linearized: 1.206 GDoFs/s (mesh), 0.7191 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 35.69 ms, median 35.8 ms
+  diagonal: 0.4372 GDoFs/s (mesh), 2.76 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 11877 MiB (of 40960)
+
+=============== double, svk, degree 3, n_q_points 35, layout element
+svk number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18.8 s, mesh dofs 50959533, element dofs 218700000
+  time min 74.08 ms, median 74.16 ms
+  0.6879 GDoFs/s (mesh), 2.952 GDoFs/s (element), 51.17 GB/s (vectors and geometry), min time
+  check 9.76846824e-03
+  operator: setup 37.8 s
+  operator: time min 72.64 ms, median 72.82 ms
+  operator: 0.7015 GDoFs/s (mesh), 0.9806 x the time of the kernel
+  operator: norm 7.96691728e-04
+  store: 9 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB
+  store: time min 108.3 ms, median 108.5 ms
+  store: 0.4703 GDoFs/s (mesh), 1.492 x the time of the operator
+  store: norm 7.96691728e-04
+  linearized: time min 68.49 ms, median 68.57 ms
+  linearized: 0.744 GDoFs/s (mesh), 0.9429 x the time of the operator
+  linearized: norm 9.49705613e-04
+  diagonal: time min 102.2 ms, median 102.3 ms
+  diagonal: 0.4984 GDoFs/s (mesh), 1.493 x the time of the linearized operator
+  diagonal: norm 3.35337849e+02
+
+peak GPU memory during the run: 11199 MiB (of 40960)
+
+=============== double, svk, degree 3, n_q_points 35, layout packed
+svk number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.1 s, mesh dofs 50959533, element dofs 218700000
+  time min 23.62 ms, median 23.63 ms
+  2.157 GDoFs/s (mesh), 9.259 GDoFs/s (element), 160.5 GB/s (vectors and geometry), min time
+  check 9.76846824e-03
+  operator: setup 37.6 s
+  operator: time min 25.15 ms, median 25.16 ms
+  operator: 2.026 GDoFs/s (mesh), 1.065 x the time of the kernel
+  operator: norm 7.96691728e-04
+  store: 9 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB
+  store: time min 26 ms, median 26.01 ms
+  store: 1.96 GDoFs/s (mesh), 1.034 x the time of the operator
+  store: norm 7.96691728e-04
+  linearized: time min 33.87 ms, median 33.87 ms
+  linearized: 1.505 GDoFs/s (mesh), 1.347 x the time of the operator
+  linearized: norm 9.49705613e-04
+  diagonal: time min 82.58 ms, median 82.7 ms
+  diagonal: 0.6171 GDoFs/s (mesh), 2.438 x the time of the linearized operator
+  diagonal: norm 3.35337849e+02
+
+peak GPU memory during the run: 11083 MiB (of 40960)
+
+=============== double, ogden, degree 3, n_q_points 35, layout element
+ogden number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 19.1 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.83 ms, median 68.05 ms
+  0.7512 GDoFs/s (mesh), 3.224 GDoFs/s (element), 55.88 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.8 s
+  operator: time min 77.24 ms, median 77.36 ms
+  operator: 0.6598 GDoFs/s (mesh), 1.139 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 9 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB
+  store: time min 107.4 ms, median 107.6 ms
+  store: 0.4744 GDoFs/s (mesh), 1.391 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 153.2 ms, median 153.9 ms
+  linearized: 0.3327 GDoFs/s (mesh), 1.983 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 122.4 ms, median 122.4 ms
+  diagonal: 0.4164 GDoFs/s (mesh), 0.799 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 11263 MiB (of 40960)
+
+=============== double, ogden, degree 3, n_q_points 35, layout packed
+ogden number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.9 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.05 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.6 s
+  operator: time min 58.38 ms, median 58.4 ms
+  operator: 0.8729 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 9 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB
+  store: time min 89.43 ms, median 89.45 ms
+  store: 0.5698 GDoFs/s (mesh), 1.532 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 128 ms, median 128.1 ms
+  linearized: 0.398 GDoFs/s (mesh), 2.193 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 144.3 ms, median 144.3 ms
+  diagonal: 0.3532 GDoFs/s (mesh), 1.127 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 11083 MiB (of 40960)
+
+=============== double, ogden2, degree 3, n_q_points 35, layout element
+ogden2 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 19.2 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.88 ms, median 68.07 ms
+  0.7507 GDoFs/s (mesh), 3.222 GDoFs/s (element), 55.85 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 38.2 s
+  operator: time min 77.29 ms, median 77.37 ms
+  operator: 0.6594 GDoFs/s (mesh), 1.139 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 15 numbers per point, 300.4 bytes per mesh DoF, 15.31 GB
+  store: time min 118.8 ms, median 118.9 ms
+  store: 0.4291 GDoFs/s (mesh), 1.537 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 170.3 ms, median 170.6 ms
+  linearized: 0.2993 GDoFs/s (mesh), 2.203 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 111.6 ms, median 111.6 ms
+  diagonal: 0.4567 GDoFs/s (mesh), 0.6553 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 17115 MiB (of 40960)
+
+=============== double, ogden2, degree 3, n_q_points 35, layout packed
+ogden2 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.8 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.04 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.7 s
+  operator: time min 58.39 ms, median 58.4 ms
+  operator: 0.8727 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 15 numbers per point, 300.4 bytes per mesh DoF, 15.31 GB
+  store: time min 91.37 ms, median 91.38 ms
+  store: 0.5577 GDoFs/s (mesh), 1.565 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 107.1 ms, median 107.1 ms
+  linearized: 0.4759 GDoFs/s (mesh), 1.834 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 130.5 ms, median 130.5 ms
+  diagonal: 0.3905 GDoFs/s (mesh), 1.219 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 16923 MiB (of 40960)
+
+=============== double, ogden3, degree 3, n_q_points 35, layout element
+ogden3 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 19.1 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.33 ms, median 67.6 ms
+  0.7568 GDoFs/s (mesh), 3.248 GDoFs/s (element), 56.3 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.3 s
+  operator: time min 76.11 ms, median 76.48 ms
+  operator: 0.6696 GDoFs/s (mesh), 1.13 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 18 numbers per point, 360.5 bytes per mesh DoF, 18.37 GB
+  store: time min 125 ms, median 125.1 ms
+  store: 0.4078 GDoFs/s (mesh), 1.642 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 177.4 ms, median 177.6 ms
+  linearized: 0.2873 GDoFs/s (mesh), 2.331 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 111.3 ms, median 111.4 ms
+  diagonal: 0.4578 GDoFs/s (mesh), 0.6276 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 20035 MiB (of 40960)
+
+=============== double, ogden3, degree 3, n_q_points 35, layout packed
+ogden3 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.4 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9014 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.05 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.6 s
+  operator: time min 58.39 ms, median 58.39 ms
+  operator: 0.8728 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 18 numbers per point, 360.5 bytes per mesh DoF, 18.37 GB
+  store: time min 91.98 ms, median 91.99 ms
+  store: 0.554 GDoFs/s (mesh), 1.575 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 107.2 ms, median 107.2 ms
+  linearized: 0.4754 GDoFs/s (mesh), 1.836 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 131.4 ms, median 131.5 ms
+  diagonal: 0.3877 GDoFs/s (mesh), 1.226 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 19843 MiB (of 40960)
+
+=============== double, ogden4, degree 3, n_q_points 35, layout element
+ogden4 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 19.2 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.79 ms, median 68.16 ms
+  0.7517 GDoFs/s (mesh), 3.226 GDoFs/s (element), 55.92 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.4 s
+  operator: time min 77.3 ms, median 77.43 ms
+  operator: 0.6592 GDoFs/s (mesh), 1.14 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 25 numbers per point, 500.7 bytes per mesh DoF, 25.52 GB
+  store: time min 155.1 ms, median 155.5 ms
+  store: 0.3285 GDoFs/s (mesh), 2.007 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 181.8 ms, median 182 ms
+  linearized: 0.2802 GDoFs/s (mesh), 2.352 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 114 ms, median 114 ms
+  diagonal: 0.4472 GDoFs/s (mesh), 0.6267 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 26819 MiB (of 40960)
+
+=============== double, ogden4, degree 3, n_q_points 35, layout packed
+ogden4 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 19 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.55 ms, median 56.55 ms
+  0.9012 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.04 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.6 s
+  operator: time min 58.37 ms, median 58.4 ms
+  operator: 0.8731 GDoFs/s (mesh), 1.032 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 25 numbers per point, 500.7 bytes per mesh DoF, 25.52 GB
+  store: time min 93.09 ms, median 93.1 ms
+  store: 0.5474 GDoFs/s (mesh), 1.595 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 120.8 ms, median 120.8 ms
+  linearized: 0.4218 GDoFs/s (mesh), 2.07 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 142.6 ms, median 142.7 ms
+  diagonal: 0.3573 GDoFs/s (mesh), 1.18 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 26657 MiB (of 40960)
+
+=============== double, ogden5, degree 3, n_q_points 35, layout element
+ogden5 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 19.1 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.78 ms, median 68.05 ms
+  0.7518 GDoFs/s (mesh), 3.227 GDoFs/s (element), 55.93 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37 s
+  operator: time min 77.25 ms, median 77.46 ms
+  operator: 0.6596 GDoFs/s (mesh), 1.14 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 27 numbers per point, 540.7 bytes per mesh DoF, 27.56 GB
+  store: time min 166.3 ms, median 166.6 ms
+  store: 0.3064 GDoFs/s (mesh), 2.153 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 112.4 ms, median 112.5 ms
+  linearized: 0.4535 GDoFs/s (mesh), 1.455 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 104.3 ms, median 104.3 ms
+  diagonal: 0.4888 GDoFs/s (mesh), 0.9278 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 28755 MiB (of 40960)
+
+=============== double, ogden5, degree 3, n_q_points 35, layout packed
+ogden5 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.7 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.05 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 36.2 s
+  operator: time min 58.39 ms, median 58.4 ms
+  operator: 0.8728 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 27 numbers per point, 540.7 bytes per mesh DoF, 27.56 GB
+  store: time min 119.9 ms, median 119.9 ms
+  store: 0.4251 GDoFs/s (mesh), 2.053 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 38.99 ms, median 39.06 ms
+  linearized: 1.307 GDoFs/s (mesh), 0.6678 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 105.9 ms, median 105.9 ms
+  diagonal: 0.4811 GDoFs/s (mesh), 2.716 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 28603 MiB (of 40960)
+
+=============== float, svk, degree 1, n_q_points 6, layout element
+svk number=float degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.4 s, mesh dofs 2260713, element dofs 43740000
+  time min 0.645 ms, median 0.6468 ms
+  3.505 GDoFs/s (mesh), 67.82 GDoFs/s (element), 768.6 GB/s (vectors and geometry), min time
+  check 6.85009314e-03
+  operator: setup 7.87 s
+  operator: time min 0.9359 ms, median 0.9452 ms
+  operator: 2.416 GDoFs/s (mesh), 1.451 x the time of the kernel
+  operator: norm 2.18815100e-03
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB
+  store: time min 1.389 ms, median 1.396 ms
+  store: 1.627 GDoFs/s (mesh), 1.485 x the time of the operator
+  store: norm 2.18815100e-03
+  linearized: time min 1.316 ms, median 1.325 ms
+  linearized: 1.717 GDoFs/s (mesh), 1.406 x the time of the operator
+  linearized: norm 2.60518095e-03
+  diagonal: time min 8.834 ms, median 8.86 ms
+  diagonal: 0.2559 GDoFs/s (mesh), 6.711 x the time of the linearized operator
+  diagonal: norm 1.15316422e+02
+
+peak GPU memory during the run: 1507 MiB (of 40960)
+
+=============== float, svk, degree 1, n_q_points 6, layout packed
+svk number=float degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=42 teams=5425 threads/team=256 execution space=Cuda
+  setup 13.4 s, mesh dofs 2260713, element dofs 43740000
+  time min 1.108 ms, median 1.111 ms
+  2.039 GDoFs/s (mesh), 39.46 GDoFs/s (element), 447.2 GB/s (vectors and geometry), min time
+  check 6.85009314e-03
+  operator: setup 7.92 s
+  operator: time min 1.5 ms, median 1.505 ms
+  operator: 1.507 GDoFs/s (mesh), 1.353 x the time of the kernel
+  operator: norm 2.18815100e-03
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB
+  store: time min 1.897 ms, median 1.903 ms
+  store: 1.192 GDoFs/s (mesh), 1.265 x the time of the operator
+  store: norm 2.18815100e-03
+  linearized: time min 1.831 ms, median 1.836 ms
+  linearized: 1.235 GDoFs/s (mesh), 1.221 x the time of the operator
+  linearized: norm 2.60518095e-03
+  diagonal: time min 7.244 ms, median 9.287 ms
+  diagonal: 0.3121 GDoFs/s (mesh), 3.956 x the time of the linearized operator
+  diagonal: norm 1.15316422e+02
+
+peak GPU memory during the run: 1507 MiB (of 40960)
+
+=============== float, ogden, degree 1, n_q_points 6, layout element
+ogden number=float degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.4 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.441 ms, median 2.445 ms
+  0.9262 GDoFs/s (mesh), 17.92 GDoFs/s (element), 203.1 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 8.01 s
+  operator: time min 2.572 ms, median 2.573 ms
+  operator: 0.8791 GDoFs/s (mesh), 1.054 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB
+  store: time min 2.68 ms, median 2.684 ms
+  store: 0.8434 GDoFs/s (mesh), 1.042 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 4.877 ms, median 4.881 ms
+  linearized: 0.4635 GDoFs/s (mesh), 1.897 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.709 ms, median 7.716 ms
+  diagonal: 0.2932 GDoFs/s (mesh), 1.581 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 1507 MiB (of 40960)
+
+=============== float, ogden, degree 1, n_q_points 6, layout packed
+ogden number=float degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=42 teams=5425 threads/team=256 execution space=Cuda
+  setup 13.4 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.719 ms, median 2.722 ms
+  0.8314 GDoFs/s (mesh), 16.09 GDoFs/s (element), 182.3 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.94 s
+  operator: time min 2.835 ms, median 2.839 ms
+  operator: 0.7974 GDoFs/s (mesh), 1.043 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB
+  store: time min 3.293 ms, median 3.303 ms
+  store: 0.6866 GDoFs/s (mesh), 1.161 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 4.218 ms, median 4.223 ms
+  linearized: 0.536 GDoFs/s (mesh), 1.488 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.609 ms, median 7.62 ms
+  diagonal: 0.2971 GDoFs/s (mesh), 1.804 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 1507 MiB (of 40960)
+
+=============== float, ogden2, degree 1, n_q_points 6, layout element
+ogden2 number=float degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.2 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.444 ms, median 2.446 ms
+  0.9251 GDoFs/s (mesh), 17.9 GDoFs/s (element), 202.8 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.97 s
+  operator: time min 2.565 ms, median 2.568 ms
+  operator: 0.8813 GDoFs/s (mesh), 1.05 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 15 numbers per point, 580.4 bytes per mesh DoF, 1.312 GB
+  store: time min 2.736 ms, median 2.741 ms
+  store: 0.8263 GDoFs/s (mesh), 1.067 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 3.116 ms, median 3.119 ms
+  linearized: 0.7256 GDoFs/s (mesh), 1.215 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.653 ms, median 7.666 ms
+  diagonal: 0.2954 GDoFs/s (mesh), 2.456 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 2007 MiB (of 40960)
+
+=============== float, ogden2, degree 1, n_q_points 6, layout packed
+ogden2 number=float degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=42 teams=5425 threads/team=256 execution space=Cuda
+  setup 13.5 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.719 ms, median 2.721 ms
+  0.8316 GDoFs/s (mesh), 16.09 GDoFs/s (element), 182.3 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.89 s
+  operator: time min 2.837 ms, median 2.841 ms
+  operator: 0.7968 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 15 numbers per point, 580.4 bytes per mesh DoF, 1.312 GB
+  store: time min 3.443 ms, median 3.45 ms
+  store: 0.6566 GDoFs/s (mesh), 1.213 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 3.421 ms, median 4.262 ms
+  linearized: 0.6608 GDoFs/s (mesh), 1.206 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.297 ms, median 7.315 ms
+  diagonal: 0.3098 GDoFs/s (mesh), 2.133 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 903 MiB (of 40960)
+
+=============== float, ogden3, degree 1, n_q_points 6, layout element
+ogden3 number=float degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.3 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.441 ms, median 2.442 ms
+  0.9263 GDoFs/s (mesh), 17.92 GDoFs/s (element), 203.1 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.95 s
+  operator: time min 2.565 ms, median 2.567 ms
+  operator: 0.8813 GDoFs/s (mesh), 1.051 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 18 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB
+  store: time min 2.781 ms, median 2.785 ms
+  store: 0.8128 GDoFs/s (mesh), 1.084 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 3.114 ms, median 3.12 ms
+  linearized: 0.7259 GDoFs/s (mesh), 1.214 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.709 ms, median 7.72 ms
+  diagonal: 0.2933 GDoFs/s (mesh), 2.475 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 903 MiB (of 40960)
+
+=============== float, ogden3, degree 1, n_q_points 6, layout packed
+ogden3 number=float degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=42 teams=5425 threads/team=256 execution space=Cuda
+  setup 13.1 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.72 ms, median 2.722 ms
+  0.8311 GDoFs/s (mesh), 16.08 GDoFs/s (element), 182.2 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.81 s
+  operator: time min 2.837 ms, median 2.839 ms
+  operator: 0.7969 GDoFs/s (mesh), 1.043 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 18 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB
+  store: time min 3.59 ms, median 4.451 ms
+  store: 0.6297 GDoFs/s (mesh), 1.266 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 3.406 ms, median 3.413 ms
+  linearized: 0.6637 GDoFs/s (mesh), 1.201 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.333 ms, median 7.346 ms
+  diagonal: 0.3083 GDoFs/s (mesh), 2.153 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 2257 MiB (of 40960)
+
+=============== float, ogden4, degree 1, n_q_points 6, layout element
+ogden4 number=float degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.1 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.443 ms, median 2.444 ms
+  0.9256 GDoFs/s (mesh), 17.91 GDoFs/s (element), 203 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.86 s
+  operator: time min 2.569 ms, median 2.573 ms
+  operator: 0.8799 GDoFs/s (mesh), 1.052 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 25 numbers per point, 967.4 bytes per mesh DoF, 2.187 GB
+  store: time min 3.194 ms, median 3.198 ms
+  store: 0.7078 GDoFs/s (mesh), 1.243 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 4.092 ms, median 4.216 ms
+  linearized: 0.5524 GDoFs/s (mesh), 1.593 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.913 ms, median 7.923 ms
+  diagonal: 0.2857 GDoFs/s (mesh), 1.934 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 2841 MiB (of 40960)
+
+=============== float, ogden4, degree 1, n_q_points 6, layout packed
+ogden4 number=float degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=42 teams=5425 threads/team=256 execution space=Cuda
+  setup 13.2 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.719 ms, median 2.722 ms
+  0.8315 GDoFs/s (mesh), 16.09 GDoFs/s (element), 182.3 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.85 s
+  operator: time min 2.835 ms, median 2.841 ms
+  operator: 0.7974 GDoFs/s (mesh), 1.043 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 25 numbers per point, 967.4 bytes per mesh DoF, 2.187 GB
+  store: time min 3.805 ms, median 4.719 ms
+  store: 0.5941 GDoFs/s (mesh), 1.342 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 3.662 ms, median 3.679 ms
+  linearized: 0.6174 GDoFs/s (mesh), 1.292 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.527 ms, median 7.548 ms
+  diagonal: 0.3003 GDoFs/s (mesh), 2.056 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 2841 MiB (of 40960)
+
+=============== float, ogden5, degree 1, n_q_points 6, layout element
+ogden5 number=float degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.5 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.44 ms, median 2.443 ms
+  0.9266 GDoFs/s (mesh), 17.93 GDoFs/s (element), 203.2 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.94 s
+  operator: time min 2.568 ms, median 2.573 ms
+  operator: 0.8803 GDoFs/s (mesh), 1.053 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 27 numbers per point, 1045 bytes per mesh DoF, 2.362 GB
+  store: time min 3.954 ms, median 3.959 ms
+  store: 0.5718 GDoFs/s (mesh), 1.54 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 2.708 ms, median 2.824 ms
+  linearized: 0.8349 GDoFs/s (mesh), 1.054 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 8.034 ms, median 8.048 ms
+  diagonal: 0.2814 GDoFs/s (mesh), 2.967 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 3009 MiB (of 40960)
+
+=============== float, ogden5, degree 1, n_q_points 6, layout packed
+ogden5 number=float degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=42 teams=5425 threads/team=256 execution space=Cuda
+  setup 13.6 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.718 ms, median 2.72 ms
+  0.8317 GDoFs/s (mesh), 16.09 GDoFs/s (element), 182.4 GB/s (vectors and geometry), min time
+  check 2.70432873e+01
+  operator: setup 7.87 s
+  operator: time min 2.837 ms, median 2.84 ms
+  operator: 0.7969 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 8.74681473e+00
+  store: 27 numbers per point, 1045 bytes per mesh DoF, 2.362 GB
+  store: time min 4.536 ms, median 5.659 ms
+  store: 0.4984 GDoFs/s (mesh), 1.599 x the time of the operator
+  store: norm 8.74681473e+00
+  linearized: time min 2.474 ms, median 2.48 ms
+  linearized: 0.9139 GDoFs/s (mesh), 0.8719 x the time of the operator
+  linearized: norm 1.21085682e+01
+  diagonal: time min 7.501 ms, median 7.518 ms
+  diagonal: 0.3014 GDoFs/s (mesh), 3.032 x the time of the linearized operator
+  diagonal: norm 7.90148250e+05
+
+peak GPU memory during the run: 3009 MiB (of 40960)
+
+=============== float, svk, degree 2, n_q_points 14, layout element
+svk number=float degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.4 s, mesh dofs 15602223, element dofs 109350000
+  time min 2.186 ms, median 2.307 ms
+  7.137 GDoFs/s (mesh), 50.02 GDoFs/s (element), 466.8 GB/s (vectors and geometry), min time
+  check 9.68404673e-03
+  operator: setup 18.5 s
+  operator: time min 2.921 ms, median 2.932 ms
+  operator: 5.341 GDoFs/s (mesh), 1.336 x the time of the kernel
+  operator: norm 1.20421650e-03
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB
+  store: time min 3.379 ms, median 3.979 ms
+  store: 4.617 GDoFs/s (mesh), 1.157 x the time of the operator
+  store: norm 1.20421650e-03
+  linearized: time min 3.563 ms, median 3.572 ms
+  linearized: 4.379 GDoFs/s (mesh), 1.22 x the time of the operator
+  linearized: norm 1.43494632e-03
+  diagonal: time min 18.25 ms, median 18.28 ms
+  diagonal: 0.855 GDoFs/s (mesh), 5.122 x the time of the linearized operator
+  diagonal: norm 1.98768723e+02
+
+peak GPU memory during the run: 2857 MiB (of 40960)
+
+=============== float, svk, degree 2, n_q_points 14, layout packed
+svk number=float degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=18 teams=12657 threads/team=256 execution space=Cuda
+  setup 14.8 s, mesh dofs 15602223, element dofs 109350000
+  time min 4.417 ms, median 4.42 ms
+  3.532 GDoFs/s (mesh), 24.76 GDoFs/s (element), 231.1 GB/s (vectors and geometry), min time
+  check 9.68404673e-03
+  operator: setup 18.3 s
+  operator: time min 4.949 ms, median 4.953 ms
+  operator: 3.153 GDoFs/s (mesh), 1.12 x the time of the kernel
+  operator: norm 1.20421650e-03
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB
+  store: time min 5.464 ms, median 5.467 ms
+  store: 2.856 GDoFs/s (mesh), 1.104 x the time of the operator
+  store: norm 1.20421650e-03
+  linearized: time min 4.713 ms, median 4.718 ms
+  linearized: 3.31 GDoFs/s (mesh), 0.9525 x the time of the operator
+  linearized: norm 1.43494632e-03
+  diagonal: time min 16.72 ms, median 16.77 ms
+  diagonal: 0.9331 GDoFs/s (mesh), 3.548 x the time of the linearized operator
+  diagonal: norm 1.98768723e+02
+
+peak GPU memory during the run: 2857 MiB (of 40960)
+
+=============== float, ogden, degree 2, n_q_points 14, layout element
+ogden number=float degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.3 s, mesh dofs 15602223, element dofs 109350000
+  time min 5.325 ms, median 6.837 ms
+  2.93 GDoFs/s (mesh), 20.54 GDoFs/s (element), 191.7 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.4 s
+  operator: time min 7.349 ms, median 7.358 ms
+  operator: 2.123 GDoFs/s (mesh), 1.38 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB
+  store: time min 6.191 ms, median 7.876 ms
+  store: 2.52 GDoFs/s (mesh), 0.8424 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 12.26 ms, median 12.27 ms
+  linearized: 1.273 GDoFs/s (mesh), 1.668 x the time of the operator
+  linearized: norm 6.66574001e+00
+  diagonal: time min 18.57 ms, median 18.59 ms
+  diagonal: 0.8401 GDoFs/s (mesh), 1.515 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 2857 MiB (of 40960)
+
+=============== float, ogden, degree 2, n_q_points 14, layout packed
+ogden number=float degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=18 teams=12657 threads/team=256 execution space=Cuda
+  setup 14.8 s, mesh dofs 15602223, element dofs 109350000
+  time min 6.017 ms, median 7.712 ms
+  2.593 GDoFs/s (mesh), 18.17 GDoFs/s (element), 169.6 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.5 s
+  operator: time min 6.308 ms, median 8.066 ms
+  operator: 2.473 GDoFs/s (mesh), 1.048 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB
+  store: time min 7.149 ms, median 7.165 ms
+  store: 2.182 GDoFs/s (mesh), 1.133 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 11.34 ms, median 11.34 ms
+  linearized: 1.376 GDoFs/s (mesh), 1.797 x the time of the operator
+  linearized: norm 6.66574001e+00
+  diagonal: time min 19.15 ms, median 19.17 ms
+  diagonal: 0.8146 GDoFs/s (mesh), 1.689 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 2857 MiB (of 40960)
+
+=============== float, ogden2, degree 2, n_q_points 14, layout element
+ogden2 number=float degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.2 s, mesh dofs 15602223, element dofs 109350000
+  time min 6.839 ms, median 6.843 ms
+  2.281 GDoFs/s (mesh), 15.99 GDoFs/s (element), 149.2 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.4 s
+  operator: time min 6.881 ms, median 7.352 ms
+  operator: 2.267 GDoFs/s (mesh), 1.006 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 15 numbers per point, 196.2 bytes per mesh DoF, 3.062 GB
+  store: time min 7.899 ms, median 9.418 ms
+  store: 1.975 GDoFs/s (mesh), 1.148 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 9.182 ms, median 9.189 ms
+  linearized: 1.699 GDoFs/s (mesh), 1.334 x the time of the operator
+  linearized: norm 6.66574049e+00
+  diagonal: time min 17.84 ms, median 17.86 ms
+  diagonal: 0.8745 GDoFs/s (mesh), 1.943 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 4025 MiB (of 40960)
+
+=============== float, ogden2, degree 2, n_q_points 14, layout packed
+ogden2 number=float degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=18 teams=12657 threads/team=256 execution space=Cuda
+  setup 15 s, mesh dofs 15602223, element dofs 109350000
+  time min 6.017 ms, median 6.021 ms
+  2.593 GDoFs/s (mesh), 18.17 GDoFs/s (element), 169.6 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.8 s
+  operator: time min 8.065 ms, median 8.071 ms
+  operator: 1.935 GDoFs/s (mesh), 1.34 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 15 numbers per point, 196.2 bytes per mesh DoF, 3.062 GB
+  store: time min 7.418 ms, median 7.428 ms
+  store: 2.103 GDoFs/s (mesh), 0.9198 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 9.628 ms, median 9.661 ms
+  linearized: 1.621 GDoFs/s (mesh), 1.194 x the time of the operator
+  linearized: norm 6.66574049e+00
+  diagonal: time min 17.21 ms, median 17.23 ms
+  diagonal: 0.9067 GDoFs/s (mesh), 1.787 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 4025 MiB (of 40960)
+
+=============== float, ogden3, degree 2, n_q_points 14, layout element
+ogden3 number=float degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 14.9 s, mesh dofs 15602223, element dofs 109350000
+  time min 5.322 ms, median 5.329 ms
+  2.932 GDoFs/s (mesh), 20.55 GDoFs/s (element), 191.8 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.5 s
+  operator: time min 7.35 ms, median 7.357 ms
+  operator: 2.123 GDoFs/s (mesh), 1.381 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 18 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB
+  store: time min 7.995 ms, median 9.766 ms
+  store: 1.952 GDoFs/s (mesh), 1.088 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 9.335 ms, median 9.34 ms
+  linearized: 1.671 GDoFs/s (mesh), 1.27 x the time of the operator
+  linearized: norm 6.66574001e+00
+  diagonal: time min 17.96 ms, median 17.98 ms
+  diagonal: 0.8686 GDoFs/s (mesh), 1.924 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 4609 MiB (of 40960)
+
+=============== float, ogden3, degree 2, n_q_points 14, layout packed
+ogden3 number=float degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=18 teams=12657 threads/team=256 execution space=Cuda
+  setup 15.4 s, mesh dofs 15602223, element dofs 109350000
+  time min 7.708 ms, median 7.711 ms
+  2.024 GDoFs/s (mesh), 14.19 GDoFs/s (element), 132.4 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.5 s
+  operator: time min 8.062 ms, median 8.064 ms
+  operator: 1.935 GDoFs/s (mesh), 1.046 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 18 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB
+  store: time min 9.352 ms, median 9.384 ms
+  store: 1.668 GDoFs/s (mesh), 1.16 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 9.678 ms, median 9.69 ms
+  linearized: 1.612 GDoFs/s (mesh), 1.2 x the time of the operator
+  linearized: norm 6.66574049e+00
+  diagonal: time min 17.29 ms, median 17.3 ms
+  diagonal: 0.9022 GDoFs/s (mesh), 1.787 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 4609 MiB (of 40960)
+
+=============== float, ogden4, degree 2, n_q_points 14, layout element
+ogden4 number=float degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.4 s, mesh dofs 15602223, element dofs 109350000
+  time min 6.563 ms, median 6.568 ms
+  2.377 GDoFs/s (mesh), 16.66 GDoFs/s (element), 155.5 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.5 s
+  operator: time min 5.742 ms, median 7.353 ms
+  operator: 2.717 GDoFs/s (mesh), 0.8749 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 25 numbers per point, 327.1 bytes per mesh DoF, 5.103 GB
+  store: time min 8.232 ms, median 8.239 ms
+  store: 1.895 GDoFs/s (mesh), 1.434 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 16.27 ms, median 16.3 ms
+  linearized: 0.9592 GDoFs/s (mesh), 2.833 x the time of the operator
+  linearized: norm 6.66574001e+00
+  diagonal: time min 18.78 ms, median 18.8 ms
+  diagonal: 0.8306 GDoFs/s (mesh), 1.155 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 5973 MiB (of 40960)
+
+=============== float, ogden4, degree 2, n_q_points 14, layout packed
+ogden4 number=float degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=18 teams=12657 threads/team=256 execution space=Cuda
+  setup 15.2 s, mesh dofs 15602223, element dofs 109350000
+  time min 6.015 ms, median 6.021 ms
+  2.594 GDoFs/s (mesh), 18.18 GDoFs/s (element), 169.7 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.4 s
+  operator: time min 8.061 ms, median 8.067 ms
+  operator: 1.936 GDoFs/s (mesh), 1.34 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 25 numbers per point, 327.1 bytes per mesh DoF, 5.103 GB
+  store: time min 9.89 ms, median 9.921 ms
+  store: 1.578 GDoFs/s (mesh), 1.227 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 9.718 ms, median 9.726 ms
+  linearized: 1.605 GDoFs/s (mesh), 1.206 x the time of the operator
+  linearized: norm 6.66574049e+00
+  diagonal: time min 18.06 ms, median 18.08 ms
+  diagonal: 0.8637 GDoFs/s (mesh), 1.859 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 5973 MiB (of 40960)
+
+=============== float, ogden5, degree 2, n_q_points 14, layout element
+ogden5 number=float degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 14.9 s, mesh dofs 15602223, element dofs 109350000
+  time min 5.325 ms, median 6.841 ms
+  2.93 GDoFs/s (mesh), 20.53 GDoFs/s (element), 191.7 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.5 s
+  operator: time min 6.321 ms, median 7.356 ms
+  operator: 2.468 GDoFs/s (mesh), 1.187 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 27 numbers per point, 353.2 bytes per mesh DoF, 5.511 GB
+  store: time min 11.36 ms, median 11.37 ms
+  store: 1.374 GDoFs/s (mesh), 1.796 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 6.303 ms, median 6.362 ms
+  linearized: 2.475 GDoFs/s (mesh), 0.9971 x the time of the operator
+  linearized: norm 6.66574001e+00
+  diagonal: time min 18.44 ms, median 18.45 ms
+  diagonal: 0.8462 GDoFs/s (mesh), 2.925 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 6361 MiB (of 40960)
+
+=============== float, ogden5, degree 2, n_q_points 14, layout packed
+ogden5 number=float degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=18 teams=12657 threads/team=256 execution space=Cuda
+  setup 15.4 s, mesh dofs 15602223, element dofs 109350000
+  time min 6.016 ms, median 6.019 ms
+  2.593 GDoFs/s (mesh), 18.18 GDoFs/s (element), 169.6 GB/s (vectors and geometry), min time
+  check 3.81589890e+01
+  operator: setup 18.5 s
+  operator: time min 6.295 ms, median 8.063 ms
+  operator: 2.479 GDoFs/s (mesh), 1.046 x the time of the kernel
+  operator: norm 4.81083918e+00
+  store: 27 numbers per point, 353.2 bytes per mesh DoF, 5.511 GB
+  store: time min 11.46 ms, median 11.49 ms
+  store: 1.362 GDoFs/s (mesh), 1.82 x the time of the operator
+  store: norm 4.81083918e+00
+  linearized: time min 6.334 ms, median 6.343 ms
+  linearized: 2.463 GDoFs/s (mesh), 1.006 x the time of the operator
+  linearized: norm 6.66574001e+00
+  diagonal: time min 17.35 ms, median 17.39 ms
+  diagonal: 0.8992 GDoFs/s (mesh), 2.739 x the time of the linearized operator
+  diagonal: norm 1.36616162e+06
+
+peak GPU memory during the run: 6361 MiB (of 40960)
+
+=============== float, svk, degree 3, n_q_points 35, layout element
+svk number=float degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 17.3 s, mesh dofs 50959533, element dofs 218700000
+  time min 7.709 ms, median 7.744 ms
+  6.61 GDoFs/s (mesh), 28.37 GDoFs/s (element), 245.9 GB/s (vectors and geometry), min time
+  check 9.76846833e-03
+  operator: setup 37.4 s
+  operator: time min 9.782 ms, median 12.24 ms
+  operator: 5.21 GDoFs/s (mesh), 1.269 x the time of the kernel
+  operator: norm 7.96691864e-04
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB
+  store: time min 13 ms, median 13.03 ms
+  store: 3.921 GDoFs/s (mesh), 1.329 x the time of the operator
+  store: norm 7.96691864e-04
+  linearized: time min 15.8 ms, median 15.81 ms
+  linearized: 3.226 GDoFs/s (mesh), 1.615 x the time of the operator
+  linearized: norm 9.49705776e-04
+  diagonal: time min 43.64 ms, median 43.67 ms
+  diagonal: 1.168 GDoFs/s (mesh), 2.763 x the time of the linearized operator
+  diagonal: norm 3.35337860e+02
+
+peak GPU memory during the run: 6175 MiB (of 40960)
+
+=============== float, svk, degree 3, n_q_points 35, layout packed
+svk number=float degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=7 teams=32545 threads/team=256 execution space=Cuda
+  setup 17.6 s, mesh dofs 50959533, element dofs 218700000
+  time min 10.33 ms, median 10.38 ms
+  4.931 GDoFs/s (mesh), 21.16 GDoFs/s (element), 183.4 GB/s (vectors and geometry), min time
+  check 9.76846833e-03
+  operator: setup 37.2 s
+  operator: time min 11.34 ms, median 14.4 ms
+  operator: 4.496 GDoFs/s (mesh), 1.097 x the time of the kernel
+  operator: norm 7.96691806e-04
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB
+  store: time min 11.95 ms, median 11.96 ms
+  store: 4.263 GDoFs/s (mesh), 1.054 x the time of the operator
+  store: norm 7.96691864e-04
+  linearized: time min 12.95 ms, median 12.96 ms
+  linearized: 3.935 GDoFs/s (mesh), 1.142 x the time of the operator
+  linearized: norm 9.49705776e-04
+  diagonal: time min 40.97 ms, median 40.99 ms
+  diagonal: 1.244 GDoFs/s (mesh), 3.163 x the time of the linearized operator
+  diagonal: norm 3.35337860e+02
+
+peak GPU memory during the run: 6175 MiB (of 40960)
+
+=============== float, ogden, degree 3, n_q_points 35, layout element
+ogden number=float degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 17.9 s, mesh dofs 50959533, element dofs 218700000
+  time min 18.47 ms, median 18.55 ms
+  2.759 GDoFs/s (mesh), 11.84 GDoFs/s (element), 102.6 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 36.9 s
+  operator: time min 23.19 ms, median 23.29 ms
+  operator: 2.198 GDoFs/s (mesh), 1.255 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB
+  store: time min 24.68 ms, median 24.75 ms
+  store: 2.065 GDoFs/s (mesh), 1.065 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 38.03 ms, median 38.07 ms
+  linearized: 1.34 GDoFs/s (mesh), 1.64 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 51.06 ms, median 51.13 ms
+  diagonal: 0.9981 GDoFs/s (mesh), 1.342 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 6175 MiB (of 40960)
+
+=============== float, ogden, degree 3, n_q_points 35, layout packed
+ogden number=float degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=7 teams=32545 threads/team=256 execution space=Cuda
+  setup 17.7 s, mesh dofs 50959533, element dofs 218700000
+  time min 16.88 ms, median 17.62 ms
+  3.018 GDoFs/s (mesh), 12.95 GDoFs/s (element), 112.3 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.4 s
+  operator: time min 17.66 ms, median 17.75 ms
+  operator: 2.885 GDoFs/s (mesh), 1.046 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB
+  store: time min 19.54 ms, median 19.54 ms
+  store: 2.609 GDoFs/s (mesh), 1.106 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 30.34 ms, median 30.34 ms
+  linearized: 1.68 GDoFs/s (mesh), 1.717 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 54.93 ms, median 54.95 ms
+  diagonal: 0.9277 GDoFs/s (mesh), 1.811 x the time of the linearized operator
+  diagonal: norm 2.30253200e+06
+
+peak GPU memory during the run: 6175 MiB (of 40960)
+
+=============== float, ogden2, degree 3, n_q_points 35, layout element
+ogden2 number=float degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 17.9 s, mesh dofs 50959533, element dofs 218700000
+  time min 18.48 ms, median 18.57 ms
+  2.757 GDoFs/s (mesh), 11.83 GDoFs/s (element), 102.6 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.4 s
+  operator: time min 23.19 ms, median 23.28 ms
+  operator: 2.198 GDoFs/s (mesh), 1.255 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 15 numbers per point, 150.2 bytes per mesh DoF, 7.655 GB
+  store: time min 25.57 ms, median 25.6 ms
+  store: 1.993 GDoFs/s (mesh), 1.103 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 29.14 ms, median 29.15 ms
+  linearized: 1.749 GDoFs/s (mesh), 1.257 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 46.42 ms, median 46.46 ms
+  diagonal: 1.098 GDoFs/s (mesh), 1.593 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 9095 MiB (of 40960)
+
+=============== float, ogden2, degree 3, n_q_points 35, layout packed
+ogden2 number=float degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=7 teams=32545 threads/team=256 execution space=Cuda
+  setup 18.3 s, mesh dofs 50959533, element dofs 218700000
+  time min 16.88 ms, median 16.96 ms
+  3.018 GDoFs/s (mesh), 12.95 GDoFs/s (element), 112.3 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.5 s
+  operator: time min 17.66 ms, median 19.32 ms
+  operator: 2.885 GDoFs/s (mesh), 1.046 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 15 numbers per point, 150.2 bytes per mesh DoF, 7.655 GB
+  store: time min 20.17 ms, median 20.18 ms
+  store: 2.526 GDoFs/s (mesh), 1.142 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 25.81 ms, median 25.81 ms
+  linearized: 1.975 GDoFs/s (mesh), 1.461 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 45.93 ms, median 45.95 ms
+  diagonal: 1.11 GDoFs/s (mesh), 1.78 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 9095 MiB (of 40960)
+
+=============== float, ogden3, degree 3, n_q_points 35, layout element
+ogden3 number=float degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18 s, mesh dofs 50959533, element dofs 218700000
+  time min 18.48 ms, median 18.55 ms
+  2.758 GDoFs/s (mesh), 11.83 GDoFs/s (element), 102.6 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.4 s
+  operator: time min 23.19 ms, median 23.29 ms
+  operator: 2.197 GDoFs/s (mesh), 1.255 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 18 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB
+  store: time min 26.09 ms, median 26.13 ms
+  store: 1.953 GDoFs/s (mesh), 1.125 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 29.3 ms, median 29.32 ms
+  linearized: 1.739 GDoFs/s (mesh), 1.263 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 46.57 ms, median 46.59 ms
+  diagonal: 1.094 GDoFs/s (mesh), 1.589 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 10555 MiB (of 40960)
+
+=============== float, ogden3, degree 3, n_q_points 35, layout packed
+ogden3 number=float degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=7 teams=32545 threads/team=256 execution space=Cuda
+  setup 17.4 s, mesh dofs 50959533, element dofs 218700000
+  time min 16.89 ms, median 16.97 ms
+  3.018 GDoFs/s (mesh), 12.95 GDoFs/s (element), 112.2 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.5 s
+  operator: time min 17.67 ms, median 17.75 ms
+  operator: 2.884 GDoFs/s (mesh), 1.046 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 18 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB
+  store: time min 24.95 ms, median 24.96 ms
+  store: 2.043 GDoFs/s (mesh), 1.412 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 25.95 ms, median 25.96 ms
+  linearized: 1.964 GDoFs/s (mesh), 1.469 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 46 ms, median 46.02 ms
+  diagonal: 1.108 GDoFs/s (mesh), 1.772 x the time of the linearized operator
+  diagonal: norm 2.30253200e+06
+
+peak GPU memory during the run: 10555 MiB (of 40960)
+
+=============== float, ogden4, degree 3, n_q_points 35, layout element
+ogden4 number=float degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18 s, mesh dofs 50959533, element dofs 218700000
+  time min 18.48 ms, median 18.5 ms
+  2.757 GDoFs/s (mesh), 11.83 GDoFs/s (element), 102.6 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.6 s
+  operator: time min 23.2 ms, median 23.42 ms
+  operator: 2.196 GDoFs/s (mesh), 1.255 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 25 numbers per point, 250.3 bytes per mesh DoF, 12.76 GB
+  store: time min 27.91 ms, median 28.01 ms
+  store: 1.826 GDoFs/s (mesh), 1.203 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 47.62 ms, median 47.64 ms
+  linearized: 1.07 GDoFs/s (mesh), 2.052 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 47.56 ms, median 47.6 ms
+  diagonal: 1.072 GDoFs/s (mesh), 0.9986 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 13963 MiB (of 40960)
+
+=============== float, ogden4, degree 3, n_q_points 35, layout packed
+ogden4 number=float degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=7 teams=32545 threads/team=256 execution space=Cuda
+  setup 17.7 s, mesh dofs 50959533, element dofs 218700000
+  time min 16.89 ms, median 16.97 ms
+  3.018 GDoFs/s (mesh), 12.95 GDoFs/s (element), 112.2 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.4 s
+  operator: time min 17.66 ms, median 17.67 ms
+  operator: 2.885 GDoFs/s (mesh), 1.046 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 25 numbers per point, 250.3 bytes per mesh DoF, 12.76 GB
+  store: time min 26.78 ms, median 26.8 ms
+  store: 1.903 GDoFs/s (mesh), 1.516 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 25.59 ms, median 25.61 ms
+  linearized: 1.991 GDoFs/s (mesh), 1.449 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 48.68 ms, median 48.7 ms
+  diagonal: 1.047 GDoFs/s (mesh), 1.902 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 13963 MiB (of 40960)
+
+=============== float, ogden5, degree 3, n_q_points 35, layout element
+ogden5 number=float degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18 s, mesh dofs 50959533, element dofs 218700000
+  time min 18.48 ms, median 18.52 ms
+  2.757 GDoFs/s (mesh), 11.83 GDoFs/s (element), 102.6 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.6 s
+  operator: time min 23.21 ms, median 23.31 ms
+  operator: 2.195 GDoFs/s (mesh), 1.256 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 27 numbers per point, 270.4 bytes per mesh DoF, 13.78 GB
+  store: time min 36.75 ms, median 36.83 ms
+  store: 1.387 GDoFs/s (mesh), 1.583 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 21.88 ms, median 21.91 ms
+  linearized: 2.329 GDoFs/s (mesh), 0.9426 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 45.09 ms, median 45.15 ms
+  diagonal: 1.13 GDoFs/s (mesh), 2.061 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 14935 MiB (of 40960)
+
+=============== float, ogden5, degree 3, n_q_points 35, layout packed
+ogden5 number=float degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=7 teams=32545 threads/team=256 execution space=Cuda
+  setup 17.9 s, mesh dofs 50959533, element dofs 218700000
+  time min 16.88 ms, median 16.89 ms
+  3.018 GDoFs/s (mesh), 12.95 GDoFs/s (element), 112.3 GB/s (vectors and geometry), min time
+  check 3.84913330e+01
+  operator: setup 37.4 s
+  operator: time min 17.66 ms, median 17.75 ms
+  operator: 2.885 GDoFs/s (mesh), 1.046 x the time of the kernel
+  operator: norm 3.18370318e+00
+  store: 27 numbers per point, 270.4 bytes per mesh DoF, 13.78 GB
+  store: time min 31.18 ms, median 31.29 ms
+  store: 1.635 GDoFs/s (mesh), 1.765 x the time of the operator
+  store: norm 3.18370318e+00
+  linearized: time min 16.54 ms, median 16.57 ms
+  linearized: 3.081 GDoFs/s (mesh), 0.9363 x the time of the operator
+  linearized: norm 4.41326714e+00
+  diagonal: time min 43.84 ms, median 43.87 ms
+  diagonal: 1.162 GDoFs/s (mesh), 2.651 x the time of the linearized operator
+  diagonal: norm 2.30253225e+06
+
+peak GPU memory during the run: 14935 MiB (of 40960)
+
+=============== mixed, svk, degree 1, n_q_points 6, layout element
+svk number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.5 s, mesh dofs 2260713, element dofs 43740000
+  time min 1.259 ms, median 1.26 ms
+  1.796 GDoFs/s (mesh), 34.75 GDoFs/s (element), 787.7 GB/s (vectors and geometry), min time
+  check 6.85009295e-03
+  operator: setup 8.1 s
+  operator: time min 1.438 ms, median 1.444 ms
+  operator: 1.572 GDoFs/s (mesh), 1.143 x the time of the kernel
+  operator: norm 2.18815090e-03
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB, single precision
+  store: time min 1.746 ms, median 1.754 ms
+  store: 1.295 GDoFs/s (mesh), 1.214 x the time of the operator
+  store: norm 2.18815090e-03
+  linearized: time min 2.012 ms, median 2.015 ms
+  linearized: 1.124 GDoFs/s (mesh), 1.399 x the time of the operator
+  linearized: norm 2.60518066e-03
+  diagonal: time min 14.75 ms, median 14.76 ms
+  diagonal: 0.1533 GDoFs/s (mesh), 7.331 x the time of the linearized operator
+  diagonal: norm 1.15316420e+02
+
+peak GPU memory during the run: 1375 MiB (of 40960)
+
+=============== mixed, svk, degree 1, n_q_points 6, layout packed
+svk number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.1 s, mesh dofs 2260713, element dofs 43740000
+  time min 2.223 ms, median 2.225 ms
+  1.017 GDoFs/s (mesh), 19.68 GDoFs/s (element), 446 GB/s (vectors and geometry), min time
+  check 6.85009295e-03
+  operator: setup 8 s
+  operator: time min 2.555 ms, median 2.56 ms
+  operator: 0.8848 GDoFs/s (mesh), 1.149 x the time of the kernel
+  operator: norm 2.18815090e-03
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB, single precision
+  store: time min 2.864 ms, median 2.868 ms
+  store: 0.7895 GDoFs/s (mesh), 1.121 x the time of the operator
+  store: norm 2.18815090e-03
+  linearized: time min 3.776 ms, median 3.78 ms
+  linearized: 0.5988 GDoFs/s (mesh), 1.478 x the time of the operator
+  linearized: norm 2.60518066e-03
+  diagonal: time min 13.6 ms, median 13.63 ms
+  diagonal: 0.1663 GDoFs/s (mesh), 3.601 x the time of the linearized operator
+  diagonal: norm 1.15316420e+02
+
+peak GPU memory during the run: 1663 MiB (of 40960)
+
+=============== mixed, ogden, degree 1, n_q_points 6, layout element
+ogden number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.8 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.307 ms, median 6.817 ms
+  0.426 GDoFs/s (mesh), 8.242 GDoFs/s (element), 186.8 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 9.03 s
+  operator: time min 7.013 ms, median 7.017 ms
+  operator: 0.3224 GDoFs/s (mesh), 1.322 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB, single precision
+  store: time min 5.604 ms, median 5.632 ms
+  store: 0.4034 GDoFs/s (mesh), 0.799 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 9.935 ms, median 9.956 ms
+  linearized: 0.2275 GDoFs/s (mesh), 1.417 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 16.59 ms, median 16.61 ms
+  diagonal: 0.1362 GDoFs/s (mesh), 1.67 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 1663 MiB (of 40960)
+
+=============== mixed, ogden, degree 1, n_q_points 6, layout packed
+ogden number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.7 s, mesh dofs 2260713, element dofs 43740000
+  time min 7.284 ms, median 7.311 ms
+  0.3104 GDoFs/s (mesh), 6.005 GDoFs/s (element), 136.1 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.01 s
+  operator: time min 7.676 ms, median 7.683 ms
+  operator: 0.2945 GDoFs/s (mesh), 1.054 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 9 numbers per point, 348.3 bytes per mesh DoF, 0.7873 GB, single precision
+  store: time min 9.162 ms, median 9.206 ms
+  store: 0.2468 GDoFs/s (mesh), 1.194 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 13.02 ms, median 13.02 ms
+  linearized: 0.1737 GDoFs/s (mesh), 1.696 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 19.42 ms, median 19.44 ms
+  diagonal: 0.1164 GDoFs/s (mesh), 1.492 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 1663 MiB (of 40960)
+
+=============== mixed, ogden2, degree 1, n_q_points 6, layout element
+ogden2 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.9 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.309 ms, median 6.817 ms
+  0.4259 GDoFs/s (mesh), 8.24 GDoFs/s (element), 186.8 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.08 s
+  operator: time min 7.01 ms, median 7.014 ms
+  operator: 0.3225 GDoFs/s (mesh), 1.321 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 15 numbers per point, 580.4 bytes per mesh DoF, 1.312 GB, single precision
+  store: time min 5.691 ms, median 7.066 ms
+  store: 0.3973 GDoFs/s (mesh), 0.8118 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 7.115 ms, median 7.142 ms
+  linearized: 0.3177 GDoFs/s (mesh), 1.015 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 14.82 ms, median 14.83 ms
+  diagonal: 0.1525 GDoFs/s (mesh), 2.083 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2163 MiB (of 40960)
+
+=============== mixed, ogden2, degree 1, n_q_points 6, layout packed
+ogden2 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.7 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.772 ms, median 5.78 ms
+  0.3917 GDoFs/s (mesh), 7.578 GDoFs/s (element), 171.8 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.06 s
+  operator: time min 6.007 ms, median 7.68 ms
+  operator: 0.3764 GDoFs/s (mesh), 1.041 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 15 numbers per point, 580.4 bytes per mesh DoF, 1.312 GB, single precision
+  store: time min 9.586 ms, median 9.628 ms
+  store: 0.2358 GDoFs/s (mesh), 1.596 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 10.68 ms, median 10.69 ms
+  linearized: 0.2116 GDoFs/s (mesh), 1.778 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 16.86 ms, median 16.87 ms
+  diagonal: 0.1341 GDoFs/s (mesh), 1.578 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2163 MiB (of 40960)
+
+=============== mixed, ogden3, degree 1, n_q_points 6, layout element
+ogden3 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.6 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.303 ms, median 5.312 ms
+  0.4263 GDoFs/s (mesh), 8.249 GDoFs/s (element), 187 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.01 s
+  operator: time min 7.007 ms, median 7.013 ms
+  operator: 0.3227 GDoFs/s (mesh), 1.321 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 18 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB, single precision
+  store: time min 5.73 ms, median 5.733 ms
+  store: 0.3945 GDoFs/s (mesh), 0.8178 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 7.153 ms, median 7.179 ms
+  linearized: 0.316 GDoFs/s (mesh), 1.021 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 14.87 ms, median 14.88 ms
+  diagonal: 0.152 GDoFs/s (mesh), 2.079 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2413 MiB (of 40960)
+
+=============== mixed, ogden3, degree 1, n_q_points 6, layout packed
+ogden3 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.6 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.773 ms, median 5.778 ms
+  0.3916 GDoFs/s (mesh), 7.576 GDoFs/s (element), 171.7 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.06 s
+  operator: time min 6.008 ms, median 7.684 ms
+  operator: 0.3763 GDoFs/s (mesh), 1.041 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 18 numbers per point, 696.5 bytes per mesh DoF, 1.575 GB, single precision
+  store: time min 9.723 ms, median 9.737 ms
+  store: 0.2325 GDoFs/s (mesh), 1.618 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 10.62 ms, median 10.62 ms
+  linearized: 0.2129 GDoFs/s (mesh), 1.767 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 16.82 ms, median 16.84 ms
+  diagonal: 0.1344 GDoFs/s (mesh), 1.584 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2413 MiB (of 40960)
+
+=============== mixed, ogden4, degree 1, n_q_points 6, layout element
+ogden4 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.6 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.532 ms, median 5.536 ms
+  0.4087 GDoFs/s (mesh), 7.907 GDoFs/s (element), 179.2 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8 s
+  operator: time min 7.01 ms, median 7.015 ms
+  operator: 0.3225 GDoFs/s (mesh), 1.267 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 25 numbers per point, 967.4 bytes per mesh DoF, 2.187 GB, single precision
+  store: time min 5.961 ms, median 5.971 ms
+  store: 0.3793 GDoFs/s (mesh), 0.8503 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 5.741 ms, median 5.752 ms
+  linearized: 0.3938 GDoFs/s (mesh), 0.819 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 14.91 ms, median 14.92 ms
+  diagonal: 0.1516 GDoFs/s (mesh), 2.597 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2997 MiB (of 40960)
+
+=============== mixed, ogden4, degree 1, n_q_points 6, layout packed
+ogden4 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.7 s, mesh dofs 2260713, element dofs 43740000
+  time min 7.306 ms, median 7.315 ms
+  0.3094 GDoFs/s (mesh), 5.987 GDoFs/s (element), 135.7 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.13 s
+  operator: time min 7.676 ms, median 7.682 ms
+  operator: 0.2945 GDoFs/s (mesh), 1.051 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 25 numbers per point, 967.4 bytes per mesh DoF, 2.187 GB, single precision
+  store: time min 10.02 ms, median 10.06 ms
+  store: 0.2257 GDoFs/s (mesh), 1.305 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 8.895 ms, median 8.9 ms
+  linearized: 0.2542 GDoFs/s (mesh), 1.159 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 15.57 ms, median 15.58 ms
+  diagonal: 0.1452 GDoFs/s (mesh), 1.75 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 2997 MiB (of 40960)
+
+=============== mixed, ogden5, degree 1, n_q_points 6, layout element
+ogden5 number=double degree=1 n_q_points=6 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 13.7 s, mesh dofs 2260713, element dofs 43740000
+  time min 6.809 ms, median 6.812 ms
+  0.332 GDoFs/s (mesh), 6.424 GDoFs/s (element), 145.6 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 7.98 s
+  operator: time min 7.012 ms, median 7.016 ms
+  operator: 0.3224 GDoFs/s (mesh), 1.03 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 27 numbers per point, 1045 bytes per mesh DoF, 2.362 GB, single precision
+  store: time min 8.872 ms, median 8.885 ms
+  store: 0.2548 GDoFs/s (mesh), 1.265 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 2.746 ms, median 2.752 ms
+  linearized: 0.8232 GDoFs/s (mesh), 0.3917 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 14.95 ms, median 14.98 ms
+  diagonal: 0.1512 GDoFs/s (mesh), 5.443 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 3165 MiB (of 40960)
+
+=============== mixed, ogden5, degree 1, n_q_points 6, layout packed
+ogden5 number=double degree=1 n_q_points=6 geometry=affine layout=packed elements=3645000 elements/batch=39 teams=5842 threads/team=256 execution space=Cuda
+  setup 13.3 s, mesh dofs 2260713, element dofs 43740000
+  time min 5.775 ms, median 7.311 ms
+  0.3915 GDoFs/s (mesh), 7.574 GDoFs/s (element), 171.7 GB/s (vectors and geometry), min time
+  check 2.70432878e+01
+  operator: setup 8.02 s
+  operator: time min 7.673 ms, median 7.684 ms
+  operator: 0.2946 GDoFs/s (mesh), 1.329 x the time of the kernel
+  operator: norm 8.74681560e+00
+  store: 27 numbers per point, 1045 bytes per mesh DoF, 2.362 GB, single precision
+  store: time min 12.91 ms, median 12.97 ms
+  store: 0.1751 GDoFs/s (mesh), 1.683 x the time of the operator
+  store: norm 8.74681560e+00
+  linearized: time min 3.553 ms, median 3.559 ms
+  linearized: 0.6363 GDoFs/s (mesh), 0.4631 x the time of the operator
+  linearized: norm 1.21085700e+01
+  diagonal: time min 13.66 ms, median 13.75 ms
+  diagonal: 0.1655 GDoFs/s (mesh), 3.844 x the time of the linearized operator
+  diagonal: norm 7.90148258e+05
+
+peak GPU memory during the run: 3165 MiB (of 40960)
+
+=============== mixed, svk, degree 2, n_q_points 14, layout element
+svk number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15 s, mesh dofs 15602223, element dofs 109350000
+  time min 3.669 ms, median 3.678 ms
+  4.252 GDoFs/s (mesh), 29.8 GDoFs/s (element), 556.3 GB/s (vectors and geometry), min time
+  check 9.68404920e-03
+  operator: setup 18.7 s
+  operator: time min 4.983 ms, median 4.99 ms
+  operator: 3.131 GDoFs/s (mesh), 1.358 x the time of the kernel
+  operator: norm 1.20421293e-03
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB, single precision
+  store: time min 4.792 ms, median 4.839 ms
+  store: 3.256 GDoFs/s (mesh), 0.9616 x the time of the operator
+  store: norm 1.20421293e-03
+  linearized: time min 6.46 ms, median 6.48 ms
+  linearized: 2.415 GDoFs/s (mesh), 1.296 x the time of the operator
+  linearized: norm 1.43494272e-03
+  diagonal: time min 34.11 ms, median 34.14 ms
+  diagonal: 0.4573 GDoFs/s (mesh), 5.281 x the time of the linearized operator
+  diagonal: norm 1.98768730e+02
+
+peak GPU memory during the run: 3117 MiB (of 40960)
+
+=============== mixed, svk, degree 2, n_q_points 14, layout packed
+svk number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.6 s, mesh dofs 15602223, element dofs 109350000
+  time min 7.747 ms, median 7.751 ms
+  2.014 GDoFs/s (mesh), 14.11 GDoFs/s (element), 263.5 GB/s (vectors and geometry), min time
+  check 9.68404920e-03
+  operator: setup 18.7 s
+  operator: time min 8.698 ms, median 8.703 ms
+  operator: 1.794 GDoFs/s (mesh), 1.123 x the time of the kernel
+  operator: norm 1.20421293e-03
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB, single precision
+  store: time min 7.182 ms, median 7.208 ms
+  store: 2.172 GDoFs/s (mesh), 0.8258 x the time of the operator
+  store: norm 1.20421293e-03
+  linearized: time min 9.768 ms, median 9.775 ms
+  linearized: 1.597 GDoFs/s (mesh), 1.123 x the time of the operator
+  linearized: norm 1.43494272e-03
+  diagonal: time min 30.61 ms, median 30.71 ms
+  diagonal: 0.5097 GDoFs/s (mesh), 3.134 x the time of the linearized operator
+  diagonal: norm 1.98768730e+02
+
+peak GPU memory during the run: 3117 MiB (of 40960)
+
+=============== mixed, ogden, degree 2, n_q_points 14, layout element
+ogden number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.6 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.11 ms, median 14.18 ms
+  1.106 GDoFs/s (mesh), 7.749 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.7 s
+  operator: time min 14.73 ms, median 14.81 ms
+  operator: 1.059 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB, single precision
+  store: time min 15.96 ms, median 15.98 ms
+  store: 0.9777 GDoFs/s (mesh), 1.083 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 26.85 ms, median 26.89 ms
+  linearized: 0.581 GDoFs/s (mesh), 1.823 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 40.58 ms, median 40.6 ms
+  diagonal: 0.3845 GDoFs/s (mesh), 1.511 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 3117 MiB (of 40960)
+
+=============== mixed, ogden, degree 2, n_q_points 14, layout packed
+ogden number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.7 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.81 ms
+  0.9326 GDoFs/s (mesh), 6.536 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.7 s
+  operator: time min 17.98 ms, median 18.07 ms
+  operator: 0.8676 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 9 numbers per point, 117.7 bytes per mesh DoF, 1.837 GB, single precision
+  store: time min 26.11 ms, median 26.12 ms
+  store: 0.5976 GDoFs/s (mesh), 1.452 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 37.61 ms, median 37.66 ms
+  linearized: 0.4148 GDoFs/s (mesh), 2.091 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 50.23 ms, median 50.25 ms
+  diagonal: 0.3106 GDoFs/s (mesh), 1.336 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 3117 MiB (of 40960)
+
+=============== mixed, ogden2, degree 2, n_q_points 14, layout element
+ogden2 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.7 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.12 ms, median 17.49 ms
+  1.105 GDoFs/s (mesh), 7.744 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.6 s
+  operator: time min 14.74 ms, median 14.81 ms
+  operator: 1.059 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 15 numbers per point, 196.2 bytes per mesh DoF, 3.062 GB, single precision
+  store: time min 16.88 ms, median 16.9 ms
+  store: 0.9243 GDoFs/s (mesh), 1.145 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 19.69 ms, median 19.7 ms
+  linearized: 0.7923 GDoFs/s (mesh), 1.336 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 37.1 ms, median 37.11 ms
+  diagonal: 0.4205 GDoFs/s (mesh), 1.884 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 4285 MiB (of 40960)
+
+=============== mixed, ogden2, degree 2, n_q_points 14, layout packed
+ogden2 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.6 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.89 ms
+  0.9327 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.5 s
+  operator: time min 17.99 ms, median 23.1 ms
+  operator: 0.8675 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 15 numbers per point, 196.2 bytes per mesh DoF, 3.062 GB, single precision
+  store: time min 26.82 ms, median 26.83 ms
+  store: 0.5816 GDoFs/s (mesh), 1.491 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 31.42 ms, median 31.44 ms
+  linearized: 0.4965 GDoFs/s (mesh), 1.747 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 43.85 ms, median 43.86 ms
+  diagonal: 0.3558 GDoFs/s (mesh), 1.395 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 4285 MiB (of 40960)
+
+=============== mixed, ogden3, degree 2, n_q_points 14, layout element
+ogden3 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.7 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.12 ms, median 14.18 ms
+  1.105 GDoFs/s (mesh), 7.746 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.6 s
+  operator: time min 14.74 ms, median 15.03 ms
+  operator: 1.059 GDoFs/s (mesh), 1.044 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 18 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB, single precision
+  store: time min 17.42 ms, median 17.44 ms
+  store: 0.8956 GDoFs/s (mesh), 1.182 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 19.83 ms, median 19.85 ms
+  linearized: 0.7867 GDoFs/s (mesh), 1.346 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 37.22 ms, median 37.24 ms
+  diagonal: 0.4192 GDoFs/s (mesh), 1.877 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 4869 MiB (of 40960)
+
+=============== mixed, ogden3, degree 2, n_q_points 14, layout packed
+ogden3 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.2 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.81 ms
+  0.9327 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.4 s
+  operator: time min 17.98 ms, median 23.09 ms
+  operator: 0.8676 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 18 numbers per point, 235.5 bytes per mesh DoF, 3.674 GB, single precision
+  store: time min 27.09 ms, median 27.1 ms
+  store: 0.5759 GDoFs/s (mesh), 1.507 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 32.5 ms, median 32.51 ms
+  linearized: 0.4801 GDoFs/s (mesh), 1.807 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 43.83 ms, median 43.85 ms
+  diagonal: 0.356 GDoFs/s (mesh), 1.349 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 4869 MiB (of 40960)
+
+=============== mixed, ogden4, degree 2, n_q_points 14, layout element
+ogden4 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.7 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.12 ms, median 14.18 ms
+  1.105 GDoFs/s (mesh), 7.745 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.6 s
+  operator: time min 14.73 ms, median 18.96 ms
+  operator: 1.059 GDoFs/s (mesh), 1.043 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 25 numbers per point, 327.1 bytes per mesh DoF, 5.103 GB, single precision
+  store: time min 18.84 ms, median 18.85 ms
+  store: 0.828 GDoFs/s (mesh), 1.279 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 16.14 ms, median 16.17 ms
+  linearized: 0.9667 GDoFs/s (mesh), 1.096 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 36.05 ms, median 36.06 ms
+  diagonal: 0.4328 GDoFs/s (mesh), 2.234 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 6233 MiB (of 40960)
+
+=============== mixed, ogden4, degree 2, n_q_points 14, layout packed
+ogden4 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 15.3 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.73 ms
+  0.9328 GDoFs/s (mesh), 6.538 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.7 s
+  operator: time min 17.98 ms, median 19.38 ms
+  operator: 0.8676 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 25 numbers per point, 327.1 bytes per mesh DoF, 5.103 GB, single precision
+  store: time min 27.49 ms, median 27.5 ms
+  store: 0.5675 GDoFs/s (mesh), 1.529 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 26.68 ms, median 26.68 ms
+  linearized: 0.5849 GDoFs/s (mesh), 1.483 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 41.24 ms, median 41.26 ms
+  diagonal: 0.3783 GDoFs/s (mesh), 1.546 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 6233 MiB (of 40960)
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout element
+ogden5 number=double degree=2 n_q_points=14 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 15.2 s, mesh dofs 15602223, element dofs 109350000
+  time min 14.11 ms, median 14.12 ms
+  1.105 GDoFs/s (mesh), 7.748 GDoFs/s (element), 144.6 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.5 s
+  operator: time min 14.8 ms, median 18.97 ms
+  operator: 1.054 GDoFs/s (mesh), 1.049 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 27 numbers per point, 353.2 bytes per mesh DoF, 5.511 GB, single precision
+  store: time min 26.26 ms, median 26.31 ms
+  store: 0.5942 GDoFs/s (mesh), 1.774 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 8.613 ms, median 8.627 ms
+  linearized: 1.811 GDoFs/s (mesh), 0.5819 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 35.25 ms, median 35.27 ms
+  diagonal: 0.4427 GDoFs/s (mesh), 4.092 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 6621 MiB (of 40960)
+
+=============== mixed, ogden5, degree 2, n_q_points 14, layout packed
+ogden5 number=double degree=2 n_q_points=14 geometry=affine layout=packed elements=3645000 elements/batch=14 teams=16273 threads/team=256 execution space=Cuda
+  setup 16 s, mesh dofs 15602223, element dofs 109350000
+  time min 16.73 ms, median 16.8 ms
+  0.9327 GDoFs/s (mesh), 6.537 GDoFs/s (element), 122 GB/s (vectors and geometry), min time
+  check 3.81590002e+01
+  operator: setup 18.9 s
+  operator: time min 17.98 ms, median 18 ms
+  operator: 0.8676 GDoFs/s (mesh), 1.075 x the time of the kernel
+  operator: norm 4.81081788e+00
+  store: 27 numbers per point, 353.2 bytes per mesh DoF, 5.511 GB, single precision
+  store: time min 35.23 ms, median 35.23 ms
+  store: 0.4429 GDoFs/s (mesh), 1.959 x the time of the operator
+  store: norm 4.81081788e+00
+  linearized: time min 10.66 ms, median 10.66 ms
+  linearized: 1.464 GDoFs/s (mesh), 0.5926 x the time of the operator
+  linearized: norm 6.66572114e+00
+  diagonal: time min 30.96 ms, median 31.03 ms
+  diagonal: 0.5039 GDoFs/s (mesh), 2.905 x the time of the linearized operator
+  diagonal: norm 1.36616165e+06
+
+peak GPU memory during the run: 6621 MiB (of 40960)
+
+=============== mixed, svk, degree 3, n_q_points 35, layout element
+svk number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18.9 s, mesh dofs 50959533, element dofs 218700000
+  time min 74.01 ms, median 74.17 ms
+  0.6885 GDoFs/s (mesh), 2.955 GDoFs/s (element), 51.22 GB/s (vectors and geometry), min time
+  check 9.76846824e-03
+  operator: setup 37.2 s
+  operator: time min 71.88 ms, median 72.08 ms
+  operator: 0.709 GDoFs/s (mesh), 0.9711 x the time of the kernel
+  operator: norm 7.96691728e-04
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB, single precision
+  store: time min 98.34 ms, median 98.47 ms
+  store: 0.5182 GDoFs/s (mesh), 1.368 x the time of the operator
+  store: norm 7.96691728e-04
+  linearized: time min 81.72 ms, median 81.84 ms
+  linearized: 0.6236 GDoFs/s (mesh), 1.137 x the time of the operator
+  linearized: norm 9.49705613e-04
+  diagonal: time min 83.9 ms, median 83.93 ms
+  diagonal: 0.6074 GDoFs/s (mesh), 1.027 x the time of the linearized operator
+  diagonal: norm 3.35337849e+02
+
+peak GPU memory during the run: 6819 MiB (of 40960)
+
+=============== mixed, svk, degree 3, n_q_points 35, layout packed
+svk number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.2 s, mesh dofs 50959533, element dofs 218700000
+  time min 23.62 ms, median 23.63 ms
+  2.157 GDoFs/s (mesh), 9.258 GDoFs/s (element), 160.5 GB/s (vectors and geometry), min time
+  check 9.76846824e-03
+  operator: setup 37.4 s
+  operator: time min 25.14 ms, median 25.22 ms
+  operator: 2.027 GDoFs/s (mesh), 1.064 x the time of the kernel
+  operator: norm 7.96691728e-04
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB, single precision
+  store: time min 25.72 ms, median 25.72 ms
+  store: 1.981 GDoFs/s (mesh), 1.023 x the time of the operator
+  store: norm 7.96691728e-04
+  linearized: time min 33.68 ms, median 33.68 ms
+  linearized: 1.513 GDoFs/s (mesh), 1.34 x the time of the operator
+  linearized: norm 9.49705613e-04
+  diagonal: time min 81.92 ms, median 82.09 ms
+  diagonal: 0.6221 GDoFs/s (mesh), 2.433 x the time of the linearized operator
+  diagonal: norm 3.35337849e+02
+
+peak GPU memory during the run: 6703 MiB (of 40960)
+
+=============== mixed, ogden, degree 3, n_q_points 35, layout element
+ogden number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18.7 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.91 ms, median 68.17 ms
+  0.7504 GDoFs/s (mesh), 3.221 GDoFs/s (element), 55.82 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 36.8 s
+  operator: time min 77.39 ms, median 77.52 ms
+  operator: 0.6585 GDoFs/s (mesh), 1.14 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB, single precision
+  store: time min 94.88 ms, median 95.1 ms
+  store: 0.5371 GDoFs/s (mesh), 1.226 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 146.1 ms, median 146.2 ms
+  linearized: 0.3489 GDoFs/s (mesh), 1.888 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 111.9 ms, median 112 ms
+  diagonal: 0.4555 GDoFs/s (mesh), 0.7659 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 6885 MiB (of 40960)
+
+=============== mixed, ogden, degree 3, n_q_points 35, layout packed
+ogden number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.4 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.04 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37 s
+  operator: time min 58.38 ms, median 58.4 ms
+  operator: 0.8728 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 9 numbers per point, 90.12 bytes per mesh DoF, 4.593 GB, single precision
+  store: time min 88.7 ms, median 88.74 ms
+  store: 0.5745 GDoFs/s (mesh), 1.519 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 128.1 ms, median 128.1 ms
+  linearized: 0.398 GDoFs/s (mesh), 2.193 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 143.7 ms, median 143.7 ms
+  diagonal: 0.3547 GDoFs/s (mesh), 1.122 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 6703 MiB (of 40960)
+
+=============== mixed, ogden2, degree 3, n_q_points 35, layout element
+ogden2 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18.7 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.97 ms, median 68.12 ms
+  0.7498 GDoFs/s (mesh), 3.218 GDoFs/s (element), 55.77 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 36.4 s
+  operator: time min 77.14 ms, median 77.21 ms
+  operator: 0.6606 GDoFs/s (mesh), 1.135 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 15 numbers per point, 150.2 bytes per mesh DoF, 7.655 GB, single precision
+  store: time min 106.8 ms, median 106.9 ms
+  store: 0.477 GDoFs/s (mesh), 1.385 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 162.8 ms, median 163 ms
+  linearized: 0.313 GDoFs/s (mesh), 2.11 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 110.6 ms, median 110.7 ms
+  diagonal: 0.4607 GDoFs/s (mesh), 0.6794 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 9815 MiB (of 40960)
+
+=============== mixed, ogden2, degree 3, n_q_points 35, layout packed
+ogden2 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.8 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.04 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.1 s
+  operator: time min 58.39 ms, median 58.4 ms
+  operator: 0.8727 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 15 numbers per point, 150.2 bytes per mesh DoF, 7.655 GB, single precision
+  store: time min 90.36 ms, median 90.37 ms
+  store: 0.564 GDoFs/s (mesh), 1.548 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 106.6 ms, median 106.6 ms
+  linearized: 0.4781 GDoFs/s (mesh), 1.825 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 129.7 ms, median 129.7 ms
+  diagonal: 0.393 GDoFs/s (mesh), 1.216 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 9623 MiB (of 40960)
+
+=============== mixed, ogden3, degree 3, n_q_points 35, layout element
+ogden3 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 18.8 s, mesh dofs 50959533, element dofs 218700000
+  time min 68.02 ms, median 68.13 ms
+  0.7492 GDoFs/s (mesh), 3.215 GDoFs/s (element), 55.73 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.1 s
+  operator: time min 77.27 ms, median 77.5 ms
+  operator: 0.6595 GDoFs/s (mesh), 1.136 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 18 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB, single precision
+  store: time min 113.7 ms, median 113.9 ms
+  store: 0.4483 GDoFs/s (mesh), 1.471 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 167 ms, median 167.7 ms
+  linearized: 0.3052 GDoFs/s (mesh), 2.161 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 110.8 ms, median 110.9 ms
+  diagonal: 0.4599 GDoFs/s (mesh), 0.6637 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 11275 MiB (of 40960)
+
+=============== mixed, ogden3, degree 3, n_q_points 35, layout packed
+ogden3 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.8 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.05 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.5 s
+  operator: time min 58.39 ms, median 58.4 ms
+  operator: 0.8728 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 18 numbers per point, 180.2 bytes per mesh DoF, 9.185 GB, single precision
+  store: time min 91.2 ms, median 91.21 ms
+  store: 0.5588 GDoFs/s (mesh), 1.562 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 106.5 ms, median 106.5 ms
+  linearized: 0.4786 GDoFs/s (mesh), 1.824 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 128.8 ms, median 128.8 ms
+  diagonal: 0.3957 GDoFs/s (mesh), 1.21 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 11083 MiB (of 40960)
+
+=============== mixed, ogden4, degree 3, n_q_points 35, layout element
+ogden4 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 19.3 s, mesh dofs 50959533, element dofs 218700000
+  time min 68.24 ms, median 68.32 ms
+  0.7468 GDoFs/s (mesh), 3.205 GDoFs/s (element), 55.55 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.5 s
+  operator: time min 77.42 ms, median 77.54 ms
+  operator: 0.6582 GDoFs/s (mesh), 1.135 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 25 numbers per point, 250.3 bytes per mesh DoF, 12.76 GB, single precision
+  store: time min 140.9 ms, median 141.1 ms
+  store: 0.3617 GDoFs/s (mesh), 1.82 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 152.4 ms, median 152.7 ms
+  linearized: 0.3343 GDoFs/s (mesh), 1.969 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 106.7 ms, median 106.7 ms
+  diagonal: 0.4777 GDoFs/s (mesh), 0.6997 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 14657 MiB (of 40960)
+
+=============== mixed, ogden4, degree 3, n_q_points 35, layout packed
+ogden4 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.7 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.05 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 38.1 s
+  operator: time min 58.38 ms, median 58.39 ms
+  operator: 0.8729 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 25 numbers per point, 250.3 bytes per mesh DoF, 12.76 GB, single precision
+  store: time min 92.58 ms, median 92.59 ms
+  store: 0.5504 GDoFs/s (mesh), 1.586 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 90.14 ms, median 90.15 ms
+  linearized: 0.5654 GDoFs/s (mesh), 1.544 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 121.1 ms, median 121.1 ms
+  diagonal: 0.4209 GDoFs/s (mesh), 1.343 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 14491 MiB (of 40960)
+
+=============== mixed, ogden5, degree 3, n_q_points 35, layout element
+ogden5 number=double degree=3 n_q_points=35 geometry=affine layout=element elements=3645000 elements/batch=128 teams=1780 threads/team=128 execution space=Cuda
+  setup 19.1 s, mesh dofs 50959533, element dofs 218700000
+  time min 67.25 ms, median 67.35 ms
+  0.7578 GDoFs/s (mesh), 3.252 GDoFs/s (element), 56.37 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.4 s
+  operator: time min 76.05 ms, median 76.34 ms
+  operator: 0.6701 GDoFs/s (mesh), 1.131 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 27 numbers per point, 270.4 bytes per mesh DoF, 13.78 GB, single precision
+  store: time min 153.9 ms, median 154.3 ms
+  store: 0.3311 GDoFs/s (mesh), 2.024 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 96.07 ms, median 96.28 ms
+  linearized: 0.5305 GDoFs/s (mesh), 1.263 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 107.1 ms, median 107.1 ms
+  diagonal: 0.4758 GDoFs/s (mesh), 1.115 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 15623 MiB (of 40960)
+
+=============== mixed, ogden5, degree 3, n_q_points 35, layout packed
+ogden5 number=double degree=3 n_q_points=35 geometry=affine layout=packed elements=3645000 elements/batch=4 teams=56954 threads/team=256 execution space=Cuda
+  setup 18.4 s, mesh dofs 50959533, element dofs 218700000
+  time min 56.54 ms, median 56.55 ms
+  0.9013 GDoFs/s (mesh), 3.868 GDoFs/s (element), 67.04 GB/s (vectors and geometry), min time
+  check 3.84913347e+01
+  operator: setup 37.3 s
+  operator: time min 58.39 ms, median 58.4 ms
+  operator: 0.8728 GDoFs/s (mesh), 1.033 x the time of the kernel
+  operator: norm 3.18370132e+00
+  store: 27 numbers per point, 270.4 bytes per mesh DoF, 13.78 GB, single precision
+  store: time min 119.4 ms, median 119.4 ms
+  store: 0.4268 GDoFs/s (mesh), 2.045 x the time of the operator
+  store: norm 3.18370132e+00
+  linearized: time min 35.57 ms, median 35.58 ms
+  linearized: 1.433 GDoFs/s (mesh), 0.6092 x the time of the operator
+  linearized: norm 4.41326626e+00
+  diagonal: time min 84.81 ms, median 84.95 ms
+  diagonal: 0.6009 GDoFs/s (mesh), 2.384 x the time of the linearized operator
+  diagonal: norm 2.30253212e+06
+
+peak GPU memory during the run: 15463 MiB (of 40960)
+
+=============== summary
+
+double svk degree 1 element: exit 0, peak 2413 MiB
+double svk degree 1 packed: exit 0, peak 2413 MiB
+double ogden degree 1 element: exit 0, peak 2413 MiB
+double ogden degree 1 packed: exit 0, peak 2413 MiB
+double ogden2 degree 1 element: exit 0, peak 3415 MiB
+double ogden2 degree 1 packed: exit 0, peak 3415 MiB
+double ogden3 degree 1 element: exit 0, peak 3915 MiB
+double ogden3 degree 1 packed: exit 0, peak 3915 MiB
+double ogden4 degree 1 element: exit 0, peak 5083 MiB
+double ogden4 degree 1 packed: exit 0, peak 5083 MiB
+double ogden5 degree 1 element: exit 0, peak 5417 MiB
+double ogden5 degree 1 packed: exit 0, peak 5417 MiB
+double svk degree 2 element: exit 0, peak 4869 MiB
+double svk degree 2 packed: exit 0, peak 4869 MiB
+double ogden degree 2 element: exit 0, peak 4869 MiB
+double ogden degree 2 packed: exit 0, peak 4869 MiB
+double ogden2 degree 2 element: exit 0, peak 7205 MiB
+double ogden2 degree 2 packed: exit 0, peak 7205 MiB
+double ogden3 degree 2 element: exit 0, peak 8373 MiB
+double ogden3 degree 2 packed: exit 0, peak 8373 MiB
+double ogden4 degree 2 element: exit 0, peak 11099 MiB
+double ogden4 degree 2 packed: exit 0, peak 11099 MiB
+double ogden5 degree 2 element: exit 0, peak 11877 MiB
+double ogden5 degree 2 packed: exit 0, peak 11877 MiB
+double svk degree 3 element: exit 0, peak 11199 MiB
+double svk degree 3 packed: exit 0, peak 11083 MiB
+double ogden degree 3 element: exit 0, peak 11263 MiB
+double ogden degree 3 packed: exit 0, peak 11083 MiB
+double ogden2 degree 3 element: exit 0, peak 17115 MiB
+double ogden2 degree 3 packed: exit 0, peak 16923 MiB
+double ogden3 degree 3 element: exit 0, peak 20035 MiB
+double ogden3 degree 3 packed: exit 0, peak 19843 MiB
+double ogden4 degree 3 element: exit 0, peak 26819 MiB
+double ogden4 degree 3 packed: exit 0, peak 26657 MiB
+double ogden5 degree 3 element: exit 0, peak 28755 MiB
+double ogden5 degree 3 packed: exit 0, peak 28603 MiB
+float svk degree 1 element: exit 0, peak 1507 MiB
+float svk degree 1 packed: exit 0, peak 1507 MiB
+float ogden degree 1 element: exit 0, peak 1507 MiB
+float ogden degree 1 packed: exit 0, peak 1507 MiB
+float ogden2 degree 1 element: exit 0, peak 2007 MiB
+float ogden2 degree 1 packed: exit 0, peak 903 MiB
+float ogden3 degree 1 element: exit 0, peak 903 MiB
+float ogden3 degree 1 packed: exit 0, peak 2257 MiB
+float ogden4 degree 1 element: exit 0, peak 2841 MiB
+float ogden4 degree 1 packed: exit 0, peak 2841 MiB
+float ogden5 degree 1 element: exit 0, peak 3009 MiB
+float ogden5 degree 1 packed: exit 0, peak 3009 MiB
+float svk degree 2 element: exit 0, peak 2857 MiB
+float svk degree 2 packed: exit 0, peak 2857 MiB
+float ogden degree 2 element: exit 0, peak 2857 MiB
+float ogden degree 2 packed: exit 0, peak 2857 MiB
+float ogden2 degree 2 element: exit 0, peak 4025 MiB
+float ogden2 degree 2 packed: exit 0, peak 4025 MiB
+float ogden3 degree 2 element: exit 0, peak 4609 MiB
+float ogden3 degree 2 packed: exit 0, peak 4609 MiB
+float ogden4 degree 2 element: exit 0, peak 5973 MiB
+float ogden4 degree 2 packed: exit 0, peak 5973 MiB
+float ogden5 degree 2 element: exit 0, peak 6361 MiB
+float ogden5 degree 2 packed: exit 0, peak 6361 MiB
+float svk degree 3 element: exit 0, peak 6175 MiB
+float svk degree 3 packed: exit 0, peak 6175 MiB
+float ogden degree 3 element: exit 0, peak 6175 MiB
+float ogden degree 3 packed: exit 0, peak 6175 MiB
+float ogden2 degree 3 element: exit 0, peak 9095 MiB
+float ogden2 degree 3 packed: exit 0, peak 9095 MiB
+float ogden3 degree 3 element: exit 0, peak 10555 MiB
+float ogden3 degree 3 packed: exit 0, peak 10555 MiB
+float ogden4 degree 3 element: exit 0, peak 13963 MiB
+float ogden4 degree 3 packed: exit 0, peak 13963 MiB
+float ogden5 degree 3 element: exit 0, peak 14935 MiB
+float ogden5 degree 3 packed: exit 0, peak 14935 MiB
+mixed svk degree 1 element: exit 0, peak 1375 MiB
+mixed svk degree 1 packed: exit 0, peak 1663 MiB
+mixed ogden degree 1 element: exit 0, peak 1663 MiB
+mixed ogden degree 1 packed: exit 0, peak 1663 MiB
+mixed ogden2 degree 1 element: exit 0, peak 2163 MiB
+mixed ogden2 degree 1 packed: exit 0, peak 2163 MiB
+mixed ogden3 degree 1 element: exit 0, peak 2413 MiB
+mixed ogden3 degree 1 packed: exit 0, peak 2413 MiB
+mixed ogden4 degree 1 element: exit 0, peak 2997 MiB
+mixed ogden4 degree 1 packed: exit 0, peak 2997 MiB
+mixed ogden5 degree 1 element: exit 0, peak 3165 MiB
+mixed ogden5 degree 1 packed: exit 0, peak 3165 MiB
+mixed svk degree 2 element: exit 0, peak 3117 MiB
+mixed svk degree 2 packed: exit 0, peak 3117 MiB
+mixed ogden degree 2 element: exit 0, peak 3117 MiB
+mixed ogden degree 2 packed: exit 0, peak 3117 MiB
+mixed ogden2 degree 2 element: exit 0, peak 4285 MiB
+mixed ogden2 degree 2 packed: exit 0, peak 4285 MiB
+mixed ogden3 degree 2 element: exit 0, peak 4869 MiB
+mixed ogden3 degree 2 packed: exit 0, peak 4869 MiB
+mixed ogden4 degree 2 element: exit 0, peak 6233 MiB
+mixed ogden4 degree 2 packed: exit 0, peak 6233 MiB
+mixed ogden5 degree 2 element: exit 0, peak 6621 MiB
+mixed ogden5 degree 2 packed: exit 0, peak 6621 MiB
+mixed svk degree 3 element: exit 0, peak 6819 MiB
+mixed svk degree 3 packed: exit 0, peak 6703 MiB
+mixed ogden degree 3 element: exit 0, peak 6885 MiB
+mixed ogden degree 3 packed: exit 0, peak 6703 MiB
+mixed ogden2 degree 3 element: exit 0, peak 9815 MiB
+mixed ogden2 degree 3 packed: exit 0, peak 9623 MiB
+mixed ogden3 degree 3 element: exit 0, peak 11275 MiB
+mixed ogden3 degree 3 packed: exit 0, peak 11083 MiB
+mixed ogden4 degree 3 element: exit 0, peak 14657 MiB
+mixed ogden4 degree 3 packed: exit 0, peak 14491 MiB
+mixed ogden5 degree 3 element: exit 0, peak 15623 MiB
+mixed ogden5 degree 3 packed: exit 0, peak 15463 MiB
+=== JOB_STATISTICS ===
+=== current date     : Fri Dec 11 16:07:52 CET 2026
+= Job-ID             : 5174785 on alex
+= Job-Name           : tet-levels
+= Job-Command        : /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid/scripts/elasticity_residual_tet_alex.sbatch
+= Initial workdir    : /home/hpc/k108eb/k108eb18/codes/dealiiX-portable-multigrid
+= Queue/Partition    : a100
+= Slurm account      : k108eb with QOS=normal
+= Features           : a100_40
+= Requested resources:  for 06:00:00
+= Elapsed runtime    : 01:19:45
+= Total RAM usage    : 5.6 GiB of assigned  GiB (%)
+= Node list          : a0604
+= Subm/Elig/Start/End: 2026-12-11T14:05:31 / 2026-12-11T14:47:50 / 2026-12-11T14:48:07 / 2026-12-11T16:07:52
+======================
+=== Quota infos ======
+    Path                 Used     SoftQ    HardQ    Gracetime  Filec    FileQ    FiHaQ    FileGrace    
+    /home/hpc              34.0G   104.9G   209.7G        N/A     237K     300K     400K        N/A    
+    /home/vault             0.0K  1048.6G  2097.2G        N/A       1      200K     400K        N/A    
+    /home/atuin          1944.1M     0.0K     0.0K        N/A      58K                          N/A    
+    /lustre                 4.0K     0.0K     0.0K        N/A       1       80K     250K        N/A    
+======================
+=== GPU utilization ==
+gpu_name, gpu_bus_id, pid, gpu_utilization [%], mem_utilization [%], max_memory_usage [MiB], time [ms]
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1467432, 2 %, 0 %, 2406 MiB, 24884 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1467614, 3 %, 0 %, 2406 MiB, 23971 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1467793, 2 %, 0 %, 2406 MiB, 24313 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1467966, 3 %, 0 %, 2406 MiB, 24626 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1468225, 2 %, 0 %, 3408 MiB, 24390 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1468416, 3 %, 0 %, 3408 MiB, 24719 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1468642, 2 %, 0 %, 3908 MiB, 24568 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1468831, 2 %, 0 %, 3908 MiB, 25037 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1469023, 3 %, 1 %, 5076 MiB, 24170 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1469199, 2 %, 0 %, 5076 MiB, 25168 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1469364, 4 %, 1 %, 5410 MiB, 24760 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1469548, 3 %, 0 %, 5410 MiB, 24358 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1469717, 4 %, 1 %, 4862 MiB, 37256 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1469919, 4 %, 0 %, 4862 MiB, 37747 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1470119, 5 %, 0 %, 4862 MiB, 38985 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1470303, 6 %, 0 %, 4862 MiB, 40044 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1470624, 5 %, 1 %, 7198 MiB, 38153 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1470911, 6 %, 0 %, 7198 MiB, 39196 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1471126, 6 %, 1 %, 8366 MiB, 38853 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1471354, 7 %, 1 %, 8366 MiB, 39302 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1471625, 5 %, 1 %, 11092 MiB, 38837 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1471881, 7 %, 1 %, 11092 MiB, 39503 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1472096, 6 %, 2 %, 11870 MiB, 37915 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1472380, 6 %, 1 %, 11870 MiB, 38117 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1472599, 14 %, 7 %, 11192 MiB, 66483 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1472853, 7 %, 1 %, 11076 MiB, 61620 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1473091, 16 %, 10 %, 11256 MiB, 69059 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1473344, 15 %, 1 %, 11076 MiB, 67737 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1473616, 16 %, 11 %, 17108 MiB, 69919 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1473974, 14 %, 1 %, 16916 MiB, 67715 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1474216, 17 %, 12 %, 20028 MiB, 69154 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1474449, 14 %, 2 %, 19836 MiB, 66634 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1474672, 18 %, 13 %, 26812 MiB, 70130 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1474973, 15 %, 2 %, 26650 MiB, 67737 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1475261, 17 %, 12 %, 28748 MiB, 68279 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1475519, 13 %, 2 %, 28596 MiB, 64096 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1475758, 0 %, 0 %, 1500 MiB, 23804 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1475935, 0 %, 0 %, 1500 MiB, 23848 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1476124, 1 %, 0 %, 1500 MiB, 24017 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1476328, 1 %, 0 %, 1500 MiB, 23876 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1476538, 0 %, 0 %, 2000 MiB, 23666 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1476787, 0 %, 0 %, 2000 MiB, 23889 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1477035, 0 %, 0 %, 2250 MiB, 23742 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1477214, 1 %, 0 %, 2250 MiB, 23480 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1477378, 1 %, 0 %, 2834 MiB, 23556 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1477551, 2 %, 0 %, 2834 MiB, 23609 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1477776, 0 %, 0 %, 3002 MiB, 24004 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1477989, 0 %, 0 %, 3002 MiB, 24037 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1478166, 2 %, 0 %, 2850 MiB, 36939 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1478383, 1 %, 0 %, 2850 MiB, 36031 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1478627, 1 %, 0 %, 2850 MiB, 36920 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1478848, 2 %, 0 %, 2850 MiB, 36586 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1479124, 2 %, 0 %, 4018 MiB, 36817 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1479308, 1 %, 0 %, 4018 MiB, 36923 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1479493, 1 %, 0 %, 4602 MiB, 36591 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1479697, 3 %, 0 %, 4602 MiB, 37137 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1479881, 2 %, 0 %, 5966 MiB, 37060 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1480091, 1 %, 0 %, 5966 MiB, 36863 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1480276, 1 %, 0 %, 6354 MiB, 36624 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1480479, 3 %, 1 %, 6354 MiB, 37042 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1480737, 3 %, 1 %, 6168 MiB, 58856 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1480954, 3 %, 0 %, 6168 MiB, 58902 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1481184, 6 %, 1 %, 6168 MiB, 60192 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1481447, 5 %, 0 %, 6168 MiB, 60049 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1481662, 4 %, 1 %, 9088 MiB, 60294 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1481952, 4 %, 0 %, 9088 MiB, 60615 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1482166, 5 %, 1 %, 10548 MiB, 60489 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1482379, 4 %, 1 %, 10548 MiB, 59707 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1482635, 5 %, 1 %, 13956 MiB, 61120 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1482935, 5 %, 1 %, 13956 MiB, 59969 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1483308, 5 %, 1 %, 14928 MiB, 60664 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1483544, 4 %, 1 %, 14928 MiB, 60045 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1483823, 1 %, 0 %, 1656 MiB, 24274 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1483991, 1 %, 0 %, 1656 MiB, 23762 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1484160, 2 %, 0 %, 1656 MiB, 25798 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1484338, 3 %, 0 %, 1656 MiB, 24951 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1484510, 4 %, 0 %, 2156 MiB, 24900 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1484689, 4 %, 0 %, 2156 MiB, 24910 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1484931, 4 %, 0 %, 2406 MiB, 24577 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1485102, 3 %, 0 %, 2406 MiB, 24850 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1485284, 3 %, 0 %, 2990 MiB, 24500 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1485453, 3 %, 0 %, 2990 MiB, 24912 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1485617, 3 %, 0 %, 3158 MiB, 24635 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1485792, 1 %, 0 %, 3158 MiB, 24261 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1485968, 3 %, 0 %, 3110 MiB, 37033 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1486147, 4 %, 0 %, 3110 MiB, 37667 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1486367, 7 %, 0 %, 3110 MiB, 38607 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1486564, 6 %, 0 %, 3110 MiB, 39471 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1486828, 4 %, 0 %, 4278 MiB, 38430 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1487036, 8 %, 0 %, 4278 MiB, 39009 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1487212, 5 %, 0 %, 4862 MiB, 38468 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1487404, 7 %, 0 %, 4862 MiB, 38470 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1487638, 5 %, 1 %, 6226 MiB, 38526 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1487815, 7 %, 1 %, 6226 MiB, 38630 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1488004, 5 %, 1 %, 6614 MiB, 37843 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1488209, 7 %, 1 %, 6614 MiB, 39133 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1488388, 13 %, 9 %, 6812 MiB, 65517 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1488701, 6 %, 0 %, 6696 MiB, 61510 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1488944, 16 %, 10 %, 6878 MiB, 67024 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1489211, 15 %, 0 %, 6696 MiB, 66739 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1489566, 16 %, 11 %, 9808 MiB, 67119 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1489860, 14 %, 1 %, 9616 MiB, 66425 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1490144, 16 %, 11 %, 11268 MiB, 68237 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1490429, 14 %, 1 %, 11076 MiB, 66863 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1490663, 17 %, 12 %, 14650 MiB, 69212 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1490981, 13 %, 1 %, 14484 MiB, 66871 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1491226, 15 %, 10 %, 15616 MiB, 68023 ms
+NVIDIA A100-SXM4-40GB, 00000000:0E:00.0, 1491472, 12 %, 1 %, 15456 MiB, 64428 ms
