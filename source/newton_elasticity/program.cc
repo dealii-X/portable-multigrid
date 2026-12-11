@@ -14,7 +14,7 @@
 //             [g (default 3e-3)] [cg_tolerance (default 1e-10, relative)]
 //             [output (default 1)] [--mesh=file.msh] [--stretch=d or dx,dy,dz]
 //             [--no-predictor] [--cg-monitor=N] [--material=svk|ogden]
-//             [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]
+//             [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg|gmres]
 //             [--tangent=double|float]
 //             [--coarse=cg|amg-cg|amg] [--amg-every=K] [--coarse-tol=tol]
 //             [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]
@@ -62,7 +62,8 @@
 // --pmg preconditions CG by polynomial multigrid (tangent_pmg.h): degrees
 // p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 3), CG to
 // the relative --coarse-tol (default 1e-3) on degree 1, flexible CG outside
-// (--outer=fcg) or plain CG (--outer=cg). With a deal.II with
+// (--outer=fcg) or plain CG (--outer=cg); --outer=gmres: right-preconditioned
+// GMRES with --gmres-basis=N vectors (default 50). With a deal.II with
 // Trilinos Tpetra + MueLu, --coarse=amg-cg preconditions that CG by a MueLu
 // V-cycle and --coarse=amg replaces it by one V-cycle (tangent_muelu.h; then
 // the multigrid is a fixed operator and plain CG is the default); also for
@@ -155,6 +156,7 @@
 #include <deal.II/lac/read_write_vector.h>
 #include <deal.II/lac/solver_cg.h>
 #include <deal.II/lac/solver_control.h>
+#include <deal.II/lac/solver_gmres.h>
 #include <deal.II/lac/tridiagonal_matrix.h>
 
 #include <deal.II/numerics/data_component_interpretation.h>
@@ -258,6 +260,8 @@ struct Options
   std::string    ogden_parameters;
   bool           pmg                  = false;
   bool           flexible_cg          = true;
+  bool           gmres                = false;
+  unsigned int   gmres_basis          = 50;
   bool           float_tangent        = false;
   double         coarse_tolerance     = 1e-3;
   CoarseSolver   coarse_solver        = CoarseSolver::cg;
@@ -516,7 +520,10 @@ run(const Options &options, const Material &material, const std::string &materia
                 options.coarse_solver == CoarseSolver::amg_cg ?
                   "CG + MueLu to " + std::to_string(options.coarse_tolerance) :
                   std::string("MueLu V-cycle"))
-            << ", outer " << (options.flexible_cg ? "FCG" : "CG")
+            << ", outer "
+            << (options.gmres       ? "GMRES" :
+                options.flexible_cg ? "FCG" :
+                                      "CG")
             << (mixed ? ", levels in float" : "") << ", AMG in "
             << (std::is_same_v<AMGNumber, float> ? "float" : "double")
             << (shared_data         ? ", linearization data in float, shared" :
@@ -959,8 +966,13 @@ run(const Options &options, const Material &material, const std::string &materia
             std::max({cg_tolerance * residual_norm, options.cg_absolute, 0.1 * newton_target}));
           SolverCG<VectorType>         cg(control);
           SolverFlexibleCG<VectorType> fcg(control);
-          SolverBase<VectorType>      &solver =
-            (pmg && options.flexible_cg) ? static_cast<SolverBase<VectorType> &>(fcg) : cg;
+          SolverGMRES<VectorType>      gmres(
+            control, typename SolverGMRES<VectorType>::AdditionalData(options.gmres_basis, true));
+          SolverBase<VectorType> &solver =
+            !pmg                ? static_cast<SolverBase<VectorType> &>(cg) :
+            options.gmres       ? static_cast<SolverBase<VectorType> &>(gmres) :
+            options.flexible_cg ? static_cast<SolverBase<VectorType> &>(fcg) :
+                                  cg;
           // (alpha, beta) per CG step; deal.II's eigenvalue slot drops the sign
           std::vector<std::pair<double, double>> cg_coefficients;
           if (options.cg_eigenvalues)
@@ -1097,7 +1109,9 @@ run(const Options &options, const Material &material, const std::string &materia
                           << ", fine + surface " << asymmetry(timed_tangent) << ", preconditioner "
                           << asymmetry(preconditioner) << "]" << std::setprecision(6);
                   }
-                if (options.flexible_cg)
+                if (options.gmres)
+                  gmres.solve(timed_tangent, du, residual, preconditioner);
+                else if (options.flexible_cg)
                   fcg.solve(timed_tangent, du, residual, preconditioner);
                 else
                   cg.solve(timed_tangent, du, residual, preconditioner);
@@ -1105,6 +1119,7 @@ run(const Options &options, const Material &material, const std::string &materia
               // --tangent=float: the outer CG in float on the float fine level
               const auto solve_float = [&]()
               {
+                AssertThrow(!options.gmres, ExcMessage("--tangent=float: no --outer=gmres"));
                 AssertThrow(timed_tangent.surface == nullptr,
                             ExcMessage("--tangent=float: no surface tension tangent"));
                 struct TimedFloatTangent
@@ -1331,11 +1346,14 @@ main(int argc, char *argv[])
         options.macroscopic = true;
       else if (a == "--pmg")
         options.pmg = true;
-      else if (a == "--outer=cg" || a == "--outer=fcg")
+      else if (a == "--outer=cg" || a == "--outer=fcg" || a == "--outer=gmres")
         {
           options.flexible_cg = (a == "--outer=fcg");
+          options.gmres       = (a == "--outer=gmres");
           outer_given         = true;
         }
+      else if (a.rfind("--gmres-basis=", 0) == 0)
+        options.gmres_basis = std::stoi(a.substr(14));
       else if (a == "--tangent=float")
         options.float_tangent = true;
       else if (a == "--tangent=double")
@@ -1450,14 +1468,14 @@ main(int argc, char *argv[])
                 << " [cg_tolerance (default 1e-10)] [output (default 1)]"
                 << " [--mesh=file.msh] [--stretch=d or dx,dy,dz] [--no-predictor]"
                 << " [--cg-monitor=N] [--material=svk|ogden]"
-                << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg]"
+                << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg|gmres]"
                 << " [--tangent=double|float]"
                 << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
                 << " [--device-memory] [--stretch-field=device|host|check]"
                 << " [--amg-assembly=cells|host|check]"
                 << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
-                << " [--cg-eigenvalues] [--symmetry-check]"
+                << " [--cg-eigenvalues] [--symmetry-check] [--gmres-basis=N]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
                 << " [--macroscopic] [--surface-tension=none|constant|wiechert]"
