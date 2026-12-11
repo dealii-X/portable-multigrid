@@ -91,6 +91,9 @@
 // --cg-eigenvalues prints with each solve the smallest and largest eigenvalue
 // of the preconditioned tangent that CG estimates (Lanczos; CG, not FCG),
 // signed, and the number of CG steps with negative curvature p'Ap < 0.
+// --symmetry-check prints before each solve |y'Ax - x'Ay| / (|y| |Ax|) for
+// random x, y on the free DoFs and A = the fine tangent, fine + surface
+// tangent and the preconditioner (p-multigrid, not --tangent=float).
 // --amg-param=name=value or --amg-param=sublist>name=value (repeatable) sets
 // a MueLu parameter after the driver's own, e.g.
 // --amg-param="smoother: params>chebyshev: degree=4".
@@ -168,6 +171,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -266,6 +270,7 @@ struct Options
   bool           amg_deterministic    = false;
   bool           smoother_eigenvalues = false;
   bool           cg_eigenvalues       = false;
+  bool           symmetry_check       = false;
   unsigned int   amg_eig_iterations   = 30;
   bool           macroscopic          = false;
   unsigned int   smoothing_degree     = 3;
@@ -1065,6 +1070,33 @@ run(const Options &options, const Material &material, const std::string &materia
               };
               const auto solve = [&](const auto &preconditioner)
               {
+                if (options.symmetry_check)
+                  {
+                    VectorType x, y, ax, ay;
+                    for (auto *v : {&x, &y, &ax, &ay})
+                      op.initialize_dof_vector(*v);
+                    std::mt19937 generator(1 + Utilities::MPI::this_mpi_process(comm));
+                    std::uniform_real_distribution<double> distribution(-1., 1.);
+                    LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+                    for (auto *v : {&x, &y})
+                      {
+                        for (const auto i : locally_owned_dofs)
+                          rw(i) = distribution(generator);
+                        v->import_elements(rw, VectorOperation::insert);
+                        v->scale(free_mask);
+                      }
+                    const auto asymmetry = [&](const auto &a)
+                    {
+                      a.vmult(ax, x);
+                      a.vmult(ay, y);
+                      return std::abs((y * ax) - (x * ay)) / (y.l2_norm() * ax.l2_norm());
+                    };
+                    const TimedTangent fine_only{
+                      fine_level, nullptr, free_mask, surface_src, surface_dst};
+                    pcout << " [asymmetry fine " << std::setprecision(3) << asymmetry(fine_only)
+                          << ", fine + surface " << asymmetry(timed_tangent) << ", preconditioner "
+                          << asymmetry(preconditioner) << "]" << std::setprecision(6);
+                  }
                 if (options.flexible_cg)
                   fcg.solve(timed_tangent, du, residual, preconditioner);
                 else
@@ -1339,6 +1371,8 @@ main(int argc, char *argv[])
         options.amg_parameters.push_back(a.substr(12));
       else if (a == "--cg-eigenvalues")
         options.cg_eigenvalues = true;
+      else if (a == "--symmetry-check")
+        options.symmetry_check = true;
       else if (a == "--smoother-eigenvalues")
         options.smoother_eigenvalues = true;
       else if (a.rfind("--smoother-eig-iterations=", 0) == 0)
@@ -1423,7 +1457,7 @@ main(int argc, char *argv[])
                 << " [--amg-assembly=cells|host|check]"
                 << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
-                << " [--cg-eigenvalues]"
+                << " [--cg-eigenvalues] [--symmetry-check]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
                 << " [--macroscopic] [--surface-tension=none|constant|wiechert]"
