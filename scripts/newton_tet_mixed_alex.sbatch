@@ -17,8 +17,8 @@
 #   var2     var1 with the outer CG in float (--tangent=float)
 # CG to CG_TOL relative per Newton step: a float outer CG cannot go much
 # below 1e-6. The build directories of the float variants are configured
-# from BUILD's cache. The GPU memory is sampled every 0.5 s, its peak printed
-# per run.
+# from BUILD's cache. The GPU memory is sampled every 0.5 s (one nvidia-smi
+# call each), its peak printed per run.
 #
 #   VARIANTS="double var1 var2"   (flevels: also float levels without sharing)
 #   MATERIALS="svk ogden"
@@ -28,6 +28,8 @@
 #   CG_TOL=1e-6
 #   LOAD_STEPS=10
 #   OPTIONS="--pmg --coarse=amg --outer=cg --amg-adaptive=3 --first-step=0.01 --extrapolate"
+#   AMG_PARAM=""   one MueLu parameter, passed as one --amg-param (may contain
+#                  spaces), e.g. "matrixmatrix: kernel params>cuda: algorithm=SPGEMM_KK"
 #   RUN_TIMEOUT=2400   seconds per program run
 #   BUILD=$HOME/codes/dealiiX-portable-multigrid/build-a100
 #   BUILD_MIXED=$BUILD-tet-mixed  BUILD_FLEVELS=$BUILD-tet-flevels
@@ -45,6 +47,7 @@ NEWTON_TOLS=${NEWTON_TOLS:-"1e-6 1e-8"}
 CG_TOL=${CG_TOL:-1e-6}
 LOAD_STEPS=${LOAD_STEPS:-10}
 OPTIONS=${OPTIONS:-"--pmg --coarse=amg --outer=cg --amg-adaptive=3 --first-step=0.01 --extrapolate"}
+AMG_PARAM=${AMG_PARAM:-}
 RUN_TIMEOUT=${RUN_TIMEOUT:-2400}
 ENV=${ENV:-$HOME/sw/env-alex-a100.sh}
 
@@ -52,6 +55,7 @@ source "$ENV"
 
 SRC=$(dirname "$BUILD")
 echo "commit $(git -C "$SRC" rev-parse --short HEAD)"
+[ -n "$AMG_PARAM" ] && echo "--amg-param=$AMG_PARAM"
 
 # configures dir from BUILD's cache with the given number options
 configure()
@@ -89,7 +93,12 @@ nvidia-smi --query-gpu=name,memory.total --format=csv
 TOTAL=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
 
 SAMPLES=$(mktemp)
-nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 500 > "$SAMPLES" &
+# one call per sample: the output of nvidia-smi -lms is buffered, the line
+# count of a run would lag
+while :; do
+  nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits
+  sleep 0.5
+done > "$SAMPLES" 2> /dev/null &
 SAMPLER=$!
 
 summary=""
@@ -131,7 +140,7 @@ for material in $MATERIALS; do
           esac
           run "$variant $material degree $degree n $n newton $tol" \
             $program $degree $n $LOAD_STEPS $g $CG_TOL --material=$material \
-            $OPTIONS --newton-rel=$tol $extra
+            $OPTIONS --newton-rel=$tol $extra ${AMG_PARAM:+"--amg-param=$AMG_PARAM"}
         done
       done
     done
