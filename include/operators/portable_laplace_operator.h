@@ -140,12 +140,13 @@ namespace Portable
                     bool                             overlap_communication_computation);
 
     // cells per batch of the batched variants (BK3, Custom and copied batched
-    // FEEvaluation): best warp filling, one thread per line of points
+    // FEEvaluation): best warp filling, one thread per line of points, at
+    // least 64 threads per batch
     static unsigned int
     default_cells_per_batch()
     {
       return ::Copy::Portable::internal::batched::default_batch_size(
-        Utilities::pow(fe_degree + 1, dim - 1));
+        Utilities::pow(fe_degree + 1, dim - 1), 64);
     }
 
     // 0: default_cells_per_batch()

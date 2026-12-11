@@ -48,18 +48,28 @@ namespace Copy
         /**
          * Default number of cells per batch for teams of
          * @p n_threads_per_cell threads per cell: the smallest batch that fills
-         * the warps best among the teams of at most max_threads_per_batch
-         * threads, one cell if a cell needs more. Tuned on A100 for the
-         * Laplace and elasticity operators of degrees 1 to 6.
+         * the warps best among the teams of @p min_threads to
+         * max_threads_per_batch threads, one cell if a cell needs more. Kernels
+         * with little work per thread want larger teams (Laplace: 64 threads).
+         * Tuned on A100 for the Laplace and elasticity operators of degrees 1
+         * to 6.
          */
         inline unsigned int
-        default_batch_size(const unsigned int n_threads_per_cell)
+        default_batch_size(const unsigned int n_threads_per_cell,
+                           const unsigned int min_threads = 1)
         {
-          unsigned int best_batch = 1;
-          unsigned int best_threads = n_threads_per_cell;
+          unsigned int first_batch =
+            (min_threads + n_threads_per_cell - 1) / n_threads_per_cell;
+          while (first_batch > 1 &&
+                 first_batch * n_threads_per_cell > max_threads_per_batch)
+            --first_batch;
+          first_batch = std::max(1u, first_batch);
+
+          unsigned int best_batch   = first_batch;
+          unsigned int best_threads = first_batch * n_threads_per_cell;
           unsigned int best_lanes =
-            (n_threads_per_cell + warp_size - 1) / warp_size * warp_size;
-          for (unsigned int batch = 2;
+            (best_threads + warp_size - 1) / warp_size * warp_size;
+          for (unsigned int batch = first_batch + 1;
                batch * n_threads_per_cell <= max_threads_per_batch;
                ++batch)
             {
