@@ -3,7 +3,8 @@
 // of kernels/portable_local_elasticity_operator.h: FE_SimplexP(degree) on a
 // cube of straight tetrahedra, element-local vectors (no gather/scatter),
 // u the interpolation of a smooth displacement. One rank. Number type
-// ELASTICITY_RESIDUAL_TET_NUMBER (default double; program_float: float).
+// ELASTICITY_RESIDUAL_TET_NUMBER (default double; program_float: float;
+// program_mixed: double, the linearization data stored in float).
 //
 //   ./program degree [n_elements (default 2^20)] [n_repetitions (default 10)]
 //             [material linear|svk|svk0|ogden|ogden0|ogden2|ogden3|ogden4|ogden5

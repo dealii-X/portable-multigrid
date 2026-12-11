@@ -397,10 +397,15 @@ run(const std::string &material_name, const std::size_t target_elements, const i
       // the residual storing the data; level 0: the residual
       const auto   s = time([&]() { op.evaluate_residual_and_linearize(result, u); });
       const double stored_bytes =
-        static_cast<double>(Operator::n_linearization_components) * sizeof(Number) * nq * nelmt;
+        static_cast<double>(Operator::n_linearization_components) *
+        sizeof(typename Operator::StoredData::ViewType::value_type) * nq * nelmt;
       std::cout << "  store: " << Operator::n_linearization_components << " numbers per point, "
                 << std::setprecision(4) << stored_bytes / n_mesh_dofs << " bytes per mesh DoF, "
-                << 1e-9 * stored_bytes << " GB" << std::endl;
+                << 1e-9 * stored_bytes << " GB"
+#ifdef PORTABLE_ELASTICITY_LINEARIZATION_SINGLE_PRECISION
+                << ", single precision"
+#endif
+                << std::endl;
       print("store", s, o.first, "operator");
 
       // the operator linearized at u, in the direction u
