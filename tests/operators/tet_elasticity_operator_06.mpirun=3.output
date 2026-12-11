@@ -1,0 +1,19 @@
+
+DEAL::svk, degree = 1, cells = 135, dofs = 192, stored 9 floats per point, shared yes
+DEAL::double operator, float data: OK
+DEAL::float operator, shared data: OK
+DEAL::svk, degree = 2, cells = 135, dofs = 948, stored 9 floats per point, shared yes
+DEAL::double operator, float data: OK
+DEAL::float operator, shared data: OK
+DEAL::svk, degree = 3, cells = 135, dofs = 2676, stored 9 floats per point, shared yes
+DEAL::double operator, float data: OK
+DEAL::float operator, shared data: OK
+DEAL::ogden folded, degree = 1, cells = 135, dofs = 192, stored 27 floats per point, shared yes
+DEAL::double operator, float data: OK
+DEAL::float operator, shared data: OK
+DEAL::ogden folded, degree = 2, cells = 135, dofs = 948, stored 27 floats per point, shared yes
+DEAL::double operator, float data: OK
+DEAL::float operator, shared data: OK
+DEAL::ogden folded, degree = 3, cells = 135, dofs = 2676, stored 27 floats per point, shared yes
+DEAL::double operator, float data: OK
+DEAL::float operator, shared data: OK
