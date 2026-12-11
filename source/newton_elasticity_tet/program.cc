@@ -18,8 +18,13 @@
 // prescribed DoFs only); Newton then stops relative to |R_0| of the step. On
 // this box the homogeneous deformation is the solution unless g != 0.
 //
+// --mesh=file.msh replaces the beam by a tetrahedral Gmsh mesh, refined
+// n_subdivisions times; boundary ids by position on its bounding box: 0/1 at
+// x_min/x_max, 2/3 y, 4/5 z, 6 elsewhere. Symmetry conditions as with
+// --stretch, the faces at the upper bounds prescribed only with --stretch.
+//
 // The materials, the stopping criteria and the options of the solver: see
-// source/newton_elasticity; not here: --mesh, the output, --macroscopic and
+// source/newton_elasticity; not here: the output, --macroscopic and
 // --stretch-field (the stretch field is set up on the host). --pmg is the polynomial multigrid of
 // tangent_pmg_tet.h with the degrees p, p - 1, ..., 1.
 
@@ -39,6 +44,7 @@
 #include <deal.II/fe/mapping_fe.h>
 
 #include <deal.II/grid/grid_generator.h>
+#include <deal.II/grid/grid_in.h>
 #include <deal.II/grid/grid_tools.h>
 #include <deal.II/grid/tria.h>
 #include <deal.II/grid/tria_description.h>
@@ -57,6 +63,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -118,6 +125,7 @@ struct Options
   Tensor<1, dim> stretch;
   bool           predictor = true;
   std::string    material  = "svk";
+  std::string    mesh_file;
   std::string    ogden_parameters;
   bool           pmg                  = false;
   bool           flexible_cg          = true;
@@ -172,8 +180,10 @@ run(const Options &options, const Material &material, const std::string &materia
   const unsigned int    cg_monitor     = options.cg_monitor;
   const Tensor<1, dim> &stretch        = options.stretch;
 
-  // with --stretch: symmetry, the faces at the upper bounds are prescribed
+  // with --stretch: symmetry, the faces at the upper bounds are prescribed;
+  // with --mesh: symmetry
   const bool has_stretch = stretch.norm() != 0.;
+  const bool symmetry    = has_stretch || !options.mesh_file.empty();
 
   const MPI_Comm     comm = MPI_COMM_WORLD;
   ConditionalOStream pcout(std::cout, Utilities::MPI::this_mpi_process(comm) == 0);
@@ -185,18 +195,48 @@ run(const Options &options, const Material &material, const std::string &materia
   // the parts of the setup, one after the other
   std::optional<SolverTimings::Scope> setup_timing(std::in_place, "setup"), setup_part;
 
-  // 5 tetrahedra per cell of the grid; boundary ids 0/1 at x_min/x_max, 2/3
-  // y, 4/5 z
-  setup_part.emplace("setup: distributed triangulation");
-  const BoundingBox<dim> box({Point<dim>(), Point<dim>(4., 1., 1.)});
-  Triangulation<dim>     serial;
-  GridGenerator::subdivided_hyper_rectangle_with_simplices(serial,
-                                                           {4 * n_subdivisions,
-                                                            n_subdivisions,
-                                                            n_subdivisions},
-                                                           box.get_boundary_points().first,
-                                                           box.get_boundary_points().second,
-                                                           /*colorize*/ true);
+  // beam: 5 tetrahedra per cell of the grid; boundary ids 0/1 at x_min/x_max,
+  // 2/3 y, 4/5 z (mesh file: 6 elsewhere)
+  BoundingBox<dim>   box({Point<dim>(), Point<dim>(4., 1., 1.)});
+  Triangulation<dim> serial;
+  if (options.mesh_file.empty())
+    {
+      setup_part.emplace("setup: distributed triangulation");
+      GridGenerator::subdivided_hyper_rectangle_with_simplices(serial,
+                                                               {4 * n_subdivisions,
+                                                                n_subdivisions,
+                                                                n_subdivisions},
+                                                               box.get_boundary_points().first,
+                                                               box.get_boundary_points().second,
+                                                               /*colorize*/ true);
+    }
+  else
+    {
+      setup_part.emplace("setup: mesh file");
+      GridIn<dim>   grid_in(serial);
+      std::ifstream in(options.mesh_file);
+      AssertThrow(in, ExcMessage("cannot open " + options.mesh_file));
+      grid_in.read_msh(in);
+      serial.refine_global(n_subdivisions);
+
+      box              = GridTools::compute_bounding_box(serial);
+      const double tol = 1e-8 * box.side_length(0);
+      for (const auto &cell : serial.active_cell_iterators())
+        for (const auto &face : cell->face_iterators())
+          if (face->at_boundary())
+            {
+              face->set_boundary_id(6);
+              const Point<dim> c = face->center();
+              for (unsigned int d = 0; d < dim; ++d)
+                {
+                  if (std::abs(c[d] - box.lower_bound(d)) < tol)
+                    face->set_boundary_id(2 * d);
+                  else if (std::abs(c[d] - box.upper_bound(d)) < tol)
+                    face->set_boundary_id(2 * d + 1);
+                }
+            }
+      setup_part.emplace("setup: distributed triangulation");
+    }
 
   // slabs in x with the same number of cells per rank
   {
@@ -224,9 +264,10 @@ run(const Options &options, const Material &material, const std::string &materia
   const IndexSet locally_owned_dofs    = dof_handler.locally_owned_dofs();
   const IndexSet locally_relevant_dofs = DoFTools::extract_locally_relevant_dofs(dof_handler);
 
-  // clamped at x = 0; with --stretch symmetry, u_d = 0 on the face at the
-  // lower bound in direction d, and u_d prescribed on the face at the upper
-  // bound, by the driver. The same for every multigrid level.
+  // clamped at x = 0; with --stretch or --mesh symmetry, u_d = 0 on the face
+  // at the lower bound in direction d, and with --stretch u_d prescribed on
+  // the face at the upper bound, by the driver. The same for every multigrid
+  // level.
   const auto level_setup = [&](const DoFHandler<dim>     &level_dof_handler,
                                AffineConstraints<Number> &level_constraints,
                                IndexSet                  &prescribed)
@@ -234,7 +275,7 @@ run(const Options &options, const Material &material, const std::string &materia
     level_constraints.reinit(level_dof_handler.locally_owned_dofs(),
                              DoFTools::extract_locally_relevant_dofs(level_dof_handler));
     prescribed = IndexSet(level_dof_handler.n_dofs());
-    if (!has_stretch)
+    if (!symmetry)
       VectorTools::interpolate_boundary_values(mapping,
                                                level_dof_handler,
                                                0,
@@ -251,6 +292,8 @@ run(const Options &options, const Material &material, const std::string &materia
                                                    Functions::ZeroFunction<dim, Number>(dim),
                                                    level_constraints,
                                                    mask);
+          if (!has_stretch)
+            continue;
           std::map<types::global_dof_index, Number> values;
           VectorTools::interpolate_boundary_values(mapping,
                                                    level_dof_handler,
@@ -425,10 +468,11 @@ run(const Options &options, const Material &material, const std::string &materia
     }
   const double force_norm = force.l2_norm();
 
-  pcout << "Newton: " << material_description << " tetrahedra, degree=" << degree
-        << " cells=" << tria.n_global_active_cells() << " dofs=" << dof_handler.n_dofs()
-        << " ranks=" << Utilities::MPI::n_mpi_processes(comm) << " g=" << g
-        << " stretch=" << stretch << (options.predictor ? "" : " (no predictor)")
+  pcout << "Newton: " << material_description
+        << " tetrahedra, mesh=" << (options.mesh_file.empty() ? "beam" : options.mesh_file)
+        << " degree=" << degree << " cells=" << tria.n_global_active_cells()
+        << " dofs=" << dof_handler.n_dofs() << " ranks=" << Utilities::MPI::n_mpi_processes(comm)
+        << " g=" << g << " stretch=" << stretch << (options.predictor ? "" : " (no predictor)")
         << " load_steps=" << n_load_steps << " first_step=" << options.first_step
         << (options.extrapolate ? " (extrapolated guess)" : "") << " cg_tolerance=" << cg_tolerance
         << " cg_absolute=" << options.cg_absolute << " newton=" << options.newton_relative
@@ -832,6 +876,8 @@ main(int argc, char *argv[])
           for (unsigned int i = 0; i < dim; ++i)
             options.stretch[i] = d[d.size() == 1 ? 0 : i];
         }
+      else if (a.rfind("--mesh=", 0) == 0)
+        options.mesh_file = a.substr(7);
       else if (a == "--no-predictor")
         options.predictor = false;
       else if (a.rfind("--cg-monitor=", 0) == 0)
@@ -917,7 +963,7 @@ main(int argc, char *argv[])
         << "usage: " << argv[0] << " [degree in [1, 3] (default 2)] [n_subdivisions (default 4)]"
         << " [n_load_steps (default 4)] [g (default 3e-3)]"
         << " [cg_tolerance (default 1e-10)]"
-        << " [--stretch=d or dx,dy,dz] [--no-predictor]"
+        << " [--stretch=d or dx,dy,dz] [--mesh=file.msh] [--no-predictor]"
         << " [--cg-monitor=N] [--material=svk|ogden]"
         << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg] [--tangent=float]"
         << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
