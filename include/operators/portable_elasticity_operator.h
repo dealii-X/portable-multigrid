@@ -170,7 +170,7 @@ namespace Portable
     using VectorType = LinearAlgebra::distributed::Vector<number, MemorySpace::Default>;
 
     // cells_per_batch: the batch of vmult_batched(), vmult_fused() and the
-    // benchmark and BK3 kernels; 0 = the benchmark's rule for all of them
+    // benchmark and BK3 kernels; 0 = batched::default_batch_size() for all
     ElasticityOperator(const DoFHandler<dim>           &dof_handler,
                        const AffineConstraints<number> &constraints,
                        const Material                  &material,
@@ -476,8 +476,10 @@ namespace Portable
     const Material                  &material,
     const bool                       overlap_communication_computation,
     const unsigned int               cells_per_batch)
-    : requested_batch_size(cells_per_batch > 0 ? cells_per_batch :
-                                                 BenchmarkKernel::default_elements_per_batch())
+    : requested_batch_size(cells_per_batch > 0 ?
+                             cells_per_batch :
+                             Copy::Portable::internal::batched::default_batch_size(
+                               Utilities::pow(n_q_points_1d, dim - 1)))
     , material(material)
   {
     AssertDimension(dof_handler.get_fe().n_components(), dim);

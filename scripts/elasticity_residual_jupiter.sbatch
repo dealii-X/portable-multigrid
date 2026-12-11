@@ -22,7 +22,7 @@
 #   RUN_TIMEOUT=1800   seconds per program run (an OOM can hang the ranks)
 #   REPS=20            repetitions per variant
 #   BATCHES="0"        cells per batch for all but vmult_dealii, one program
-#                      run each; 0 = the benchmark's rule
+#                      run each; 0 = the default rule
 #   MATERIAL=svk       or ogden, or linear for comparison, if the build has it
 #   BUILD=$HOME/codes/dealiiX-svk-residual/build-elasticity-residual
 # A run whose srun fails with a SLURM communication error ("Unable to confirm

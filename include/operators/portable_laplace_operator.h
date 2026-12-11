@@ -140,14 +140,13 @@ namespace Portable
                     bool                             overlap_communication_computation);
 
     // cells per batch of the batched variants (BK3, Custom and copied batched
-    // FEEvaluation): 10 kB of shared values, (1 + dim) n_q^dim per cell as in
-    // BK3, 1 to 32 cells; the rule of the elasticity benchmark kernel
+    // FEEvaluation): best warp filling, one thread per line of points, at
+    // least 64 threads per batch
     static unsigned int
     default_cells_per_batch()
     {
-      const unsigned int raw = 10000u / ((1u + dim) * Utilities::pow(fe_degree + 1, dim) *
-                                         static_cast<unsigned int>(sizeof(number)));
-      return std::clamp(raw, 1u, 32u);
+      return ::Copy::Portable::internal::batched::default_batch_size(
+        Utilities::pow(fe_degree + 1, dim - 1), 64);
     }
 
     // 0: default_cells_per_batch()
