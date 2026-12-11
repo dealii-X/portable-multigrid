@@ -65,8 +65,11 @@ struct TetTangentLevels
 
 
 
-template <typename Number, typename Material>
-using TetTangentPMG = TangentPMG<3, Number, Material, TetTangentLevels<Number, Material>>;
+// AMGMaterial: the material of the AMG assembly, double also with levels in
+// float
+template <typename Number, typename Material, typename AMGMaterial = Material>
+using TetTangentPMG =
+  TangentPMG<3, Number, Material, TetTangentLevels<Number, Material>, AMGMaterial>;
 
 DEAL_II_NAMESPACE_CLOSE
 

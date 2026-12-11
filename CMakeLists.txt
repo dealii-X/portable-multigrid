@@ -177,6 +177,13 @@ if(TARGET source.newton_elasticity)
   newton_elasticity_pmg_number(source.newton_elasticity)
 endif()
 
+if(TARGET source.newton_elasticity_tet)
+  include(${CMAKE_SOURCE_DIR}/source/newton_elasticity/amg_number.cmake)
+  newton_elasticity_amg_number(source.newton_elasticity_tet)
+  include(${CMAKE_SOURCE_DIR}/source/newton_elasticity/pmg_number.cmake)
+  newton_elasticity_pmg_number(source.newton_elasticity_tet)
+endif()
+
 add_subdirectory(tests)
 if(PORTABLE_MULTIGRID_PERFORMANCE_TESTS)
   add_subdirectory(performance_tests)
