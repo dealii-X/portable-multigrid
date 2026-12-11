@@ -85,10 +85,10 @@ p=1, element, mixed from job 5174786 (commit 92d5140,
 ```text
                     tets     op    st    lin
 svk     double    128.4M   2.06  0.97  1.29
-svk     mixed     128.4M   2.09  1.36  1.43
+svk     mixed     128.4M      =  1.36  1.43
 svk     float     255.3M   3.27  1.42  2.17
 ogden5  double     32.2M   0.43  0.26  0.65
-ogden5  mixed      64.1M   0.43  0.27  0.94
+ogden5  mixed      64.1M      =  0.27  0.94
 ogden5  float      64.1M   1.23  0.77  1.01
 ```
 
@@ -98,7 +98,7 @@ ogden5  float      64.1M   1.23  0.77  1.01
   float's 1.01; svk 1.29 -> 1.43, compute still in double.
 - st writes it once: svk 0.97 -> 1.36; ogden5 unchanged, the eigensolver
   still runs in double.
-- op stores nothing: unchanged.
+- op stores nothing: the same kernel as double ("=").
 
 ## Hex reference
 
