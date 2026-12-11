@@ -63,3 +63,36 @@ p  material  layout     tets    DoFs      op    st    lin
 p=1 ran only the element layout. linear stops at the same size in both
 precisions: host memory at p=1, the 2^30 local-DoF limit at p=2, 3. svk and
 ogden5 stop at GPU memory for the stored linearization.
+
+## Hex reference
+
+`performance_tests/elasticity_residual` on Alex, jobs 5155331 (p=2 double),
+5155332 (p=2 float), 5155333 (p=4 double), 5155334 (p=4 float), outputs in
+`../../elasticity_residual/results/`. Largest size that fit, GDoF/s from the median time (tet: min time; under 1% apart);
+op = `vmult_batched`, st = `residual_linearize`, lin = `linearized`
+(linear: only op). Hex runs exist only for p=2 and p=4.
+
+Not the same setup as the tet tables:
+- A100 **40 GB** (1.55 TB/s) instead of 80 GB (2.0 TB/s); hex sizes are smaller
+  (51-203M DoFs), but throughput is flat above about 25M DoFs.
+- 3^3 (p=2) / 5^3 (p=4) Gauss points per cell instead of 14 / 35 per tet.
+
+```text
+DOUBLE
+p  material     cells    DoFs      op    st    lin
+2  linear       4.19M  101.6M   4.87     -     -
+2  svk          4.19M  101.6M   4.72  3.84  4.00
+2  ogden5       2.10M   50.9M   2.07  1.17  2.71
+4  linear       1.05M  202.9M   6.58     -     -
+4  svk          1.05M  202.9M   6.50  5.14  5.53
+4  ogden5       0.52M  101.6M   2.99  1.92  4.19
+
+FLOAT
+p  material     cells    DoFs      op    st    lin
+2  linear       8.39M  202.9M   8.68     -     -
+2  svk          8.39M  202.9M   8.55  6.77  6.90
+2  ogden5       4.19M  101.6M   4.87  2.94  4.80
+4  linear       1.05M  202.9M  11.49     -     -
+4  svk          1.05M  202.9M  11.26  9.38  9.98
+4  ogden5       1.05M  202.9M   6.54  4.09  7.14
+```

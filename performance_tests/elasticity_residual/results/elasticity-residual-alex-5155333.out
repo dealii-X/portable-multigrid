@@ -1,0 +1,1610 @@
+### Starting TaskPrologue of job 5155333 on a0904 at Tue Dec  8 12:55:31 PM CET 2026
+Running on cores 32-47 with governor schedutil
+Tue Dec  8 12:55:31 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 620.70.06              KMD Version: 620.70.06     CUDA UMD Version: 13.5     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-40GB          On  |   00000000:D1:00.0 Off |                    0 |
+| N/A   32C    P0             56W /  400W |       0MiB /  40960MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+### Finished TaskPrologue
+
+Loading openmpi/5.0.8-gcc11.5.0-cuda13.2
+  Loading requirement: prrte/4.0.0-cuda13.2.0
+	libdeal_II.so.9.9.0-pre => /home/hpc/k108eb/k108eb18/sw/dealii/dealii-trilinos-a100/lib/libdeal_II.so.9.9.0-pre (0x000015356c974000)
+	libkokkoscore.so.5.2 => /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2 (0x000015354736f000)
+name, memory.total [MiB], clocks.max.sm [MHz]
+NVIDIA A100-SXM4-40GB, 40960 MiB, 1410 MHz
+
+=============== linear, degree 4, target 1e6 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.46 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  vmult_dealii             batch  1 median    0.5478 ms, min    0.5383 ms,   1.504 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     0.245 ms, min    0.2423 ms,   3.363 GDoF/s (median), rel. difference 4.51e-16, non-finite 0
+  vmult_fused              batch  1 median    0.2333 ms, min     0.231 ms,   3.532 GDoF/s (median), rel. difference 4.51e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.2036 ms, min    0.2021 ms,   4.047 GDoF/s (median), rel. difference 4.59e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.2564 ms, min    0.2522 ms,   3.213 GDoF/s (median), rel. difference 4.59e-16, non-finite 0
+
+peak GPU memory during the run: 499 MiB (of 40960)
+
+=============== linear, degree 4, target 2000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 2.79 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  vmult_dealii             batch  1 median    0.9698 ms, min    0.9649 ms,   1.686 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4001 ms, min    0.3954 ms,   4.086 GDoF/s (median), rel. difference 4.49e-16, non-finite 0
+  vmult_fused              batch  1 median    0.3837 ms, min    0.3818 ms,   4.261 GDoF/s (median), rel. difference 4.49e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.3369 ms, min    0.3344 ms,   4.853 GDoF/s (median), rel. difference 4.57e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.4274 ms, min    0.4236 ms,   3.826 GDoF/s (median), rel. difference 4.58e-16, non-finite 0
+
+peak GPU memory during the run: 531 MiB (of 40960)
+
+=============== linear, degree 4, target 4000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 5.51 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  vmult_dealii             batch  1 median      1.81 ms, min     1.799 ms,   1.793 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.6796 ms, min    0.6777 ms,   4.775 GDoF/s (median), rel. difference 4.46e-16, non-finite 0
+  vmult_fused              batch  1 median    0.6601 ms, min    0.6583 ms,   4.916 GDoF/s (median), rel. difference 4.46e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.5587 ms, min    0.5571 ms,   5.808 GDoF/s (median), rel. difference 4.54e-16, non-finite 0
+  vmult_bk3                batch  1 median     0.675 ms, min    0.6722 ms,   4.807 GDoF/s (median), rel. difference 4.55e-16, non-finite 0
+
+peak GPU memory during the run: 633 MiB (of 40960)
+
+=============== linear, degree 4, target 8000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 10.5 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  vmult_dealii             batch  1 median      3.48 ms, min      3.47 ms,   1.851 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.271 ms, min     1.268 ms,   5.066 GDoF/s (median), rel. difference 4.53e-16, non-finite 0
+  vmult_fused              batch  1 median     1.236 ms, min     1.233 ms,   5.211 GDoF/s (median), rel. difference 4.53e-16, non-finite 0
+  vmult_benchmark          batch  1 median     1.134 ms, min     1.132 ms,   5.681 GDoF/s (median), rel. difference 4.60e-16, non-finite 0
+  vmult_bk3                batch  1 median     1.366 ms, min     1.151 ms,   4.714 GDoF/s (median), rel. difference 4.61e-16, non-finite 0
+
+peak GPU memory during the run: 1377 MiB (of 40960)
+
+=============== linear, degree 4, target 16000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 20.8 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  vmult_dealii             batch  1 median     6.842 ms, min     5.843 ms,   1.875 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.017 ms, min     2.014 ms,   6.361 GDoF/s (median), rel. difference 4.49e-16, non-finite 0
+  vmult_fused              batch  1 median     1.986 ms, min      1.98 ms,   6.461 GDoF/s (median), rel. difference 4.49e-16, non-finite 0
+  vmult_benchmark          batch  1 median     1.831 ms, min     1.825 ms,   7.005 GDoF/s (median), rel. difference 4.56e-16, non-finite 0
+  vmult_bk3                batch  1 median     2.215 ms, min     2.211 ms,   5.793 GDoF/s (median), rel. difference 4.57e-16, non-finite 0
+
+peak GPU memory during the run: 2243 MiB (of 40960)
+
+=============== linear, degree 4, target 32000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 41.8 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  vmult_dealii             batch  1 median     11.68 ms, min     11.57 ms,   2.188 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     3.929 ms, min     3.927 ms,   6.506 GDoF/s (median), rel. difference 4.46e-16, non-finite 0
+  vmult_fused              batch  1 median     3.871 ms, min     3.869 ms,   6.603 GDoF/s (median), rel. difference 4.46e-16, non-finite 0
+  vmult_benchmark          batch  1 median     3.607 ms, min     3.603 ms,   7.087 GDoF/s (median), rel. difference 4.53e-16, non-finite 0
+  vmult_bk3                batch  1 median     4.336 ms, min     4.331 ms,   5.894 GDoF/s (median), rel. difference 4.54e-16, non-finite 0
+
+peak GPU memory during the run: 3979 MiB (of 40960)
+
+=============== linear, degree 4, target 64000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 87 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  vmult_dealii             batch  1 median     22.99 ms, min     22.93 ms,   2.215 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     7.781 ms, min     7.772 ms,   6.545 GDoF/s (median), rel. difference 4.52e-16, non-finite 0
+  vmult_fused              batch  1 median     7.654 ms, min      7.65 ms,   6.653 GDoF/s (median), rel. difference 4.52e-16, non-finite 0
+  vmult_benchmark          batch  1 median     7.133 ms, min      7.13 ms,   7.139 GDoF/s (median), rel. difference 4.59e-16, non-finite 0
+  vmult_bk3                batch  1 median     8.563 ms, min     8.555 ms,   5.947 GDoF/s (median), rel. difference 4.60e-16, non-finite 0
+
+peak GPU memory during the run: 7443 MiB (of 40960)
+
+=============== linear, degree 4, target 128000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 173 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  vmult_dealii             batch  1 median     47.03 ms, min     46.93 ms,   2.161 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     15.43 ms, min     15.43 ms,   6.586 GDoF/s (median), rel. difference 4.47e-16, non-finite 0
+  vmult_fused              batch  1 median     15.21 ms, min      15.2 ms,   6.685 GDoF/s (median), rel. difference 4.47e-16, non-finite 0
+  vmult_benchmark          batch  1 median     14.19 ms, min     14.18 ms,   7.163 GDoF/s (median), rel. difference 4.55e-16, non-finite 0
+  vmult_bk3                batch  1 median     17.01 ms, min     16.98 ms,   5.975 GDoF/s (median), rel. difference 4.56e-16, non-finite 0
+
+peak GPU memory during the run: 14361 MiB (of 40960)
+
+=============== linear, degree 4, target 256000000.0 DoFs
+linear degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 331 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+  vmult_dealii             batch  1 median     93.89 ms, min     93.75 ms,   2.161 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     30.83 ms, min     30.83 ms,    6.58 GDoF/s (median), rel. difference 4.43e-16, non-finite 0
+  vmult_fused              batch  1 median     30.35 ms, min     30.34 ms,   6.686 GDoF/s (median), rel. difference 4.43e-16, non-finite 0
+  vmult_benchmark          batch  1 median     28.29 ms, min     28.28 ms,   7.172 GDoF/s (median), rel. difference 4.50e-16, non-finite 0
+  vmult_bk3                batch  1 median     33.87 ms, min     33.84 ms,   5.991 GDoF/s (median), rel. difference 4.51e-16, non-finite 0
+
+peak GPU memory during the run: 28201 MiB (of 40960)
+
+=============== svk, degree 4, target 1e6 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.36 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.0352 GiB (45.8 bytes/dof)
+  vmult_dealii             batch  1 median    0.5372 ms, min    0.5329 ms,   1.534 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.2413 ms, min    0.2345 ms,   3.415 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median    0.2319 ms, min    0.2272 ms,   3.553 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.2124 ms, min    0.2104 ms,   3.879 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.2587 ms, min    0.2541 ms,   3.184 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median    0.2906 ms, min    0.2884 ms,   2.835 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median    0.2707 ms, min    0.2693 ms,   3.044 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median    0.2725 ms, min    0.2701 ms,   3.023 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.2633 ms, min    0.2594 ms,   3.129 GDoF/s (median), rel. difference 1.16e-17, non-finite 0
+  diagonal                 batch  1 median    0.9064 ms, min    0.8998 ms,   0.909 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 496 MiB (of 40960)
+
+=============== svk, degree 4, target 2000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 2.67 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.0703 GiB (46.2 bytes/dof)
+  vmult_dealii             batch  1 median    0.9611 ms, min    0.9559 ms,   1.701 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4013 ms, min    0.3998 ms,   4.074 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median    0.3929 ms, min    0.3899 ms,   4.162 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.3609 ms, min    0.3591 ms,    4.53 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.4373 ms, min    0.4344 ms,   3.739 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median    0.4884 ms, min    0.4861 ms,   3.348 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median     0.418 ms, min    0.4116 ms,   3.911 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median    0.4173 ms, min    0.4151 ms,   3.919 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.4051 ms, min    0.4031 ms,   4.036 GDoF/s (median), rel. difference 1.15e-17, non-finite 0
+  diagonal                 batch  1 median     1.451 ms, min     1.446 ms,   1.127 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 801 MiB (of 40960)
+
+=============== svk, degree 4, target 4000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 5.29 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.139 GiB (45.9 bytes/dof)
+  vmult_dealii             batch  1 median     1.788 ms, min     1.781 ms,   1.815 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.6889 ms, min    0.6864 ms,    4.71 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_fused              batch  1 median    0.6784 ms, min     0.675 ms,   4.784 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.6119 ms, min    0.6077 ms,   5.303 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.7051 ms, min    0.7008 ms,   4.602 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median    0.7857 ms, min    0.7836 ms,    4.13 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  residual_linearize_fused batch  1 median    0.7271 ms, min    0.7256 ms,   4.463 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  linearized               batch  1 median    0.7401 ms, min    0.7387 ms,   4.385 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.7253 ms, min    0.7228 ms,   4.474 GDoF/s (median), rel. difference 1.08e-17, non-finite 0
+  diagonal                 batch  1 median     2.827 ms, min     2.813 ms,   1.148 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 945 MiB (of 40960)
+
+=============== svk, degree 4, target 8000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 10.5 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.275 GiB (45.9 bytes/dof)
+  vmult_dealii             batch  1 median     3.453 ms, min     3.443 ms,   1.865 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.291 ms, min     1.288 ms,   4.989 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_fused              batch  1 median     1.268 ms, min     1.266 ms,   5.078 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_benchmark          batch  1 median     1.235 ms, min     1.043 ms,   5.214 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median     1.196 ms, min     1.192 ms,   5.383 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     1.334 ms, min     1.332 ms,   4.829 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  residual_linearize_fused batch  1 median     1.239 ms, min     1.235 ms,     5.2 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  linearized               batch  1 median     1.254 ms, min      1.25 ms,   5.137 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.228 ms, min     1.226 ms,   5.243 GDoF/s (median), rel. difference 1.05e-17, non-finite 0
+  diagonal                 batch  1 median     4.755 ms, min     4.736 ms,   1.354 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1659 MiB (of 40960)
+
+=============== svk, degree 4, target 16000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 21.8 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.551 GiB (46.1 bytes/dof)
+  vmult_dealii             batch  1 median     6.779 ms, min     6.769 ms,   1.893 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.044 ms, min     2.041 ms,   6.276 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median     2.037 ms, min     2.033 ms,     6.3 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median     2.026 ms, min     2.021 ms,   6.334 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median     2.307 ms, min     2.304 ms,    5.56 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median     2.568 ms, min     2.564 ms,   4.995 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median     2.382 ms, min     2.365 ms,   5.386 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median     2.389 ms, min     2.387 ms,    5.37 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     2.344 ms, min      2.34 ms,   5.474 GDoF/s (median), rel. difference 1.02e-17, non-finite 0
+  diagonal                 batch  1 median     9.256 ms, min     9.244 ms,   1.386 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 2807 MiB (of 40960)
+
+=============== svk, degree 4, target 32000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 43.7 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 1.1 GiB (46.2 bytes/dof)
+  vmult_dealii             batch  1 median     12.77 ms, min     11.47 ms,   2.002 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     3.989 ms, min     3.985 ms,   6.409 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median     3.965 ms, min     3.963 ms,   6.446 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median     3.976 ms, min     3.971 ms,   6.429 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median      4.53 ms, min     4.526 ms,   5.642 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     5.028 ms, min     5.025 ms,   5.084 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median     4.663 ms, min     4.659 ms,   5.482 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median     4.678 ms, min     4.675 ms,   5.464 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     4.594 ms, min     4.592 ms,   5.563 GDoF/s (median), rel. difference 1.00e-17, non-finite 0
+  diagonal                 batch  1 median     18.45 ms, min     18.43 ms,   1.385 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 5105 MiB (of 40960)
+
+=============== svk, degree 4, target 64000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 87 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 2.2 GiB (46.4 bytes/dof)
+  vmult_dealii             batch  1 median     22.79 ms, min     22.71 ms,   2.235 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     7.872 ms, min     7.867 ms,   6.469 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_fused              batch  1 median     7.841 ms, min     7.839 ms,   6.494 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_benchmark          batch  1 median     7.871 ms, min     7.865 ms,    6.47 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median     8.963 ms, min     8.949 ms,   5.682 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     9.955 ms, min     9.952 ms,   5.115 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  residual_linearize_fused batch  1 median     9.226 ms, min     9.221 ms,    5.52 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  linearized               batch  1 median     9.242 ms, min     9.239 ms,    5.51 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median      9.08 ms, min     9.078 ms,   5.608 GDoF/s (median), rel. difference 9.94e-18, non-finite 0
+  diagonal                 batch  1 median     36.47 ms, min     36.42 ms,   1.396 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 9695 MiB (of 40960)
+
+=============== svk, degree 4, target 128000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 173 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 4.4 GiB (46.4 bytes/dof)
+  vmult_dealii             batch  1 median      46.6 ms, min     46.51 ms,   2.182 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     15.64 ms, min     15.63 ms,   6.501 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median     15.59 ms, min     15.59 ms,   6.519 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median     15.67 ms, min     15.66 ms,   6.487 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median     17.84 ms, min     17.82 ms,   5.698 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     19.79 ms, min     19.79 ms,   5.136 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median     18.31 ms, min     18.31 ms,   5.551 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median     18.35 ms, min     18.34 ms,   5.541 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     18.03 ms, min     18.02 ms,   5.638 GDoF/s (median), rel. difference 9.86e-18, non-finite 0
+  diagonal                 batch  1 median     72.71 ms, min     72.65 ms,   1.398 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 18863 MiB (of 40960)
+
+=============== svk, degree 4, target 256000000.0 DoFs
+svk degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 338 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 8.79 GiB (46.5 bytes/dof)
+  vmult_dealii             batch  1 median     93.02 ms, min     92.85 ms,   2.181 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median      31.2 ms, min     31.19 ms,   6.504 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  vmult_fused              batch  1 median     31.09 ms, min     31.08 ms,   6.526 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  vmult_benchmark          batch  1 median     31.25 ms, min     31.24 ms,   6.492 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median     35.57 ms, min     35.54 ms,   5.705 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median      39.5 ms, min     39.49 ms,   5.137 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  residual_linearize_fused batch  1 median     36.57 ms, min     36.56 ms,   5.548 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  linearized               batch  1 median     36.73 ms, min     36.72 ms,   5.525 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median      36.1 ms, min     36.09 ms,   5.621 GDoF/s (median), rel. difference 9.71e-18, non-finite 0
+  diagonal                 batch  1 median       146 ms, min     145.9 ms,    1.39 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 37203 MiB (of 40960)
+
+=============== svk0, degree 4, target 1e6 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.42 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median    0.5374 ms, min    0.5333 ms,   1.533 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.2402 ms, min    0.2383 ms,    3.43 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median     0.234 ms, min    0.2314 ms,   3.521 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median     0.213 ms, min    0.2115 ms,   3.869 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.2601 ms, min    0.2564 ms,   3.167 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median    0.2402 ms, min    0.2364 ms,    3.43 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median    0.2343 ms, min    0.2284 ms,   3.517 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median    0.4951 ms, min    0.4934 ms,   1.664 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.4402 ms, min    0.4377 ms,   1.872 GDoF/s (median), rel. difference 1.05e-17, non-finite 0
+  diagonal                 batch  1 median    0.9601 ms, min    0.9484 ms,  0.8581 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 619 MiB (of 40960)
+
+=============== svk0, degree 4, target 2000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 2.66 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median    0.9613 ms, min    0.9547 ms,   1.701 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4022 ms, min       0.4 ms,   4.065 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median    0.3928 ms, min    0.3913 ms,   4.162 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.3617 ms, min    0.3597 ms,   4.521 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.4398 ms, min    0.4346 ms,   3.717 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median    0.4013 ms, min    0.3999 ms,   4.075 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median    0.3926 ms, min    0.3906 ms,   4.165 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median    0.9126 ms, min    0.9096 ms,   1.792 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.8054 ms, min    0.8003 ms,    2.03 GDoF/s (median), rel. difference 9.93e-18, non-finite 0
+  diagonal                 batch  1 median     1.721 ms, min     1.355 ms,  0.9499 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 729 MiB (of 40960)
+
+=============== svk0, degree 4, target 4000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 5.53 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     1.796 ms, min     1.789 ms,   1.807 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.6888 ms, min    0.6866 ms,   4.711 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_fused              batch  1 median     0.671 ms, min    0.6688 ms,   4.836 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_benchmark          batch  1 median    0.6478 ms, min    0.6445 ms,   5.009 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median    0.7496 ms, min    0.7462 ms,   4.329 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median    0.6818 ms, min    0.6788 ms,    4.76 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  residual_linearize_fused batch  1 median    0.6699 ms, min    0.6671 ms,   4.844 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  linearized               batch  1 median     1.716 ms, min     1.711 ms,   1.891 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.507 ms, min     1.503 ms,   2.154 GDoF/s (median), rel. difference 9.68e-18, non-finite 0
+  diagonal                 batch  1 median     2.546 ms, min     2.536 ms,   1.275 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 945 MiB (of 40960)
+
+=============== svk0, degree 4, target 8000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 10.9 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     3.448 ms, min      3.44 ms,   1.868 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.241 ms, min     1.239 ms,   5.188 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_fused              batch  1 median     1.223 ms, min      1.22 ms,   5.266 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_benchmark          batch  1 median     1.196 ms, min     1.193 ms,   5.383 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median     1.373 ms, min     1.369 ms,   4.689 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     1.241 ms, min     1.068 ms,   5.189 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  residual_linearize_fused batch  1 median     1.066 ms, min     1.063 ms,   6.044 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  linearized               batch  1 median     2.762 ms, min     2.751 ms,   2.331 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     2.407 ms, min     2.402 ms,   2.676 GDoF/s (median), rel. difference 9.63e-18, non-finite 0
+  diagonal                 batch  1 median      4.88 ms, min     4.872 ms,    1.32 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1377 MiB (of 40960)
+
+=============== svk0, degree 4, target 16000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 21 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     6.778 ms, min     6.768 ms,   1.893 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.449 ms, min     2.042 ms,   5.239 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median     2.036 ms, min      2.03 ms,   6.302 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median     2.024 ms, min     2.021 ms,   6.338 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median     2.308 ms, min     2.302 ms,   5.559 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median     2.037 ms, min     2.035 ms,   6.299 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median     2.031 ms, min     2.027 ms,   6.317 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median     5.431 ms, min     5.423 ms,   2.363 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     4.737 ms, min     4.731 ms,   2.709 GDoF/s (median), rel. difference 9.62e-18, non-finite 0
+  diagonal                 batch  1 median     9.584 ms, min     9.562 ms,   1.339 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 2243 MiB (of 40960)
+
+=============== svk0, degree 4, target 32000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 41.7 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     11.98 ms, min     11.46 ms,   2.133 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     3.977 ms, min     3.974 ms,   6.428 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median     3.966 ms, min     3.962 ms,   6.445 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median     3.974 ms, min      3.97 ms,   6.431 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median      4.53 ms, min     4.523 ms,   5.642 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     3.976 ms, min     3.974 ms,   6.428 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median     3.965 ms, min     3.962 ms,   6.447 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median     10.83 ms, min     10.81 ms,   2.361 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     9.427 ms, min     9.406 ms,   2.711 GDoF/s (median), rel. difference 9.49e-18, non-finite 0
+  diagonal                 batch  1 median     19.06 ms, min     19.03 ms,   1.341 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 3979 MiB (of 40960)
+
+=============== svk0, degree 4, target 64000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 87.1 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median      22.8 ms, min     22.76 ms,   2.233 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     7.879 ms, min     7.874 ms,   6.463 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_fused              batch  1 median     7.847 ms, min     7.844 ms,   6.489 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  vmult_benchmark          batch  1 median     7.871 ms, min     7.866 ms,    6.47 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median     8.967 ms, min     8.957 ms,   5.679 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     7.876 ms, min     7.872 ms,   6.466 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  residual_linearize_fused batch  1 median     7.848 ms, min     7.843 ms,   6.489 GDoF/s (median), rel. difference 3.95e-16, non-finite 0
+  linearized               batch  1 median     21.62 ms, min     21.59 ms,   2.355 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     18.83 ms, min     18.81 ms,   2.704 GDoF/s (median), rel. difference 9.37e-18, non-finite 0
+  diagonal                 batch  1 median     37.73 ms, min     37.68 ms,    1.35 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 7443 MiB (of 40960)
+
+=============== svk0, degree 4, target 128000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 174 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     46.62 ms, min     46.54 ms,   2.181 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     15.63 ms, min     15.62 ms,   6.504 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_fused              batch  1 median     15.58 ms, min     15.58 ms,   6.522 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  vmult_benchmark          batch  1 median     15.67 ms, min     15.66 ms,   6.486 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  vmult_bk3                batch  1 median     17.84 ms, min     17.82 ms,   5.699 GDoF/s (median), rel. difference 4.14e-16, non-finite 0
+  residual_linearize       batch  1 median     15.63 ms, min     15.62 ms,   6.505 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  residual_linearize_fused batch  1 median     15.58 ms, min     15.58 ms,   6.522 GDoF/s (median), rel. difference 3.96e-16, non-finite 0
+  linearized               batch  1 median      43.2 ms, min     43.16 ms,   2.353 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     37.68 ms, min     37.64 ms,   2.697 GDoF/s (median), rel. difference 9.28e-18, non-finite 0
+  diagonal                 batch  1 median     75.19 ms, min     75.13 ms,   1.352 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 14361 MiB (of 40960)
+
+=============== svk0, degree 4, target 256000000.0 DoFs
+svk0 degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 330 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     92.96 ms, min      92.8 ms,   2.183 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     31.19 ms, min     31.18 ms,   6.506 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  vmult_fused              batch  1 median     31.08 ms, min     31.07 ms,   6.529 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  vmult_benchmark          batch  1 median     31.26 ms, min     31.24 ms,   6.492 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  vmult_bk3                batch  1 median     35.57 ms, min     35.54 ms,   5.705 GDoF/s (median), rel. difference 4.15e-16, non-finite 0
+  residual_linearize       batch  1 median     31.18 ms, min     31.18 ms,   6.507 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  residual_linearize_fused batch  1 median     31.08 ms, min     31.07 ms,   6.529 GDoF/s (median), rel. difference 3.97e-16, non-finite 0
+  linearized               batch  1 median     86.38 ms, min     86.35 ms,   2.349 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     75.33 ms, min     75.28 ms,   2.693 GDoF/s (median), rel. difference 9.11e-18, non-finite 0
+  diagonal                 batch  1 median     150.8 ms, min     150.7 ms,   1.346 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 28201 MiB (of 40960)
+
+=============== ogden, degree 4, target 1e6 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.62 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.0352 GiB (45.8 bytes/dof)
+  vmult_dealii             batch  1 median    0.6016 ms, min    0.5979 ms,   1.369 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4179 ms, min    0.4112 ms,   1.971 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_fused              batch  1 median    0.4602 ms, min    0.4577 ms,    1.79 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.5145 ms, min      0.51 ms,   1.601 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.5768 ms, min    0.5719 ms,   1.428 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize       batch  1 median     0.444 ms, min     0.436 ms,   1.856 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.4922 ms, min     0.489 ms,   1.674 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  linearized               batch  1 median    0.6339 ms, min    0.6301 ms,     1.3 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.6692 ms, min    0.6638 ms,   1.231 GDoF/s (median), rel. difference 3.21e-17, non-finite 0
+  diagonal                 batch  1 median     1.343 ms, min     1.328 ms,  0.6134 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 619 MiB (of 40960)
+
+=============== ogden, degree 4, target 2000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 3.31 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.0703 GiB (46.2 bytes/dof)
+  vmult_dealii             batch  1 median     1.096 ms, min     1.092 ms,   1.492 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.7529 ms, min    0.7479 ms,   2.172 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_fused              batch  1 median    0.7851 ms, min    0.7827 ms,   2.083 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.9694 ms, min     0.937 ms,   1.687 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.9108 ms, min    0.9016 ms,   1.795 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize       batch  1 median    0.8152 ms, min    0.8048 ms,   2.006 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.8422 ms, min    0.8373 ms,   1.941 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  linearized               batch  1 median     1.115 ms, min     1.106 ms,   1.467 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.176 ms, min     1.169 ms,    1.39 GDoF/s (median), rel. difference 4.02e-17, non-finite 0
+  diagonal                 batch  1 median     2.059 ms, min     2.046 ms,  0.7942 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 729 MiB (of 40960)
+
+=============== ogden, degree 4, target 4000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 6.56 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.139 GiB (45.9 bytes/dof)
+  vmult_dealii             batch  1 median     2.103 ms, min      2.09 ms,   1.543 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.421 ms, min      1.41 ms,   2.283 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_fused              batch  1 median     1.466 ms, min     1.455 ms,   2.213 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_benchmark          batch  1 median     1.715 ms, min     1.698 ms,   1.892 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_bk3                batch  1 median     1.742 ms, min     1.733 ms,   1.863 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize       batch  1 median     1.534 ms, min     1.526 ms,   2.115 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize_fused batch  1 median     1.575 ms, min      1.28 ms,    2.06 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  linearized               batch  1 median     1.707 ms, min     1.689 ms,   1.901 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.816 ms, min     1.801 ms,   1.787 GDoF/s (median), rel. difference 5.40e-17, non-finite 0
+  diagonal                 batch  1 median     4.079 ms, min     4.034 ms,  0.7955 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1089 MiB (of 40960)
+
+=============== ogden, degree 4, target 8000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 12.9 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.275 GiB (45.9 bytes/dof)
+  vmult_dealii             batch  1 median     4.122 ms, min     4.112 ms,   1.562 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.776 ms, min     2.766 ms,    2.32 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_fused              batch  1 median     2.479 ms, min     2.294 ms,   2.598 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_benchmark          batch  1 median     2.724 ms, min     2.656 ms,   2.364 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_bk3                batch  1 median     2.599 ms, min     2.587 ms,   2.478 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize       batch  1 median     2.405 ms, min     2.391 ms,   2.678 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize_fused batch  1 median     2.483 ms, min     2.463 ms,   2.594 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  linearized               batch  1 median     3.368 ms, min     3.338 ms,   1.912 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     3.567 ms, min     3.549 ms,   1.806 GDoF/s (median), rel. difference 8.01e-17, non-finite 0
+  diagonal                 batch  1 median     8.208 ms, min     8.155 ms,  0.7846 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1659 MiB (of 40960)
+
+=============== ogden, degree 4, target 16000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 25 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 0.551 GiB (46.1 bytes/dof)
+  vmult_dealii             batch  1 median     7.962 ms, min     7.919 ms,   1.611 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     5.306 ms, min     4.336 ms,   2.418 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_fused              batch  1 median     4.555 ms, min     4.511 ms,   2.817 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_benchmark          batch  1 median     5.255 ms, min     5.198 ms,   2.441 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_bk3                batch  1 median     5.115 ms, min     5.079 ms,   2.508 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize       batch  1 median     4.737 ms, min     4.731 ms,   2.709 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize_fused batch  1 median     4.906 ms, min     4.855 ms,   2.615 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  linearized               batch  1 median      6.65 ms, min     6.616 ms,   1.929 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     7.078 ms, min     7.047 ms,   1.813 GDoF/s (median), rel. difference 8.97e-17, non-finite 0
+  diagonal                 batch  1 median     16.48 ms, min     16.38 ms,  0.7784 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 2809 MiB (of 40960)
+
+=============== ogden, degree 4, target 32000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 49.8 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 1.1 GiB (46.2 bytes/dof)
+  vmult_dealii             batch  1 median      13.3 ms, min     13.17 ms,   1.921 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     8.572 ms, min     8.561 ms,   2.982 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_fused              batch  1 median     9.102 ms, min     9.055 ms,   2.808 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_benchmark          batch  1 median      10.9 ms, min     10.81 ms,   2.344 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_bk3                batch  1 median     10.06 ms, min     10.04 ms,   2.541 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize       batch  1 median     9.383 ms, min      9.36 ms,   2.724 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize_fused batch  1 median     9.783 ms, min     9.727 ms,   2.613 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  linearized               batch  1 median     13.22 ms, min     13.14 ms,   1.933 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     14.04 ms, min     14.01 ms,   1.821 GDoF/s (median), rel. difference 1.06e-16, non-finite 0
+  diagonal                 batch  1 median     32.98 ms, min     32.78 ms,  0.7751 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 5107 MiB (of 40960)
+
+=============== ogden, degree 4, target 64000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 103 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 2.2 GiB (46.4 bytes/dof)
+  vmult_dealii             batch  1 median     26.52 ms, min     26.41 ms,   1.921 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median      17.1 ms, min     17.06 ms,   2.978 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_fused              batch  1 median      18.2 ms, min     18.09 ms,   2.798 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_benchmark          batch  1 median     19.92 ms, min     19.85 ms,   2.556 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_bk3                batch  1 median      20.1 ms, min     19.99 ms,   2.534 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize       batch  1 median      18.7 ms, min     18.67 ms,   2.723 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize_fused batch  1 median     19.63 ms, min     19.54 ms,   2.594 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  linearized               batch  1 median      26.4 ms, min     26.26 ms,   1.929 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     28.06 ms, min     27.98 ms,   1.815 GDoF/s (median), rel. difference 1.58e-16, non-finite 0
+  diagonal                 batch  1 median     66.12 ms, min     65.76 ms,  0.7702 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 9697 MiB (of 40960)
+
+=============== ogden, degree 4, target 128000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 206 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 4.4 GiB (46.4 bytes/dof)
+  vmult_dealii             batch  1 median      54.4 ms, min     54.22 ms,   1.869 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     34.04 ms, min     34.03 ms,   2.986 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_fused              batch  1 median     36.31 ms, min     36.23 ms,     2.8 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_benchmark          batch  1 median     38.05 ms, min     37.56 ms,   2.671 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_bk3                batch  1 median     39.98 ms, min      39.9 ms,   2.542 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize       batch  1 median      37.3 ms, min     37.27 ms,   2.725 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize_fused batch  1 median      39.2 ms, min     39.06 ms,   2.593 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  linearized               batch  1 median     52.52 ms, min     52.36 ms,   1.936 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     55.95 ms, min     55.81 ms,   1.817 GDoF/s (median), rel. difference 1.77e-16, non-finite 0
+  diagonal                 batch  1 median     132.2 ms, min     131.7 ms,  0.7692 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 18865 MiB (of 40960)
+
+=============== ogden, degree 4, target 256000000.0 DoFs
+ogden degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 395 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+  stored linearization data (9 numbers per point) per rank: max 8.79 GiB (46.5 bytes/dof)
+  vmult_dealii             batch  1 median     108.7 ms, min     108.6 ms,   1.866 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     67.92 ms, min     67.86 ms,   2.987 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  vmult_fused              batch  1 median     72.61 ms, min     72.35 ms,   2.794 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  vmult_benchmark          batch  1 median     82.63 ms, min     82.43 ms,   2.456 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  vmult_bk3                batch  1 median     79.95 ms, min     79.76 ms,   2.538 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  residual_linearize       batch  1 median     74.45 ms, min     74.38 ms,   2.726 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  residual_linearize_fused batch  1 median     78.26 ms, min     78.13 ms,   2.593 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  linearized               batch  1 median     104.9 ms, min     104.6 ms,   1.935 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     111.7 ms, min     111.6 ms,   1.817 GDoF/s (median), rel. difference 2.10e-16, non-finite 0
+  diagonal                 batch  1 median     264.2 ms, min     263.8 ms,  0.7681 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 37205 MiB (of 40960)
+
+=============== ogden0, degree 4, target 1e6 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.75 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median    0.6013 ms, min    0.5983 ms,    1.37 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4166 ms, min    0.4103 ms,   1.977 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_fused              batch  1 median     0.461 ms, min    0.4566 ms,   1.787 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.5136 ms, min    0.5005 ms,   1.604 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.5763 ms, min    0.5716 ms,    1.43 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize       batch  1 median    0.4137 ms, min    0.4079 ms,   1.991 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.4595 ms, min    0.4558 ms,   1.793 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  linearized               batch  1 median     1.009 ms, min    0.9945 ms,  0.8169 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.451 ms, min     1.438 ms,   0.568 GDoF/s (median), rel. difference 3.66e-17, non-finite 0
+  diagonal                 batch  1 median     1.464 ms, min     1.437 ms,  0.5629 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 621 MiB (of 40960)
+
+=============== ogden0, degree 4, target 2000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 3.17 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     1.096 ms, min      1.09 ms,   1.491 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.7556 ms, min    0.7488 ms,   2.164 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_fused              batch  1 median     0.784 ms, min    0.7822 ms,   2.086 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.9702 ms, min    0.9528 ms,   1.685 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.9096 ms, min    0.9057 ms,   1.798 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize       batch  1 median    0.7559 ms, min    0.7502 ms,   2.163 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.7842 ms, min    0.7804 ms,   2.085 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  linearized               batch  1 median     1.948 ms, min     1.562 ms,  0.8392 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     2.307 ms, min     2.295 ms,  0.7087 GDoF/s (median), rel. difference 4.51e-17, non-finite 0
+  diagonal                 batch  1 median     2.245 ms, min     2.224 ms,  0.7282 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 857 MiB (of 40960)
+
+=============== ogden0, degree 4, target 4000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 6.54 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     2.106 ms, min     2.091 ms,   1.541 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.424 ms, min     1.413 ms,    2.28 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_fused              batch  1 median     1.462 ms, min     1.445 ms,   2.219 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_benchmark          batch  1 median     1.726 ms, min     1.677 ms,    1.88 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_bk3                batch  1 median     1.734 ms, min     1.729 ms,   1.871 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize       batch  1 median     1.422 ms, min     1.411 ms,   2.283 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize_fused batch  1 median      1.19 ms, min     1.179 ms,   2.727 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  linearized               batch  1 median     3.118 ms, min     3.082 ms,   1.041 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     4.651 ms, min      4.63 ms,  0.6976 GDoF/s (median), rel. difference 5.44e-17, non-finite 0
+  diagonal                 batch  1 median     4.467 ms, min     4.383 ms,  0.7265 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 947 MiB (of 40960)
+
+=============== ogden0, degree 4, target 8000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 13 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     4.113 ms, min     4.093 ms,   1.566 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.773 ms, min     2.762 ms,   2.323 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_fused              batch  1 median     2.849 ms, min     2.296 ms,   2.261 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_benchmark          batch  1 median     2.723 ms, min     2.676 ms,   2.365 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_bk3                batch  1 median     2.599 ms, min     2.588 ms,   2.478 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize       batch  1 median     2.206 ms, min     2.195 ms,   2.919 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize_fused batch  1 median     2.298 ms, min     2.286 ms,   2.802 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  linearized               batch  1 median     6.294 ms, min      6.26 ms,   1.023 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     9.379 ms, min     9.334 ms,  0.6867 GDoF/s (median), rel. difference 8.03e-17, non-finite 0
+  diagonal                 batch  1 median     9.038 ms, min     8.912 ms,  0.7126 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1505 MiB (of 40960)
+
+=============== ogden0, degree 4, target 16000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 24.9 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     7.903 ms, min     7.877 ms,   1.624 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     5.241 ms, min     4.337 ms,   2.448 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_fused              batch  1 median     4.547 ms, min     4.516 ms,   2.822 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_benchmark          batch  1 median     5.232 ms, min     5.169 ms,   2.452 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_bk3                batch  1 median     5.116 ms, min     5.078 ms,   2.508 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize       batch  1 median     4.331 ms, min     4.318 ms,   2.962 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize_fused batch  1 median     4.552 ms, min     4.514 ms,   2.819 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  linearized               batch  1 median     12.58 ms, min     12.49 ms,    1.02 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     18.72 ms, min     18.67 ms,  0.6854 GDoF/s (median), rel. difference 9.05e-17, non-finite 0
+  diagonal                 batch  1 median     17.93 ms, min     17.73 ms,  0.7157 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 2371 MiB (of 40960)
+
+=============== ogden0, degree 4, target 32000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 51.7 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     13.62 ms, min     13.22 ms,   1.876 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     8.575 ms, min     8.563 ms,   2.981 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_fused              batch  1 median     9.098 ms, min     9.056 ms,   2.809 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_benchmark          batch  1 median     10.85 ms, min     10.76 ms,   2.355 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_bk3                batch  1 median     10.12 ms, min     10.07 ms,   2.525 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize       batch  1 median     8.571 ms, min     8.559 ms,   2.982 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize_fused batch  1 median     9.105 ms, min     9.031 ms,   2.807 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  linearized               batch  1 median     25.25 ms, min     25.08 ms,   1.012 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     37.44 ms, min     37.37 ms,  0.6827 GDoF/s (median), rel. difference 1.06e-16, non-finite 0
+  diagonal                 batch  1 median     36.11 ms, min     35.87 ms,  0.7079 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 4107 MiB (of 40960)
+
+=============== ogden0, degree 4, target 64000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 98.8 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     26.46 ms, min     26.26 ms,   1.924 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median      17.1 ms, min     17.08 ms,   2.979 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_fused              batch  1 median     18.21 ms, min     18.13 ms,   2.796 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_benchmark          batch  1 median     19.89 ms, min     19.79 ms,    2.56 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_bk3                batch  1 median     20.09 ms, min     20.02 ms,   2.535 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize       batch  1 median     17.09 ms, min     17.08 ms,    2.98 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize_fused batch  1 median      18.2 ms, min     18.14 ms,   2.799 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  linearized               batch  1 median     50.44 ms, min     50.24 ms,    1.01 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     74.93 ms, min     74.81 ms,  0.6796 GDoF/s (median), rel. difference 1.59e-16, non-finite 0
+  diagonal                 batch  1 median      72.3 ms, min     72.03 ms,  0.7043 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 7571 MiB (of 40960)
+
+=============== ogden0, degree 4, target 128000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 198 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     54.45 ms, min     54.32 ms,   1.867 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     34.04 ms, min     34.02 ms,   2.986 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_fused              batch  1 median     36.31 ms, min     36.17 ms,   2.799 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_benchmark          batch  1 median     38.13 ms, min     37.61 ms,   2.666 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_bk3                batch  1 median     40.03 ms, min     39.95 ms,    2.54 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize       batch  1 median     34.04 ms, min     33.99 ms,   2.987 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize_fused batch  1 median     36.29 ms, min     36.15 ms,   2.801 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  linearized               batch  1 median     100.7 ms, min     100.4 ms,   1.009 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     149.9 ms, min     149.7 ms,  0.6782 GDoF/s (median), rel. difference 1.77e-16, non-finite 0
+  diagonal                 batch  1 median     144.5 ms, min     144.1 ms,  0.7034 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 14489 MiB (of 40960)
+
+=============== ogden0, degree 4, target 256000000.0 DoFs
+ogden0 degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 410 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+  stored linearization data (0 numbers per point) per rank: max 0 GiB (0 bytes/dof)
+  vmult_dealii             batch  1 median     108.7 ms, min     108.4 ms,   1.867 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     67.93 ms, min     67.87 ms,   2.987 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  vmult_fused              batch  1 median     72.63 ms, min     72.38 ms,   2.794 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  vmult_benchmark          batch  1 median     82.01 ms, min     81.82 ms,   2.474 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  vmult_bk3                batch  1 median     79.91 ms, min      79.8 ms,   2.539 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  residual_linearize       batch  1 median     67.93 ms, min     67.87 ms,   2.987 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  residual_linearize_fused batch  1 median     72.53 ms, min     72.39 ms,   2.797 GDoF/s (median), rel. difference 1.25e-12, non-finite 0
+  linearized               batch  1 median     201.4 ms, min     200.9 ms,   1.008 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     299.8 ms, min     299.5 ms,  0.6768 GDoF/s (median), rel. difference 2.10e-16, non-finite 0
+  diagonal                 batch  1 median     288.7 ms, min     287.6 ms,  0.7029 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 28329 MiB (of 40960)
+
+=============== ogden2, degree 4, target 1e6 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.68 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 0.0586 GiB (76.4 bytes/dof)
+  vmult_dealii             batch  1 median    0.6023 ms, min    0.5976 ms,   1.368 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4192 ms, min    0.4117 ms,   1.966 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_fused              batch  1 median    0.4597 ms, min    0.4575 ms,   1.792 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.5153 ms, min    0.5055 ms,   1.599 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_bk3                batch  1 median     0.577 ms, min    0.5709 ms,   1.428 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize       batch  1 median    0.4507 ms, min    0.4387 ms,   1.828 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.5128 ms, min    0.5103 ms,   1.607 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  linearized               batch  1 median    0.5325 ms, min    0.5306 ms,   1.547 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.5287 ms, min    0.5265 ms,   1.558 GDoF/s (median), rel. difference 2.80e-17, non-finite 0
+  diagonal                 batch  1 median     1.165 ms, min     1.154 ms,  0.7073 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 501 MiB (of 40960)
+
+=============== ogden2, degree 4, target 2000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 3.16 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 0.115 GiB (75.7 bytes/dof)
+  vmult_dealii             batch  1 median     1.094 ms, min      1.09 ms,   1.494 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     0.755 ms, min    0.7458 ms,   2.166 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_fused              batch  1 median    0.7852 ms, min     0.783 ms,   2.082 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.9676 ms, min    0.9586 ms,    1.69 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.9124 ms, min    0.9037 ms,   1.792 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize       batch  1 median    0.8256 ms, min    0.8151 ms,    1.98 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.8773 ms, min    0.8731 ms,   1.864 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  linearized               batch  1 median     0.912 ms, min    0.9089 ms,   1.793 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.9102 ms, min    0.8755 ms,   1.796 GDoF/s (median), rel. difference 3.26e-17, non-finite 0
+  diagonal                 batch  1 median     1.737 ms, min     1.724 ms,  0.9414 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 729 MiB (of 40960)
+
+=============== ogden2, degree 4, target 4000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 6.31 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 0.23 GiB (76.3 bytes/dof)
+  vmult_dealii             batch  1 median     2.101 ms, min     2.087 ms,   1.544 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.422 ms, min     1.413 ms,   2.281 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_fused              batch  1 median     1.463 ms, min     1.454 ms,   2.218 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_benchmark          batch  1 median     1.709 ms, min     1.688 ms,   1.898 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_bk3                batch  1 median     1.739 ms, min     1.407 ms,   1.866 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize       batch  1 median     1.262 ms, min     1.254 ms,   2.572 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize_fused batch  1 median     1.336 ms, min     1.325 ms,   2.429 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  linearized               batch  1 median     1.383 ms, min     1.376 ms,   2.346 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.372 ms, min     1.367 ms,   2.366 GDoF/s (median), rel. difference 4.14e-17, non-finite 0
+  diagonal                 batch  1 median     3.364 ms, min      3.35 ms,  0.9647 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1183 MiB (of 40960)
+
+=============== ogden2, degree 4, target 8000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 13.1 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 0.459 GiB (76.5 bytes/dof)
+  vmult_dealii             batch  1 median     4.121 ms, min     4.101 ms,   1.563 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.777 ms, min     2.762 ms,   2.319 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_fused              batch  1 median     2.857 ms, min     2.842 ms,   2.254 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_benchmark          batch  1 median     2.594 ms, min     2.574 ms,   2.483 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_bk3                batch  1 median     2.611 ms, min     2.591 ms,   2.467 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize       batch  1 median     2.465 ms, min     2.453 ms,   2.613 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize_fused batch  1 median     2.573 ms, min     2.557 ms,   2.503 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  linearized               batch  1 median     2.663 ms, min     2.656 ms,   2.419 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median      2.65 ms, min     2.636 ms,    2.43 GDoF/s (median), rel. difference 5.97e-17, non-finite 0
+  diagonal                 batch  1 median     6.688 ms, min     6.658 ms,   0.963 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1849 MiB (of 40960)
+
+=============== ogden2, degree 4, target 16000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 25.9 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 0.916 GiB (76.7 bytes/dof)
+  vmult_dealii             batch  1 median     7.991 ms, min     7.938 ms,   1.605 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     5.065 ms, min      4.34 ms,   2.533 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_fused              batch  1 median     4.562 ms, min      4.53 ms,   2.813 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_benchmark          batch  1 median     5.267 ms, min     5.199 ms,   2.436 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_bk3                batch  1 median     5.101 ms, min     5.085 ms,   2.515 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize       batch  1 median     4.853 ms, min     4.841 ms,   2.644 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize_fused batch  1 median     5.077 ms, min     5.048 ms,   2.527 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  linearized               batch  1 median     5.251 ms, min     5.229 ms,   2.443 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     5.215 ms, min       5.2 ms,    2.46 GDoF/s (median), rel. difference 7.21e-17, non-finite 0
+  diagonal                 batch  1 median     13.29 ms, min     13.22 ms,  0.9651 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 3183 MiB (of 40960)
+
+=============== ogden2, degree 4, target 32000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 49.7 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 1.83 GiB (77 bytes/dof)
+  vmult_dealii             batch  1 median     13.29 ms, min     13.21 ms,   1.924 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     8.575 ms, min     8.558 ms,   2.981 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_fused              batch  1 median     9.087 ms, min     9.053 ms,   2.813 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_benchmark          batch  1 median     10.97 ms, min     10.86 ms,   2.331 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_bk3                batch  1 median     10.09 ms, min     10.06 ms,   2.534 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize       batch  1 median     9.619 ms, min     9.606 ms,   2.657 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize_fused batch  1 median     10.07 ms, min     10.03 ms,   2.539 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  linearized               batch  1 median     10.49 ms, min     10.42 ms,   2.437 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     10.31 ms, min     10.29 ms,   2.479 GDoF/s (median), rel. difference 8.40e-17, non-finite 0
+  diagonal                 batch  1 median     26.55 ms, min     26.47 ms,  0.9629 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 5857 MiB (of 40960)
+
+=============== ogden2, degree 4, target 64000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 98.5 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 3.66 GiB (77.3 bytes/dof)
+  vmult_dealii             batch  1 median     26.44 ms, min     26.29 ms,   1.926 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     17.09 ms, min     17.07 ms,   2.979 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_fused              batch  1 median     18.17 ms, min     18.11 ms,   2.803 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_benchmark          batch  1 median     19.89 ms, min     19.79 ms,   2.561 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_bk3                batch  1 median      20.1 ms, min     20.01 ms,   2.534 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize       batch  1 median     19.18 ms, min     19.16 ms,   2.655 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize_fused batch  1 median      20.2 ms, min      20.1 ms,   2.521 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  linearized               batch  1 median     21.07 ms, min     21.02 ms,   2.417 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median      20.6 ms, min     20.53 ms,   2.473 GDoF/s (median), rel. difference 1.38e-16, non-finite 0
+  diagonal                 batch  1 median     53.01 ms, min     52.87 ms,  0.9606 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 11197 MiB (of 40960)
+
+=============== ogden2, degree 4, target 128000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 199 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (15 numbers per point) per rank: max 7.33 GiB (77.4 bytes/dof)
+  vmult_dealii             batch  1 median     54.44 ms, min     54.23 ms,   1.867 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     34.03 ms, min        34 ms,   2.987 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_fused              batch  1 median     36.28 ms, min     36.18 ms,   2.802 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_benchmark          batch  1 median     37.98 ms, min     37.83 ms,   2.676 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_bk3                batch  1 median     40.06 ms, min     39.94 ms,   2.537 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize       batch  1 median     38.24 ms, min     38.21 ms,   2.658 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize_fused batch  1 median     40.25 ms, min     40.02 ms,   2.525 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  linearized               batch  1 median     42.24 ms, min     42.03 ms,   2.407 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     41.13 ms, min     41.05 ms,   2.471 GDoF/s (median), rel. difference 1.52e-16, non-finite 0
+  diagonal                 batch  1 median     105.8 ms, min     105.7 ms,  0.9604 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 21865 MiB (of 40960)
+
+=============== ogden2, degree 4, target 256000000.0 DoFs
+ogden2 degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 395 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 14.65 GiB (label="ElasticityOperator linearization data").
+[a0904:2795200] *** Process received signal ***
+[a0904:2795200] Signal: Aborted (6)
+[a0904:2795200] Signal code:  (-6)
+[a0904:2795200] [ 0] /lib64/libc.so.6(+0x3fb30)[0x14882123fb30]
+[a0904:2795200] [ 1] /lib64/libc.so.6(+0x8d34c)[0x14882128d34c]
+[a0904:2795200] [ 2] /lib64/libc.so.6(raise+0x16)[0x14882123fa86]
+[a0904:2795200] [ 3] /lib64/libc.so.6(abort+0xd3)[0x148821229873]
+[a0904:2795200] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x1488216a1b01]
+[a0904:2795200] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x1488216ad4fc]
+[a0904:2795200] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x1488216ad567]
+[a0904:2795200] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x1488216ad7c9]
+[a0904:2795200] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x148821ad321f]
+[a0904:2795200] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x148821b0553d]
+[a0904:2795200] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x148821b055a7]
+[a0904:2795200] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x148821b07db3]
+[a0904:2795200] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0x9ecb25]
+[a0904:2795200] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0x9ece23]
+[a0904:2795200] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_ZN6dealii8Portable18ElasticityOperatorILi3ELi4EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE1EEELi5EE18residual_and_storeILb0EEEvRNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSD_+0x72)[0xa0c922]
+[a0904:2795200] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_Z3runILi4EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE1EEEEidijRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE+0xb26)[0xa28ef6]
+[a0904:2795200] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(main+0x9f8)[0x63bbd8]
+[a0904:2795200] [17] /lib64/libc.so.6(+0x2a610)[0x14882122a610]
+[a0904:2795200] [18] /lib64/libc.so.6(__libc_start_main+0x80)[0x14882122a6c0]
+[a0904:2795200] [19] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_start+0x25)[0x643185]
+[a0904:2795200] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5155333/slurm_script: line 46: 2795199 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $dofs $REPS 0 $material
+peak GPU memory during the run: 28201 MiB (of 40960)
+ogden2 degree 4: run failed or timed out at 256000000.0 DoFs, next one
+
+=============== ogden3, degree 4, target 1e6 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.67 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 0.0703 GiB (91.6 bytes/dof)
+  vmult_dealii             batch  1 median    0.6014 ms, min    0.5985 ms,    1.37 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4156 ms, min    0.4103 ms,   1.983 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_fused              batch  1 median    0.4597 ms, min    0.4572 ms,   1.792 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.5131 ms, min    0.5085 ms,   1.606 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.5771 ms, min    0.5722 ms,   1.428 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize       batch  1 median     0.452 ms, min     0.443 ms,   1.823 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.5198 ms, min    0.5163 ms,   1.585 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  linearized               batch  1 median    0.5531 ms, min    0.5508 ms,    1.49 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.5336 ms, min    0.5304 ms,   1.544 GDoF/s (median), rel. difference 2.83e-17, non-finite 0
+  diagonal                 batch  1 median     1.168 ms, min     1.157 ms,  0.7057 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 691 MiB (of 40960)
+
+=============== ogden3, degree 4, target 2000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 3.3 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 0.139 GiB (91.1 bytes/dof)
+  vmult_dealii             batch  1 median     1.098 ms, min     1.093 ms,   1.489 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.7552 ms, min    0.7487 ms,   2.165 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_fused              batch  1 median    0.7849 ms, min    0.7804 ms,   2.083 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.9677 ms, min    0.9605 ms,    1.69 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_bk3                batch  1 median      0.91 ms, min    0.9028 ms,   1.797 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize       batch  1 median    0.8334 ms, min    0.8285 ms,   1.962 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.8908 ms, min    0.8869 ms,   1.836 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  linearized               batch  1 median    0.9468 ms, min    0.9442 ms,   1.727 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.9175 ms, min    0.9143 ms,   1.782 GDoF/s (median), rel. difference 3.42e-17, non-finite 0
+  diagonal                 batch  1 median     2.198 ms, min     2.189 ms,   0.744 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 871 MiB (of 40960)
+
+=============== ogden3, degree 4, target 4000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 6.59 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 0.275 GiB (91.1 bytes/dof)
+  vmult_dealii             batch  1 median     2.104 ms, min     2.091 ms,   1.543 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.422 ms, min      1.41 ms,   2.282 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_fused              batch  1 median     1.404 ms, min     1.392 ms,   2.312 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_benchmark          batch  1 median     1.644 ms, min     1.623 ms,   1.974 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_bk3                batch  1 median     1.668 ms, min     1.659 ms,   1.946 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize       batch  1 median     1.512 ms, min       1.5 ms,   2.147 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize_fused batch  1 median     1.596 ms, min     1.592 ms,   2.034 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  linearized               batch  1 median     1.442 ms, min     1.435 ms,   2.251 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.393 ms, min     1.384 ms,    2.33 GDoF/s (median), rel. difference 4.01e-17, non-finite 0
+  diagonal                 batch  1 median     3.373 ms, min      3.36 ms,  0.9619 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1229 MiB (of 40960)
+
+=============== ogden3, degree 4, target 8000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 12.5 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 0.551 GiB (91.8 bytes/dof)
+  vmult_dealii             batch  1 median     4.115 ms, min     3.948 ms,   1.565 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.649 ms, min     2.634 ms,   2.431 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_fused              batch  1 median     2.723 ms, min     2.707 ms,   2.365 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_benchmark          batch  1 median     2.704 ms, min     2.666 ms,   2.381 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_bk3                batch  1 median     2.601 ms, min     2.588 ms,   2.476 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize       batch  1 median     2.489 ms, min      2.48 ms,   2.588 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize_fused batch  1 median     2.607 ms, min     2.591 ms,   2.471 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  linearized               batch  1 median      2.77 ms, min     2.759 ms,   2.325 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median      2.67 ms, min     2.656 ms,   2.412 GDoF/s (median), rel. difference 6.18e-17, non-finite 0
+  diagonal                 batch  1 median     6.697 ms, min     6.672 ms,  0.9616 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1943 MiB (of 40960)
+
+=============== ogden3, degree 4, target 16000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 25.9 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 1.1 GiB (92 bytes/dof)
+  vmult_dealii             batch  1 median     8.148 ms, min     8.119 ms,   1.575 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     4.351 ms, min     4.335 ms,   2.949 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_fused              batch  1 median     4.547 ms, min     4.514 ms,   2.822 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_benchmark          batch  1 median     5.284 ms, min     5.217 ms,   2.428 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_bk3                batch  1 median     5.114 ms, min     5.092 ms,   2.509 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize       batch  1 median     4.912 ms, min     4.899 ms,   2.612 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize_fused batch  1 median     5.147 ms, min      5.12 ms,   2.493 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  linearized               batch  1 median     5.463 ms, min     5.447 ms,   2.349 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     5.251 ms, min     5.242 ms,   2.444 GDoF/s (median), rel. difference 7.02e-17, non-finite 0
+  diagonal                 batch  1 median     13.32 ms, min     13.27 ms,  0.9631 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 3371 MiB (of 40960)
+
+=============== ogden3, degree 4, target 32000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 49.9 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 2.2 GiB (92.4 bytes/dof)
+  vmult_dealii             batch  1 median      13.3 ms, min     13.24 ms,   1.922 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median      8.57 ms, min     8.548 ms,   2.983 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_fused              batch  1 median     9.079 ms, min     9.039 ms,   2.815 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_benchmark          batch  1 median     10.91 ms, min      10.8 ms,   2.342 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_bk3                batch  1 median     10.07 ms, min     10.05 ms,   2.537 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize       batch  1 median     9.743 ms, min     9.711 ms,   2.624 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize_fused batch  1 median      10.2 ms, min     10.13 ms,   2.507 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  linearized               batch  1 median      10.9 ms, min     10.84 ms,   2.345 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median      10.4 ms, min     10.37 ms,   2.458 GDoF/s (median), rel. difference 8.41e-17, non-finite 0
+  diagonal                 batch  1 median     26.58 ms, min     26.54 ms,  0.9615 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 6233 MiB (of 40960)
+
+=============== ogden3, degree 4, target 64000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 98.4 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 4.4 GiB (92.7 bytes/dof)
+  vmult_dealii             batch  1 median     26.46 ms, min     26.33 ms,   1.925 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     17.09 ms, min     17.08 ms,    2.98 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_fused              batch  1 median     18.19 ms, min     18.11 ms,   2.799 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_benchmark          batch  1 median     19.92 ms, min      19.8 ms,   2.556 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_bk3                batch  1 median     20.07 ms, min     19.99 ms,   2.537 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize       batch  1 median     19.43 ms, min      19.4 ms,   2.622 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize_fused batch  1 median     20.44 ms, min     20.34 ms,   2.492 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  linearized               batch  1 median     21.89 ms, min     21.74 ms,   2.326 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     20.73 ms, min      20.7 ms,   2.456 GDoF/s (median), rel. difference 1.35e-16, non-finite 0
+  diagonal                 batch  1 median     53.13 ms, min     53.03 ms,  0.9584 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 11947 MiB (of 40960)
+
+=============== ogden3, degree 4, target 128000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 206 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (18 numbers per point) per rank: max 8.79 GiB (92.9 bytes/dof)
+  vmult_dealii             batch  1 median     54.52 ms, min     54.42 ms,   1.864 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     34.02 ms, min        34 ms,   2.988 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_fused              batch  1 median     36.28 ms, min     36.22 ms,   2.802 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_benchmark          batch  1 median     37.97 ms, min     37.57 ms,   2.677 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_bk3                batch  1 median        40 ms, min     39.92 ms,   2.541 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize       batch  1 median     38.73 ms, min     38.71 ms,   2.624 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize_fused batch  1 median     40.67 ms, min     40.53 ms,   2.499 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  linearized               batch  1 median     43.85 ms, min     43.65 ms,   2.318 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     41.38 ms, min     41.34 ms,   2.456 GDoF/s (median), rel. difference 1.48e-16, non-finite 0
+  diagonal                 batch  1 median     106.3 ms, min     106.2 ms,  0.9567 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 23365 MiB (of 40960)
+
+=============== ogden3, degree 4, target 256000000.0 DoFs
+ogden3 degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 391 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 17.58 GiB (label="ElasticityOperator linearization data").
+[a0904:2940435] *** Process received signal ***
+[a0904:2940435] Signal: Aborted (6)
+[a0904:2940435] Signal code:  (-6)
+[a0904:2940435] [ 0] /lib64/libc.so.6(+0x3fb30)[0x1501cec3fb30]
+[a0904:2940435] [ 1] /lib64/libc.so.6(+0x8d34c)[0x1501cec8d34c]
+[a0904:2940435] [ 2] /lib64/libc.so.6(raise+0x16)[0x1501cec3fa86]
+[a0904:2940435] [ 3] /lib64/libc.so.6(abort+0xd3)[0x1501cec29873]
+[a0904:2940435] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x1501cf0a1b01]
+[a0904:2940435] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x1501cf0ad4fc]
+[a0904:2940435] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x1501cf0ad567]
+[a0904:2940435] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x1501cf0ad7c9]
+[a0904:2940435] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x1501cf4f321f]
+[a0904:2940435] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x1501cf52553d]
+[a0904:2940435] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x1501cf5255a7]
+[a0904:2940435] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x1501cf527db3]
+[a0904:2940435] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0xa8a715]
+[a0904:2940435] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0xa8aa0b]
+[a0904:2940435] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_ZN6dealii8Portable18ElasticityOperatorILi3ELi4EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE2EEELi5EE18residual_and_storeILb0EEEvRNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSD_+0x72)[0xaaa512]
+[a0904:2940435] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_Z3runILi4EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE2EEEEidijRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE+0xb26)[0xac6ae6]
+[a0904:2940435] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(main+0xa38)[0x63bc18]
+[a0904:2940435] [17] /lib64/libc.so.6(+0x2a610)[0x1501cec2a610]
+[a0904:2940435] [18] /lib64/libc.so.6(__libc_start_main+0x80)[0x1501cec2a6c0]
+[a0904:2940435] [19] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_start+0x25)[0x643185]
+[a0904:2940435] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5155333/slurm_script: line 46: 2940434 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $dofs $REPS 0 $material
+peak GPU memory during the run: 28201 MiB (of 40960)
+ogden3 degree 4: run failed or timed out at 256000000.0 DoFs, next one
+
+=============== ogden4, degree 4, target 1e6 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.68 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 0.0957 GiB (125 bytes/dof)
+  vmult_dealii             batch  1 median    0.6009 ms, min    0.5986 ms,   1.371 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4188 ms, min    0.4108 ms,   1.967 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_fused              batch  1 median    0.4607 ms, min    0.4595 ms,   1.788 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.5153 ms, min     0.508 ms,   1.599 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.5802 ms, min     0.571 ms,    1.42 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize       batch  1 median    0.5378 ms, min    0.5339 ms,   1.532 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.5739 ms, min    0.5706 ms,   1.436 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  linearized               batch  1 median    0.4844 ms, min    0.4804 ms,   1.701 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.5989 ms, min    0.5971 ms,   1.376 GDoF/s (median), rel. difference 3.39e-17, non-finite 0
+  diagonal                 batch  1 median     1.222 ms, min     1.213 ms,  0.6744 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 719 MiB (of 40960)
+
+=============== ogden4, degree 4, target 2000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 3.18 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 0.191 GiB (126 bytes/dof)
+  vmult_dealii             batch  1 median     1.095 ms, min     1.091 ms,   1.493 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.7561 ms, min    0.7474 ms,   2.163 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_fused              batch  1 median     0.784 ms, min    0.7816 ms,   2.086 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.9671 ms, min    0.9463 ms,   1.691 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.9109 ms, min    0.9041 ms,   1.795 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize       batch  1 median    0.9178 ms, min    0.7473 ms,   1.781 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.8073 ms, min    0.8028 ms,   2.025 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  linearized               batch  1 median    0.7281 ms, min    0.7236 ms,   2.246 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.8393 ms, min    0.8371 ms,   1.948 GDoF/s (median), rel. difference 4.18e-17, non-finite 0
+  diagonal                 batch  1 median     1.829 ms, min     1.823 ms,  0.8942 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 729 MiB (of 40960)
+
+=============== ogden4, degree 4, target 4000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 6.59 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 0.383 GiB (127 bytes/dof)
+  vmult_dealii             batch  1 median     2.099 ms, min     2.086 ms,   1.546 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.418 ms, min     1.413 ms,   2.288 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_fused              batch  1 median     1.463 ms, min     1.454 ms,   2.219 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_benchmark          batch  1 median     1.697 ms, min     1.678 ms,   1.912 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_bk3                batch  1 median     1.739 ms, min     1.732 ms,   1.866 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize       batch  1 median     1.718 ms, min      1.71 ms,   1.889 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize_fused batch  1 median     1.521 ms, min     1.509 ms,   2.134 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  linearized               batch  1 median     1.296 ms, min     1.294 ms,   2.504 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median      1.57 ms, min     1.566 ms,   2.067 GDoF/s (median), rel. difference 4.61e-17, non-finite 0
+  diagonal                 batch  1 median      3.52 ms, min     3.508 ms,   0.922 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1339 MiB (of 40960)
+
+=============== ogden4, degree 4, target 8000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 12.5 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 0.764 GiB (127 bytes/dof)
+  vmult_dealii             batch  1 median     4.122 ms, min     4.107 ms,   1.563 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.778 ms, min     2.762 ms,   2.318 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_fused              batch  1 median     2.855 ms, min     2.842 ms,   2.256 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_benchmark          batch  1 median     2.691 ms, min     2.663 ms,   2.393 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_bk3                batch  1 median     2.607 ms, min     2.596 ms,   2.471 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize       batch  1 median     2.671 ms, min     2.663 ms,   2.411 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize_fused batch  1 median      2.93 ms, min     2.917 ms,   2.198 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  linearized               batch  1 median     2.513 ms, min     2.505 ms,   2.563 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     3.002 ms, min     2.997 ms,   2.145 GDoF/s (median), rel. difference 7.08e-17, non-finite 0
+  diagonal                 batch  1 median     6.895 ms, min     6.884 ms,  0.9341 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 2159 MiB (of 40960)
+
+=============== ogden4, degree 4, target 16000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 24.8 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 1.53 GiB (128 bytes/dof)
+  vmult_dealii             batch  1 median     8.158 ms, min     8.132 ms,   1.573 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     4.351 ms, min     4.337 ms,   2.949 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_fused              batch  1 median     4.551 ms, min     4.519 ms,   2.819 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_benchmark          batch  1 median     5.251 ms, min     5.159 ms,   2.443 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_bk3                batch  1 median     5.096 ms, min     5.079 ms,   2.518 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize       batch  1 median     5.242 ms, min      5.23 ms,   2.447 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize_fused batch  1 median     5.766 ms, min     5.741 ms,   2.225 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  linearized               batch  1 median     4.954 ms, min     4.944 ms,    2.59 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     5.883 ms, min     5.877 ms,   2.181 GDoF/s (median), rel. difference 7.93e-17, non-finite 0
+  diagonal                 batch  1 median     13.63 ms, min     13.61 ms,  0.9415 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 3809 MiB (of 40960)
+
+=============== ogden4, degree 4, target 32000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 51.6 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 3.05 GiB (128 bytes/dof)
+  vmult_dealii             batch  1 median      16.2 ms, min     13.24 ms,   1.577 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     8.575 ms, min     8.562 ms,   2.981 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_fused              batch  1 median      9.09 ms, min     9.044 ms,   2.812 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_benchmark          batch  1 median     10.95 ms, min     10.84 ms,   2.334 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_bk3                batch  1 median     10.12 ms, min     10.06 ms,   2.526 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize       batch  1 median     10.39 ms, min     10.38 ms,    2.46 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize_fused batch  1 median     11.42 ms, min     11.37 ms,   2.239 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  linearized               batch  1 median     9.826 ms, min     9.818 ms,   2.601 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     11.62 ms, min     11.61 ms,     2.2 GDoF/s (median), rel. difference 9.21e-17, non-finite 0
+  diagonal                 batch  1 median     27.11 ms, min     27.09 ms,  0.9429 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 7107 MiB (of 40960)
+
+=============== ogden4, degree 4, target 64000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 103 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 6.11 GiB (129 bytes/dof)
+  vmult_dealii             batch  1 median     26.47 ms, min     26.38 ms,   1.924 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median      17.1 ms, min     17.08 ms,   2.979 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_fused              batch  1 median     18.17 ms, min      18.1 ms,   2.802 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_benchmark          batch  1 median     19.93 ms, min     19.84 ms,   2.555 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_bk3                batch  1 median     20.13 ms, min     20.04 ms,    2.53 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize       batch  1 median     20.74 ms, min     20.71 ms,   2.455 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize_fused batch  1 median     22.67 ms, min     22.51 ms,   2.247 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  linearized               batch  1 median     19.59 ms, min     19.58 ms,   2.599 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     23.15 ms, min     23.14 ms,     2.2 GDoF/s (median), rel. difference 1.39e-16, non-finite 0
+  diagonal                 batch  1 median     54.09 ms, min     54.03 ms,  0.9414 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 13697 MiB (of 40960)
+
+=============== ogden4, degree 4, target 128000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 198 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (25 numbers per point) per rank: max 12.2 GiB (129 bytes/dof)
+  vmult_dealii             batch  1 median      54.4 ms, min     54.24 ms,   1.869 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     34.03 ms, min     34.01 ms,   2.987 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_fused              batch  1 median     36.33 ms, min     36.24 ms,   2.798 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_benchmark          batch  1 median     37.89 ms, min     37.51 ms,   2.682 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_bk3                batch  1 median     40.13 ms, min     40.05 ms,   2.533 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize       batch  1 median     41.44 ms, min     41.36 ms,   2.453 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize_fused batch  1 median     45.13 ms, min     44.94 ms,   2.253 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  linearized               batch  1 median      39.1 ms, min     39.08 ms,     2.6 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     46.23 ms, min     46.21 ms,   2.199 GDoF/s (median), rel. difference 1.55e-16, non-finite 0
+  diagonal                 batch  1 median       108 ms, min     107.9 ms,  0.9414 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 26865 MiB (of 40960)
+
+=============== ogden4, degree 4, target 256000000.0 DoFs
+ogden4 degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 410 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 24.41 GiB (label="ElasticityOperator linearization data").
+[a0904:3084324] *** Process received signal ***
+[a0904:3084324] Signal: Aborted (6)
+[a0904:3084324] Signal code:  (-6)
+[a0904:3084324] [ 0] /lib64/libc.so.6(+0x3fb30)[0x14951de3fb30]
+[a0904:3084324] [ 1] /lib64/libc.so.6(+0x8d34c)[0x14951de8d34c]
+[a0904:3084324] [ 2] /lib64/libc.so.6(raise+0x16)[0x14951de3fa86]
+[a0904:3084324] [ 3] /lib64/libc.so.6(abort+0xd3)[0x14951de29873]
+[a0904:3084324] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x14951e2a1b01]
+[a0904:3084324] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x14951e2ad4fc]
+[a0904:3084324] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x14951e2ad567]
+[a0904:3084324] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x14951e2ad7c9]
+[a0904:3084324] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x14951e54521f]
+[a0904:3084324] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x14951e57753d]
+[a0904:3084324] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x14951e5775a7]
+[a0904:3084324] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x14951e579db3]
+[a0904:3084324] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0xb28305]
+[a0904:3084324] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0xb285fc]
+[a0904:3084324] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_ZN6dealii8Portable18ElasticityOperatorILi3ELi4EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE3EEELi5EE18residual_and_storeILb0EEEvRNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSD_+0x72)[0xb48102]
+[a0904:3084324] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_Z3runILi4EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE3EEEEidijRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE+0xb26)[0xb646d6]
+[a0904:3084324] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(main+0xab8)[0x63bc98]
+[a0904:3084324] [17] /lib64/libc.so.6(+0x2a610)[0x14951de2a610]
+[a0904:3084324] [18] /lib64/libc.so.6(__libc_start_main+0x80)[0x14951de2a6c0]
+[a0904:3084324] [19] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_start+0x25)[0x643185]
+[a0904:3084324] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5155333/slurm_script: line 46: 3084323 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $dofs $REPS 0 $material
+peak GPU memory during the run: 28201 MiB (of 40960)
+ogden4 degree 4: run failed or timed out at 256000000.0 DoFs, next one
+
+=============== ogden5, degree 4, target 1e6 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=4096 (1x1x1, 4 refinements) dofs=823875 number=double
+  setup 1.68 s, device memory per rank: max 0.604 GiB, of which operator + vectors 0.188 GiB (244 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 0.104 GiB (135 bytes/dof)
+  vmult_dealii             batch  1 median    0.6018 ms, min    0.5972 ms,   1.369 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.4167 ms, min    0.4099 ms,   1.977 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_fused              batch  1 median     0.462 ms, min    0.4564 ms,   1.783 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_benchmark          batch  1 median     0.519 ms, min    0.5125 ms,   1.587 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.5804 ms, min    0.5729 ms,    1.42 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize       batch  1 median    0.6559 ms, min    0.6521 ms,   1.256 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.6919 ms, min     0.688 ms,   1.191 GDoF/s (median), rel. difference 4.14e-14, non-finite 0
+  linearized               batch  1 median    0.3154 ms, min    0.3132 ms,   2.612 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.3629 ms, min    0.3605 ms,    2.27 GDoF/s (median), rel. difference 3.62e-17, non-finite 0
+  diagonal                 batch  1 median     0.972 ms, min    0.9632 ms,  0.8476 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 725 MiB (of 40960)
+
+=============== ogden5, degree 4, target 2000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=8192 (2x1x1, 4 refinements) dofs=1635075 number=double
+  setup 3.32 s, device memory per rank: max 0.712 GiB, of which operator + vectors 0.295 GiB (194 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 0.207 GiB (136 bytes/dof)
+  vmult_dealii             batch  1 median     1.096 ms, min      1.09 ms,   1.492 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median    0.7573 ms, min     0.749 ms,   2.159 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_fused              batch  1 median    0.7855 ms, min    0.7831 ms,   2.081 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_benchmark          batch  1 median    0.9681 ms, min    0.9393 ms,   1.689 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  vmult_bk3                batch  1 median    0.9089 ms, min    0.9035 ms,   1.799 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize       batch  1 median    0.9209 ms, min    0.9174 ms,   1.775 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  residual_linearize_fused batch  1 median    0.9652 ms, min    0.9621 ms,   1.694 GDoF/s (median), rel. difference 5.47e-14, non-finite 0
+  linearized               batch  1 median    0.4844 ms, min    0.4818 ms,   3.375 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.5105 ms, min    0.5073 ms,   3.203 GDoF/s (median), rel. difference 4.19e-17, non-finite 0
+  diagonal                 batch  1 median     1.396 ms, min     1.392 ms,   1.171 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 941 MiB (of 40960)
+
+=============== ogden5, degree 4, target 4000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=16384 (2x2x1, 4 refinements) dofs=3244995 number=double
+  setup 6.58 s, device memory per rank: max 0.923 GiB, of which operator + vectors 0.506 GiB (167 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 0.412 GiB (136 bytes/dof)
+  vmult_dealii             batch  1 median       2.1 ms, min     2.089 ms,   1.545 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     1.419 ms, min     1.412 ms,   2.287 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_fused              batch  1 median     1.331 ms, min     1.323 ms,   2.437 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_benchmark          batch  1 median     1.609 ms, min     1.585 ms,   2.016 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  vmult_bk3                batch  1 median     1.576 ms, min     1.568 ms,   2.059 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize       batch  1 median     1.935 ms, min     1.922 ms,   1.677 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  residual_linearize_fused batch  1 median     2.032 ms, min     1.812 ms,   1.597 GDoF/s (median), rel. difference 8.13e-14, non-finite 0
+  linearized               batch  1 median    0.8597 ms, min    0.8553 ms,   3.775 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median    0.9229 ms, min    0.9204 ms,   3.516 GDoF/s (median), rel. difference 4.68e-17, non-finite 0
+  diagonal                 batch  1 median     2.624 ms, min      2.62 ms,   1.236 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 1369 MiB (of 40960)
+
+=============== ogden5, degree 4, target 8000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=32768 (1x1x1, 5 refinements) dofs=6440067 number=double
+  setup 13 s, device memory per rank: max 1.34 GiB, of which operator + vectors 0.928 GiB (155 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 0.824 GiB (137 bytes/dof)
+  vmult_dealii             batch  1 median     4.123 ms, min     4.107 ms,   1.562 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     2.218 ms, min     2.204 ms,   2.904 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_fused              batch  1 median     2.303 ms, min     2.286 ms,   2.796 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_benchmark          batch  1 median     2.719 ms, min     2.663 ms,   2.369 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  vmult_bk3                batch  1 median       2.6 ms, min     2.589 ms,   2.477 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize       batch  1 median     3.363 ms, min     3.343 ms,   1.915 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  residual_linearize_fused batch  1 median     3.538 ms, min      3.51 ms,    1.82 GDoF/s (median), rel. difference 1.61e-13, non-finite 0
+  linearized               batch  1 median     1.614 ms, min     1.609 ms,    3.99 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     1.724 ms, min     1.716 ms,   3.735 GDoF/s (median), rel. difference 6.53e-17, non-finite 0
+  diagonal                 batch  1 median     5.022 ms, min      5.01 ms,   1.282 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 2221 MiB (of 40960)
+
+=============== ogden5, degree 4, target 16000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=65536 (2x1x1, 5 refinements) dofs=12830211 number=double
+  setup 24.9 s, device memory per rank: max 2.19 GiB, of which operator + vectors 1.77 GiB (148 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 1.65 GiB (138 bytes/dof)
+  vmult_dealii             batch  1 median     8.156 ms, min     8.091 ms,   1.573 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     4.351 ms, min      4.33 ms,   2.949 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_fused              batch  1 median     4.551 ms, min     4.522 ms,   2.819 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_benchmark          batch  1 median     5.272 ms, min     5.179 ms,   2.434 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  vmult_bk3                batch  1 median     5.115 ms, min     5.081 ms,   2.508 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize       batch  1 median     6.616 ms, min     6.574 ms,   1.939 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  residual_linearize_fused batch  1 median     6.998 ms, min     6.934 ms,   1.834 GDoF/s (median), rel. difference 2.12e-13, non-finite 0
+  linearized               batch  1 median     3.127 ms, min      3.11 ms,   4.104 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     3.343 ms, min     3.339 ms,   3.838 GDoF/s (median), rel. difference 7.50e-17, non-finite 0
+  diagonal                 batch  1 median     9.866 ms, min     9.849 ms,     1.3 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 3933 MiB (of 40960)
+
+=============== ogden5, degree 4, target 32000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=131072 (2x2x1, 5 refinements) dofs=25560963 number=double
+  setup 51.9 s, device memory per rank: max 3.89 GiB, of which operator + vectors 3.47 GiB (146 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 3.3 GiB (138 bytes/dof)
+  vmult_dealii             batch  1 median     13.74 ms, min     13.25 ms,   1.861 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     8.571 ms, min     8.559 ms,   2.982 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_fused              batch  1 median     9.105 ms, min     9.042 ms,   2.807 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_benchmark          batch  1 median     10.53 ms, min      10.5 ms,   2.427 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  vmult_bk3                batch  1 median     10.11 ms, min     10.04 ms,   2.529 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize       batch  1 median      13.3 ms, min     13.14 ms,   1.921 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  residual_linearize_fused batch  1 median      13.9 ms, min     13.82 ms,   1.838 GDoF/s (median), rel. difference 3.18e-13, non-finite 0
+  linearized               batch  1 median     6.243 ms, min     6.223 ms,   4.094 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     6.602 ms, min     6.597 ms,   3.872 GDoF/s (median), rel. difference 8.50e-17, non-finite 0
+  diagonal                 batch  1 median     19.64 ms, min     19.58 ms,   1.302 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 7357 MiB (of 40960)
+
+=============== ogden5, degree 4, target 64000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=262144 (1x1x1, 6 refinements) dofs=50923779 number=double
+  setup 103 s, device memory per rank: max 7.27 GiB, of which operator + vectors 6.85 GiB (144 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 6.59 GiB (139 bytes/dof)
+  vmult_dealii             batch  1 median     26.49 ms, min     26.31 ms,   1.922 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     17.09 ms, min     17.06 ms,   2.981 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_fused              batch  1 median     18.21 ms, min     18.11 ms,   2.797 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_benchmark          batch  1 median     19.31 ms, min     19.16 ms,   2.637 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  vmult_bk3                batch  1 median     20.08 ms, min        20 ms,   2.536 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize       batch  1 median     26.49 ms, min     26.33 ms,   1.922 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  residual_linearize_fused batch  1 median     27.93 ms, min     27.76 ms,   1.823 GDoF/s (median), rel. difference 6.40e-13, non-finite 0
+  linearized               batch  1 median     12.28 ms, min     12.27 ms,   4.147 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     13.02 ms, min     13.01 ms,   3.912 GDoF/s (median), rel. difference 1.25e-16, non-finite 0
+  diagonal                 batch  1 median     38.89 ms, min     38.86 ms,   1.309 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 14197 MiB (of 40960)
+
+=============== ogden5, degree 4, target 128000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=524288 (2x1x1, 6 refinements) dofs=101649411 number=double
+  setup 206 s, device memory per rank: max 14 GiB, of which operator + vectors 13.6 GiB (144 bytes/dof)
+  stored linearization data (27 numbers per point) per rank: max 13.2 GiB (139 bytes/dof)
+  vmult_dealii             batch  1 median     54.37 ms, min     54.16 ms,    1.87 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  vmult_batched            batch  1 median     34.04 ms, min        34 ms,   2.986 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_fused              batch  1 median     36.32 ms, min      36.2 ms,   2.799 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_benchmark          batch  1 median     38.91 ms, min     38.67 ms,   2.612 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  vmult_bk3                batch  1 median     40.04 ms, min     39.88 ms,   2.538 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize       batch  1 median     53.04 ms, min     52.78 ms,   1.916 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  residual_linearize_fused batch  1 median     55.63 ms, min     55.25 ms,   1.827 GDoF/s (median), rel. difference 8.29e-13, non-finite 0
+  linearized               batch  1 median     24.27 ms, min     24.25 ms,   4.188 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+  linearized_fused         batch  1 median     26.04 ms, min     26.03 ms,   3.904 GDoF/s (median), rel. difference 1.39e-16, non-finite 0
+  diagonal                 batch  1 median     77.54 ms, min     77.48 ms,   1.311 GDoF/s (median), rel. difference 0.00e+00, non-finite 0
+
+peak GPU memory during the run: 27865 MiB (of 40960)
+
+=============== ogden5, degree 4, target 256000000.0 DoFs
+ogden5 degree=4 n_q_points_1d=5 ranks=1 cells=1048576 (2x2x1, 6 refinements) dofs=202903299 number=double
+  setup 424 s, device memory per rank: max 27.5 GiB, of which operator + vectors 27.1 GiB (144 bytes/dof)
+terminate called after throwing an instance of 'Kokkos::Experimental::BadAlloc'
+  what():  Kokkos ERROR: Cuda memory space failed to allocate 26.37 GiB (label="ElasticityOperator linearization data").
+[a0904:3233393] *** Process received signal ***
+[a0904:3233393] Signal: Aborted (6)
+[a0904:3233393] Signal code:  (-6)
+[a0904:3233393] [ 0] /lib64/libc.so.6(+0x3fb30)[0x15061943fb30]
+[a0904:3233393] [ 1] /lib64/libc.so.6(+0x8d34c)[0x15061948d34c]
+[a0904:3233393] [ 2] /lib64/libc.so.6(raise+0x16)[0x15061943fa86]
+[a0904:3233393] [ 3] /lib64/libc.so.6(abort+0xd3)[0x150619429873]
+[a0904:3233393] [ 4] /lib64/libstdc++.so.6(+0xa1b01)[0x1506198a1b01]
+[a0904:3233393] [ 5] /lib64/libstdc++.so.6(+0xad4fc)[0x1506198ad4fc]
+[a0904:3233393] [ 6] /lib64/libstdc++.so.6(+0xad567)[0x1506198ad567]
+[a0904:3233393] [ 7] /lib64/libstdc++.so.6(+0xad7c9)[0x1506198ad7c9]
+[a0904:3233393] [ 8] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl15throw_bad_allocESt17basic_string_viewIcSt11char_traitsIcEEmS4_+0x54)[0x150619b4521f]
+[a0904:3233393] [ 9] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace13impl_allocateEPKcmm28Kokkos_Profiling_SpaceHandle+0x20d)[0x150619b7753d]
+[a0904:3233393] [10] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZNK6Kokkos9CudaSpace8allocateEPKcmm+0x57)[0x150619b775a7]
+[a0904:3233393] [11] /home/hpc/k108eb/k108eb18/sw/kokkos-5.2.2-a100/lib64/libkokkoscore.so.5.2(_ZN6Kokkos4Impl44HostInaccessibleSharedAllocationRecordCommonINS_9CudaSpaceEEC2ERKS2_RKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEEmPFvPNS0_22SharedAllocationRecordIvvEEE+0x33)[0x150619b79db3]
+[a0904:3233393] [12] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0xbc5ef5]
+[a0904:3233393] [13] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program[0xbc61f0]
+[a0904:3233393] [14] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_ZN6dealii8Portable18ElasticityOperatorILi3ELi4EdNS0_13OgdenMaterialILi3EdLNS0_11EigenSolverE1ELNS0_18OgdenLinearizationE4EEELi5EE18residual_and_storeILb0EEEvRNS_13LinearAlgebra11distributed6VectorIdNS_11MemorySpace7DefaultEEERKSD_+0x72)[0xbe5cf2]
+[a0904:3233393] [15] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_Z3runILi4EN6dealii8Portable13OgdenMaterialILi3EdLNS1_11EigenSolverE1ELNS1_18OgdenLinearizationE4EEEEidijRKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE+0xb26)[0xc022c6]
+[a0904:3233393] [16] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(main+0xa78)[0x63bc58]
+[a0904:3233393] [17] /lib64/libc.so.6(+0x2a610)[0x15061942a610]
+[a0904:3233393] [18] /lib64/libc.so.6(__libc_start_main+0x80)[0x15061942a6c0]
+[a0904:3233393] [19] /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/build-a100-double/performance_tests/elasticity_residual/program(_start+0x25)[0x643185]
+[a0904:3233393] *** End of error message ***
+timeout: the monitored command dumped core
+/var/tmp/slurmd_spool/job5155333/slurm_script: line 46: 3233392 Aborted                 timeout $RUN_TIMEOUT $PROGRAM $degree $dofs $REPS 0 $material
+peak GPU memory during the run: 28201 MiB (of 40960)
+ogden5 degree 4: run failed or timed out at 256000000.0 DoFs, next one
+
+=============== summary
+
+linear degree 4 target 1e6: exit 0, peak 499 MiB
+linear degree 4 target 2000000.0: exit 0, peak 531 MiB
+linear degree 4 target 4000000.0: exit 0, peak 633 MiB
+linear degree 4 target 8000000.0: exit 0, peak 1377 MiB
+linear degree 4 target 16000000.0: exit 0, peak 2243 MiB
+linear degree 4 target 32000000.0: exit 0, peak 3979 MiB
+linear degree 4 target 64000000.0: exit 0, peak 7443 MiB
+linear degree 4 target 128000000.0: exit 0, peak 14361 MiB
+linear degree 4 target 256000000.0: exit 0, peak 28201 MiB
+svk degree 4 target 1e6: exit 0, peak 496 MiB
+svk degree 4 target 2000000.0: exit 0, peak 801 MiB
+svk degree 4 target 4000000.0: exit 0, peak 945 MiB
+svk degree 4 target 8000000.0: exit 0, peak 1659 MiB
+svk degree 4 target 16000000.0: exit 0, peak 2807 MiB
+svk degree 4 target 32000000.0: exit 0, peak 5105 MiB
+svk degree 4 target 64000000.0: exit 0, peak 9695 MiB
+svk degree 4 target 128000000.0: exit 0, peak 18863 MiB
+svk degree 4 target 256000000.0: exit 0, peak 37203 MiB
+svk0 degree 4 target 1e6: exit 0, peak 619 MiB
+svk0 degree 4 target 2000000.0: exit 0, peak 729 MiB
+svk0 degree 4 target 4000000.0: exit 0, peak 945 MiB
+svk0 degree 4 target 8000000.0: exit 0, peak 1377 MiB
+svk0 degree 4 target 16000000.0: exit 0, peak 2243 MiB
+svk0 degree 4 target 32000000.0: exit 0, peak 3979 MiB
+svk0 degree 4 target 64000000.0: exit 0, peak 7443 MiB
+svk0 degree 4 target 128000000.0: exit 0, peak 14361 MiB
+svk0 degree 4 target 256000000.0: exit 0, peak 28201 MiB
+ogden degree 4 target 1e6: exit 0, peak 619 MiB
+ogden degree 4 target 2000000.0: exit 0, peak 729 MiB
+ogden degree 4 target 4000000.0: exit 0, peak 1089 MiB
+ogden degree 4 target 8000000.0: exit 0, peak 1659 MiB
+ogden degree 4 target 16000000.0: exit 0, peak 2809 MiB
+ogden degree 4 target 32000000.0: exit 0, peak 5107 MiB
+ogden degree 4 target 64000000.0: exit 0, peak 9697 MiB
+ogden degree 4 target 128000000.0: exit 0, peak 18865 MiB
+ogden degree 4 target 256000000.0: exit 0, peak 37205 MiB
+ogden0 degree 4 target 1e6: exit 0, peak 621 MiB
+ogden0 degree 4 target 2000000.0: exit 0, peak 857 MiB
+ogden0 degree 4 target 4000000.0: exit 0, peak 947 MiB
+ogden0 degree 4 target 8000000.0: exit 0, peak 1505 MiB
+ogden0 degree 4 target 16000000.0: exit 0, peak 2371 MiB
+ogden0 degree 4 target 32000000.0: exit 0, peak 4107 MiB
+ogden0 degree 4 target 64000000.0: exit 0, peak 7571 MiB
+ogden0 degree 4 target 128000000.0: exit 0, peak 14489 MiB
+ogden0 degree 4 target 256000000.0: exit 0, peak 28329 MiB
+ogden2 degree 4 target 1e6: exit 0, peak 501 MiB
+ogden2 degree 4 target 2000000.0: exit 0, peak 729 MiB
+ogden2 degree 4 target 4000000.0: exit 0, peak 1183 MiB
+ogden2 degree 4 target 8000000.0: exit 0, peak 1849 MiB
+ogden2 degree 4 target 16000000.0: exit 0, peak 3183 MiB
+ogden2 degree 4 target 32000000.0: exit 0, peak 5857 MiB
+ogden2 degree 4 target 64000000.0: exit 0, peak 11197 MiB
+ogden2 degree 4 target 128000000.0: exit 0, peak 21865 MiB
+ogden2 degree 4 target 256000000.0: exit 134, peak 28201 MiB
+ogden3 degree 4 target 1e6: exit 0, peak 691 MiB
+ogden3 degree 4 target 2000000.0: exit 0, peak 871 MiB
+ogden3 degree 4 target 4000000.0: exit 0, peak 1229 MiB
+ogden3 degree 4 target 8000000.0: exit 0, peak 1943 MiB
+ogden3 degree 4 target 16000000.0: exit 0, peak 3371 MiB
+ogden3 degree 4 target 32000000.0: exit 0, peak 6233 MiB
+ogden3 degree 4 target 64000000.0: exit 0, peak 11947 MiB
+ogden3 degree 4 target 128000000.0: exit 0, peak 23365 MiB
+ogden3 degree 4 target 256000000.0: exit 134, peak 28201 MiB
+ogden4 degree 4 target 1e6: exit 0, peak 719 MiB
+ogden4 degree 4 target 2000000.0: exit 0, peak 729 MiB
+ogden4 degree 4 target 4000000.0: exit 0, peak 1339 MiB
+ogden4 degree 4 target 8000000.0: exit 0, peak 2159 MiB
+ogden4 degree 4 target 16000000.0: exit 0, peak 3809 MiB
+ogden4 degree 4 target 32000000.0: exit 0, peak 7107 MiB
+ogden4 degree 4 target 64000000.0: exit 0, peak 13697 MiB
+ogden4 degree 4 target 128000000.0: exit 0, peak 26865 MiB
+ogden4 degree 4 target 256000000.0: exit 134, peak 28201 MiB
+ogden5 degree 4 target 1e6: exit 0, peak 725 MiB
+ogden5 degree 4 target 2000000.0: exit 0, peak 941 MiB
+ogden5 degree 4 target 4000000.0: exit 0, peak 1369 MiB
+ogden5 degree 4 target 8000000.0: exit 0, peak 2221 MiB
+ogden5 degree 4 target 16000000.0: exit 0, peak 3933 MiB
+ogden5 degree 4 target 32000000.0: exit 0, peak 7357 MiB
+ogden5 degree 4 target 64000000.0: exit 0, peak 14197 MiB
+ogden5 degree 4 target 128000000.0: exit 0, peak 27865 MiB
+ogden5 degree 4 target 256000000.0: exit 134, peak 28201 MiB
+=== JOB_STATISTICS ===
+=== current date     : Tue Dec  8 15:00:18 CET 2026
+= Job-ID             : 5155333 on alex
+= Job-Name           : elasticity-residual
+= Job-Command        : /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent/scripts/elasticity_residual_alex.sbatch
+= Initial workdir    : /home/hpc/k108eb/k108eb18/codes/dealiiX-float-tangent
+= Queue/Partition    : a100
+= Slurm account      : k108eb with QOS=normal
+= Features           : a100_40
+= Requested resources:  for 03:00:00
+= Elapsed runtime    : 02:07:29
+= Total RAM usage    : 17.8 GiB of assigned  GiB (%)
+= Node list          : a0904
+= Subm/Elig/Start/End: 2026-12-08T12:30:19 / 2026-12-08T12:49:39 / 2026-12-08T12:52:49 / 2026-12-08T15:00:18
+======================
+=== Quota infos ======
+    Path                 Used     SoftQ    HardQ    Gracetime  Filec    FileQ    FiHaQ    FileGrace    
+    /home/hpc              31.2G   104.9G   209.7G        N/A     227K     300K     400K        N/A    
+    /home/vault             0.0K  1048.6G  2097.2G        N/A       1      200K     400K        N/A    
+    /home/atuin          1944.1M     0.0K     0.0K        N/A      58K                          N/A    
+    /lustre                 4.0K     0.0K     0.0K        N/A       1       80K     250K        N/A    
+======================
+=== GPU utilization ==
+gpu_name, gpu_bus_id, pid, gpu_utilization [%], mem_utilization [%], max_memory_usage [MiB], time [ms]
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2035399, 0 %, 0 %, 612 MiB, 4601 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2036879, 0 %, 0 %, 722 MiB, 5256 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2038287, 1 %, 0 %, 938 MiB, 8023 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2040150, 0 %, 0 %, 1370 MiB, 12922 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2042833, 1 %, 0 %, 2236 MiB, 23500 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2047130, 1 %, 0 %, 3972 MiB, 45417 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2055354, 1 %, 0 %, 7436 MiB, 91058 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2071138, 1 %, 0 %, 14354 MiB, 179392 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2101464, 1 %, 0 %, 28194 MiB, 340516 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2159459, 0 %, 0 %, 648 MiB, 3575 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2160434, 0 %, 0 %, 794 MiB, 5004 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2161829, 3 %, 1 %, 1080 MiB, 7827 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2163430, 0 %, 0 %, 1652 MiB, 13276 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2166106, 2 %, 1 %, 2800 MiB, 25363 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2170745, 2 %, 1 %, 5098 MiB, 48010 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2179259, 3 %, 1 %, 9688 MiB, 93333 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2195175, 3 %, 1 %, 18856 MiB, 183105 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2226366, 3 %, 1 %, 37196 MiB, 356623 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2286987, 0 %, 0 %, 612 MiB, 4154 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2288063, 3 %, 0 %, 722 MiB, 5142 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2289315, 0 %, 0 %, 938 MiB, 8022 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2291207, 0 %, 0 %, 1370 MiB, 13747 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2293943, 2 %, 1 %, 2236 MiB, 24588 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2298639, 3 %, 1 %, 3972 MiB, 46166 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2306799, 3 %, 1 %, 7436 MiB, 93812 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2322865, 3 %, 1 %, 14354 MiB, 184970 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2354179, 4 %, 1 %, 28194 MiB, 349819 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2413201, 0 %, 0 %, 650 MiB, 3915 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2414223, 0 %, 0 %, 796 MiB, 5709 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2415594, 4 %, 1 %, 1082 MiB, 9300 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2417584, 3 %, 1 %, 1654 MiB, 16024 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2420592, 3 %, 1 %, 2802 MiB, 28948 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2426141, 4 %, 1 %, 5100 MiB, 55570 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2435868, 5 %, 1 %, 9690 MiB, 112337 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2455165, 5 %, 1 %, 18858 MiB, 222568 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2492964, 5 %, 1 %, 37198 MiB, 424906 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2564321, 0 %, 0 %, 740 MiB, 4126 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2565491, 3 %, 0 %, 850 MiB, 5573 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2566809, 0 %, 0 %, 1066 MiB, 9271 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2568759, 4 %, 1 %, 1498 MiB, 16322 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2571969, 6 %, 1 %, 2364 MiB, 29184 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2577270, 5 %, 1 %, 4100 MiB, 58327 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2587360, 6 %, 1 %, 7564 MiB, 109665 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2605845, 7 %, 1 %, 14482 MiB, 217013 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2642689, 6 %, 1 %, 28322 MiB, 447191 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2718179, 3 %, 0 %, 674 MiB, 4029 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2719217, 0 %, 0 %, 842 MiB, 5652 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2720671, 0 %, 0 %, 1176 MiB, 8885 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2722407, 4 %, 1 %, 1842 MiB, 16092 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2725452, 3 %, 1 %, 3176 MiB, 30042 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2730978, 5 %, 1 %, 5850 MiB, 55179 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2740437, 4 %, 1 %, 11190 MiB, 107215 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2758914, 5 %, 1 %, 21858 MiB, 213737 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2795200, 0 %, 0 %, 28194 MiB, 397129 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2862355, 0 %, 0 %, 686 MiB, 3997 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2863374, 0 %, 0 %, 866 MiB, 5651 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2864680, 0 %, 0 %, 1222 MiB, 9674 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2866836, 0 %, 0 %, 1936 MiB, 15538 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2869841, 5 %, 1 %, 3364 MiB, 29817 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2875310, 4 %, 1 %, 6226 MiB, 55245 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2885016, 4 %, 1 %, 11940 MiB, 107097 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2903358, 5 %, 1 %, 23358 MiB, 221202 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 2940435, 0 %, 0 %, 28194 MiB, 393577 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3006814, 1 %, 0 %, 712 MiB, 4115 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3007879, 4 %, 1 %, 920 MiB, 5508 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3009162, 0 %, 0 %, 1332 MiB, 9350 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3011279, 1 %, 0 %, 2154 MiB, 15543 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3014182, 2 %, 0 %, 3802 MiB, 28794 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3019500, 4 %, 1 %, 7100 MiB, 57168 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3029404, 4 %, 1 %, 13690 MiB, 111954 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3048519, 5 %, 1 %, 26858 MiB, 213000 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3084324, 0 %, 0 %, 28194 MiB, 412176 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3153685, 0 %, 0 %, 720 MiB, 4092 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3154756, 2 %, 0 %, 936 MiB, 5607 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3156217, 0 %, 0 %, 1362 MiB, 9171 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3158102, 0 %, 0 %, 2216 MiB, 15905 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3161216, 4 %, 1 %, 3926 MiB, 28710 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3166450, 4 %, 1 %, 7350 MiB, 57260 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3176528, 4 %, 1 %, 14190 MiB, 111458 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3196079, 4 %, 1 %, 27858 MiB, 220682 ms
+NVIDIA A100-SXM4-40GB, 00000000:D1:00.0, 3233393, 0 %, 0 %, 28194 MiB, 426984 ms
