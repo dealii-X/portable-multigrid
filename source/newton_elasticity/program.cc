@@ -60,7 +60,7 @@
 // reference and current alveolar area and the mean surface tension.
 //
 // --pmg preconditions CG by polynomial multigrid (tangent_pmg.h): degrees
-// p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 5), CG to
+// p, p / 2, ..., 1, Chebyshev of degree --smoothing-degree (default 3), CG to
 // the relative --coarse-tol (default 1e-3) on degree 1, flexible CG outside
 // (--outer=fcg) or plain CG (--outer=cg). With a deal.II with
 // Trilinos Tpetra + MueLu, --coarse=amg-cg preconditions that CG by a MueLu
@@ -263,7 +263,7 @@ struct Options
   bool           smoother_eigenvalues = false;
   unsigned int   amg_eig_iterations   = 30;
   bool           macroscopic          = false;
-  unsigned int   smoothing_degree     = 5;
+  unsigned int   smoothing_degree     = 3;
   unsigned int   newton_max           = 30;
 
   // --surface-tension: none, constant or wiechert; time of load step k: k dt
