@@ -8,14 +8,17 @@
 //   vmult_bk3        the BK3-style counterpart of the benchmark kernel (shape
 //                    data in shared memory, separate gather and scatter, BK3's
 //                    persistent teams), strided loops
+//   vmult_portable   the portable successor of the benchmark kernel (components
+//                    swept together, its own batch size, persistent teams)
 // The mesh is a box of 2^k cubes (k = 3 refinements + 0, 1 or 2 directions
 // split once more), deformed so that every cell is a general one and all
 // variants read the geometry per quadrature point; homogeneous Dirichlet
 // conditions on the boundary. Times are the maximum over the ranks, after
 // warm-up; |A src - A_dealii src| / |A_dealii src| checks that the variants agree.
-// All variants but vmult_dealii (one cell per team) run with the same batch:
-// cells_per_batch, or with 0 the default (best warp filling, at most 128
-// threads per batch). Every line prints the batch it ran with.
+// All variants but vmult_dealii (one cell per team) and vmult_portable (its
+// own rule) run with the same batch: cells_per_batch, or with 0 the default
+// (best warp filling, at most 128 threads per batch). Every line prints the
+// batch it ran with.
 //
 //   ./program degree [n_dofs (default 1e7)] [n_repetitions (default 20)]
 //             [cells_per_batch (default 0)]
@@ -171,7 +174,8 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
     {"vmult_batched", op.cells_per_batch_batched(), [&]() { op.vmult_batched(dst, src); }},
     {"vmult_fused", op.cells_per_batch_batched(), [&]() { op.vmult_fused(dst, src); }},
     {"vmult_benchmark", op.cells_per_batch_benchmark(), [&]() { op.vmult_benchmark(dst, src); }},
-    {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }}};
+    {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }},
+    {"vmult_portable", op.cells_per_batch_portable(), [&]() { op.vmult_portable(dst, src); }}};
 
   double reference_norm = 0.;
   for (const auto &[name, batch, vmult] : variants)
