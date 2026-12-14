@@ -1,0 +1,5 @@
+
+DEAL::hexahedra degree 1, dofs = 192, 6 modes: OK
+DEAL::tetrahedra degree 1, dofs = 192, 6 modes: OK
+DEAL::hexahedra degree 2, dofs = 1029, 6 modes: OK
+DEAL::tetrahedra degree 2, dofs = 948, 6 modes: OK

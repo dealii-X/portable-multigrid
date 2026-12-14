@@ -107,6 +107,53 @@ struct DeviceCrsAccess
 
 
 
+// The rigid body modes of DoFTools::extract_rigid_body_modes() (translations
+// e_k, rotations p x e_k) on the locally owned DoFs, in one pass over the
+// mapped vertices if all DoFs sit on vertices, dim per vertex (degree 1);
+// otherwise by DoFTools (dim (dim + 1) / 2 passes of VectorTools::interpolate)
+template <int dim>
+std::vector<std::vector<double>>
+rigid_body_modes(const Mapping<dim> &mapping, const DoFHandler<dim> &dof_handler)
+{
+  const FiniteElement<dim> &fe         = dof_handler.get_fe();
+  const unsigned int        n_vertices = fe.reference_cell().n_vertices();
+  if (fe.n_dofs_per_vertex() != dim || fe.n_dofs_per_cell() != dim * n_vertices)
+    return DoFTools::extract_rigid_body_modes(mapping, dof_handler);
+
+  constexpr unsigned int           n_modes = dim * (dim + 1) / 2;
+  const IndexSet                  &owned   = dof_handler.locally_owned_dofs();
+  std::vector<std::vector<double>> modes(n_modes, std::vector<double>(owned.n_elements()));
+
+  std::vector<types::global_dof_index> dof_indices(fe.n_dofs_per_cell());
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      {
+        cell->get_dof_indices(dof_indices);
+        const auto vertices = mapping.get_vertices(cell);
+        // vertex DoFs come first, dim per vertex
+        for (unsigned int i = 0; i < dof_indices.size(); ++i)
+          {
+            if (!owned.is_element(dof_indices[i]))
+              continue;
+            const auto         row = owned.index_within_set(dof_indices[i]);
+            const auto        &p   = vertices[i / dim];
+            const unsigned int c   = fe.system_to_component_index(i).first;
+            for (unsigned int k = 0; k < dim; ++k)
+              modes[k][row] = (c == k) ? 1. : 0.;
+            if constexpr (dim == 2)
+              modes[2][row] = (c == 0) ? p[1] : -p[0]; // p x e_z
+            else if constexpr (dim == 3)
+              for (unsigned int k = 0; k < 3; ++k) // p x e_k
+                modes[3 + k][row] = (c == (k + 1) % 3) ? p[(k + 2) % 3] :
+                                    (c == (k + 2) % 3) ? -p[(k + 1) % 3] :
+                                                         0.;
+          }
+      }
+  return modes;
+}
+
+
+
 template <int dim, typename Number, typename Material>
 class TangentMueLu
 {
@@ -271,7 +318,7 @@ TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>         
   // node (symmetry), an aggregate could get a zero null space column
   timing = nullptr;
   timing = std::make_unique<SolverTimings::Scope>("setup: p-multigrid: rigid body modes");
-  modes  = DoFTools::extract_rigid_body_modes(mapping, dof_handler);
+  modes  = rigid_body_modes(mapping, dof_handler);
 }
 
 
