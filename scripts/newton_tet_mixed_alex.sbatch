@@ -29,7 +29,7 @@
 #   LOAD_STEPS=10
 #   OPTIONS="--pmg --coarse=amg --outer=cg --amg-adaptive=3 --first-step=0.01 --extrapolate"
 #   AMG_PARAM=""   one MueLu parameter, passed as one --amg-param (may contain
-#                  spaces), e.g. "matrixmatrix: kernel params>cuda: algorithm=SPGEMM_KK"
+#                  spaces), e.g. "aggregation: drop tol=0.02"
 #   RUN_TIMEOUT=2400   seconds per program run
 #   BUILD=$HOME/codes/dealiiX-portable-multigrid/build-a100
 #   BUILD_MIXED=$BUILD-tet-mixed  BUILD_FLEVELS=$BUILD-tet-flevels
