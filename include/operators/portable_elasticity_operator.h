@@ -32,6 +32,7 @@
 #include "kernels/portable_local_elasticity_operator.h"
 #include "matrix_free_dealii/portable_batched_cell_loop.h"
 #include "matrix_free_dealii/portable_batched_fe_evaluation.h"
+#include "matrix_free_dealii/portable_constrained_dof.h"
 
 DEAL_II_NAMESPACE_OPEN
 
@@ -65,7 +66,7 @@ namespace Portable
         if (cell >= n_cells)
           return 0;
         const types::global_dof_index dof = index(c, cell, i, j, k);
-        return (dof == numbers::invalid_unsigned_int) ? number(0) : src[dof];
+        return Copy::Portable::internal::is_constrained_dof_index(dof) ? number(0) : src[dof];
       }
 
       KOKKOS_INLINE_FUNCTION void
@@ -79,7 +80,7 @@ namespace Portable
         if (cell >= n_cells)
           return;
         const types::global_dof_index dof = index(c, cell, i, j, k);
-        if (dof == numbers::invalid_unsigned_int)
+        if (Copy::Portable::internal::is_constrained_dof_index(dof))
           return;
         if (use_coloring)
           dst[dof] += value;
@@ -826,7 +827,7 @@ namespace Portable
             for (unsigned int c = 0; c < dim; ++c)
               {
                 const auto index = local_to_global(i + n_scalar_dofs * c, cell);
-                if (index != numbers::invalid_unsigned_int && index < n_owned)
+                if (!Copy::Portable::internal::is_constrained_dof_index(index) && index < n_owned)
                   values(index) = static_cast<number>(factor[c] * (x[c] - x0[c]));
               }
           });

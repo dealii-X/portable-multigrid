@@ -21,6 +21,7 @@
 
 #include "matrix_free_dealii/portable_batched_evaluation_kernels.h"
 #include "matrix_free_dealii/portable_batched_hanging_nodes.h"
+#include "matrix_free_dealii/portable_constrained_dof.h"
 
 namespace Copy
 {
@@ -559,9 +560,7 @@ namespace Copy
                   Number value[n_dofs_1d];
                   for (int k = 0; k < n_dofs_1d; ++k)
                     // Dirichlet constrained DoFs read as zero
-                    value[k] = (index[k] == numbers::invalid_unsigned_int) ?
-                                 Number(0) :
-                                 src[index[k]];
+                    value[k] = is_constrained_dof_index(index[k]) ? Number(0) : src[index[k]];
                   for (int k = 0; k < n_dofs_1d; ++k)
                     shared_data->values(b * n_dofs + line + k * n_lines, c) =
                       value[k];
@@ -621,7 +620,7 @@ namespace Copy
                     {
                       const types::global_dof_index index =
                         precomputed_data->local_to_global(dof + n_dofs * c, cell);
-                      if (index != numbers::invalid_unsigned_int)
+                      if (!is_constrained_dof_index(index))
                         dst[index] += shared_data->values(i, c);
                     }
                 });
@@ -637,7 +636,7 @@ namespace Copy
                     {
                       const types::global_dof_index index =
                         precomputed_data->local_to_global(dof + n_dofs * c, cell);
-                      if (index != numbers::invalid_unsigned_int)
+                      if (!is_constrained_dof_index(index))
                         Kokkos::atomic_add(&dst[index],
                                            shared_data->values(i, c));
                     }

@@ -12,6 +12,7 @@
 #include <type_traits>
 
 #include "kernels/portable_symmetric_eigenbasis.h"
+#include "matrix_free_dealii/portable_constrained_dof.h"
 
 DEAL_II_NAMESPACE_OPEN
 
@@ -1341,13 +1342,13 @@ namespace Portable
                                  const int  cell = first_cell + t / static_cast<int>(n_scalar_dofs);
                                  const int  i    = t % static_cast<int>(n_scalar_dofs);
                                  const auto column = precomputed.local_to_global(j, cell);
-                                 if (column == numbers::invalid_unsigned_int)
+                                 if (Copy::Portable::internal::is_constrained_dof_index(column))
                                    return;
                                  for (unsigned int c = 0; c < dim; ++c)
                                    {
                                      const auto row =
                                        precomputed.local_to_global(i + n_scalar_dofs * c, cell);
-                                     if (row != numbers::invalid_unsigned_int)
+                                     if (!Copy::Portable::internal::is_constrained_dof_index(row))
                                        matrix.add(row, column, values(t, c));
                                    }
                                });
