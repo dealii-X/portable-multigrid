@@ -559,6 +559,9 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
     MueLu::VerboseObject::SetMueLuOStream(
       Teuchos::fancyOStream(Teuchos::rcp(new Teuchos::oblackholestream())));
   list.set("number of equations", dim);
+  // a singleton aggregate (left by phase 3 on some partitions) cannot carry
+  // the rigid body modes: on a coordinate axis a zero null space column
+  list.set("aggregation: phase3 avoid singletons", true);
   // native KokkosKernels spgemm: the default cuSPARSE one sizes its work
   // buffer by the products of A*P and fails at p=2 n=48 on 80 GB
   list.sublist("matrixmatrix: kernel params").set("cuda: algorithm", "SPGEMM_KK");
