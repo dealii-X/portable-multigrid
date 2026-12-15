@@ -112,6 +112,40 @@ namespace Portable
 
 
 
+    // dst[indices(i)] = value
+    template <typename number>
+    void
+    set_values(const Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space> &indices,
+               const number                                                            value,
+               number                                                                 *dst)
+    {
+      Kokkos::parallel_for(
+        "ElasticityOperator set values",
+        Kokkos::RangePolicy<MemorySpace::Default::kokkos_space::execution_space>(0,
+                                                                                 indices.extent(0)),
+        KOKKOS_LAMBDA(const std::size_t i) { dst[indices(i)] = value; });
+      Kokkos::fence();
+    }
+
+
+
+    // dst[indices(i)] = src[indices(i)]
+    template <typename number>
+    void
+    copy_values(const Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space> &indices,
+                const number                                                           *src,
+                number                                                                 *dst)
+    {
+      Kokkos::parallel_for(
+        "ElasticityOperator copy values",
+        Kokkos::RangePolicy<MemorySpace::Default::kokkos_space::execution_space>(0,
+                                                                                 indices.extent(0)),
+        KOKKOS_LAMBDA(const std::size_t i) { dst[indices(i)] = src[indices(i)]; });
+      Kokkos::fence();
+    }
+
+
+
     // The geometry of the cells of one color in the layout of
     // Benchmark::LinearElasticityKernel: [cell][entry][a][b][c] with entry 0 =
     // JxW and 1 + 3 d + e = d xi_d / d x_e, x along a (the point
@@ -156,8 +190,8 @@ namespace Portable
 
 
   // (grad v, material.stress(grad u)) for a vector-valued FE_Q system with
-  // dim components. vmult() uses the batched FEEvaluation, vmult_dealii()
-  // the cell-wise one of deal.II; both run the same LocalElasticityOperator.
+  // dim components. vmult() uses the batched FEEvaluation;
+  // ElasticityOperatorDealii is the same with deal.II's cell-wise one.
   template <int dim,
             int fe_degree,
             typename number,
@@ -182,13 +216,10 @@ namespace Portable
     vmult(VectorType &dst, const VectorType &src) const override;
 
     void
-    vmult_dealii(VectorType &dst, const VectorType &src) const;
-
-    void
     vmult_batched(VectorType &dst, const VectorType &src) const;
 
     // The kernel of the dealii-X benchmarks (kernels/elasticity_benchmark_kernel.h)
-    // on the geometry of matrix_free, with gather and scatter on the global
+    // on the geometry of cell_data, with gather and scatter on the global
     // vectors: dim = 3, no hanging nodes.
     void
     vmult_benchmark(VectorType &dst, const VectorType &src) const;
@@ -290,14 +321,9 @@ namespace Portable
 
     // the diagonal of the operator linearized at u, 1 on the constrained DoFs,
     // with kernels/portable_elasticity_diagonal_kernel.h; with hanging nodes
-    // as compute_linearized_diagonal_dealii()
+    // with MatrixFreeTools::compute_diagonal()
     void
     compute_linearized_diagonal(VectorType &diagonal, const VectorType &u) const;
-
-    // the same with MatrixFreeTools::compute_diagonal(); level 0: from the
-    // data of its base material, stored for this call
-    void
-    compute_linearized_diagonal_dealii(VectorType &diagonal, const VectorType &u) const;
 
     void
     vmult_dummy(VectorType       &dst,
@@ -326,9 +352,6 @@ namespace Portable
     number
     el(const types::global_dof_index row, const types::global_dof_index col) const override;
 
-    const MatrixFree<dim, number> &
-    get_matrix_free() const;
-
     const Material &
     get_material() const;
 
@@ -344,7 +367,7 @@ namespace Portable
     bool
     use_overlap_communication_computation() const override;
 
-    // cells per batch on color 0 (vmult_dealii(): 1)
+    // cells per batch on color 0
     unsigned int
     cells_per_batch_batched() const;
 
@@ -370,14 +393,6 @@ namespace Portable
                                                        Material,
                                                        BatchedFEEvaluation,
                                                        true>;
-    using CellLocalOperator =
-      LocalElasticityOperator<dim,
-                              fe_degree,
-                              n_q_points_1d,
-                              number,
-                              Material,
-                              FEEvaluation<dim, fe_degree, n_q_points_1d, dim, number>>;
-
     template <bool fused, bool linearize>
     using LinearizationLocalOperator = LocalElasticityLinearizationOperator<dim,
                                                                             fe_degree,
@@ -455,19 +470,33 @@ namespace Portable
 
     static constexpr bool has_benchmark_kernel = dim == 3;
 
-    // vmult_benchmark() and the BK3 kernels do not support them
+    // on any rank; vmult_benchmark() and the BK3 kernels do not support them
     bool has_hanging_nodes = false;
 
-    // true if no cell on any rank has hanging-node constraints (collective)
-    bool
-    conforming_on_all_ranks() const;
+    // compute_linearized_diagonal() with MatrixFreeTools::compute_diagonal(),
+    // for matrix_free != nullptr; level 0: from the data of its base material,
+    // stored for this call
+    void
+    compute_linearized_diagonal_dealii(VectorType &diagonal, const VectorType &u) const;
 
-    MatrixFree<dim, number> matrix_free;
+    void
+    set_constrained_values(const number value, VectorType &dst) const;
 
-    // the local_to_global maps of matrix_free with 32 bit indices, read by all
-    // kernels but those of deal.II's own loops (vmult_dealii(),
-    // MatrixFreeTools::compute_diagonal())
-    std::vector<Copy::Portable::internal::batched::DoFIndices> dof_indices;
+    void
+    copy_constrained_values(const VectorType &src, VectorType &dst) const;
+
+    // the geometry, shape data and DoF indices of a Portable::MatrixFree that
+    // exists only in the constructor
+    Copy::Portable::internal::batched::CellLoopData<dim, number> cell_data;
+
+    const DoFHandler<dim> *dof_handler;
+
+    // locally owned, all constraints (also hanging nodes)
+    Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space> constrained_dofs;
+
+    // set only where compute_linearized_diagonal_dealii() is needed: with
+    // hanging nodes on any rank or a basis without tensor_symmetric kernels
+    std::shared_ptr<const MatrixFree<dim, number>> matrix_free;
 
     // cells per batch of all batched variants
     unsigned int requested_batch_size;
@@ -476,7 +505,9 @@ namespace Portable
     std::vector<BenchmarkKernel>                                            benchmark_kernels;
     std::vector<BK3Kernel>                                                  bk3_kernels;
     std::vector<PortableKernel>                                             portable_kernels;
-    std::vector<Kokkos::View<number *, MemorySpace::Default::kokkos_space>> benchmark_geometry;
+    // set up by the first call of one of them, as large as the geometry in cell_data
+    mutable std::vector<Kokkos::View<number *, MemorySpace::Default::kokkos_space>>
+      benchmark_geometry;
 
     // the linearization data of the last evaluate_residual_and_linearize*()
     typename LinearizationLocalOperator<false, true>::StoredData linearization_data;
@@ -485,7 +516,7 @@ namespace Portable
     // quadrature points of all colors
     std::size_t n_q_points_total = 0;
 
-    // matrix_free's colored graph without the FilteredIterator wrapper
+    // the colored graph of the MatrixFree without the FilteredIterator wrapper
     typename OperatorInfoBase<dim>::ColoredGraph colored_graph;
 
     Material material;
@@ -502,7 +533,8 @@ namespace Portable
     const Material                  &material,
     const bool                       overlap_communication_computation,
     const unsigned int               cells_per_batch)
-    : requested_batch_size(cells_per_batch > 0 ?
+    : dof_handler(&dof_handler)
+    , requested_batch_size(cells_per_batch > 0 ?
                              cells_per_batch :
                              Copy::Portable::internal::batched::default_batch_size(
                                Utilities::pow(n_q_points_1d, dim - 1)))
@@ -516,13 +548,52 @@ namespace Portable
     additional_data.mapping_update_flags              = update_gradients | update_JxW_values;
     additional_data.overlap_communication_computation = overlap_communication_computation;
 
-    matrix_free.reinit(
+    const auto mf = std::make_shared<MatrixFree<dim, number>>();
+    mf->reinit(
       mapping, dof_handler, constraints, QGauss<1>(n_q_points_1d), additional_data);
-    colored_graph = make_colored_graph<dim>(matrix_free.get_colored_graph());
-    dof_indices   = Copy::Portable::internal::batched::make_dof_indices(matrix_free);
-    for (unsigned int color = 0; color < colored_graph.size(); ++color)
-      n_q_points_total += static_cast<std::size_t>(matrix_free.get_data(color).n_cells) *
-                          Utilities::pow(n_q_points_1d, dim);
+    colored_graph = make_colored_graph<dim>(mf->get_colored_graph());
+    cell_data     = Copy::Portable::internal::batched::make_cell_loop_data(*mf);
+
+    bool use_dealii_diagonal = false;
+    for (const auto &data : cell_data.colors)
+      {
+        n_q_points_total +=
+          static_cast<std::size_t>(data.n_cells) * Utilities::pow(n_q_points_1d, dim);
+
+        using ElementType = ::dealii::internal::MatrixFreeFunctions::ElementType;
+        if (data.n_cells > 0 && data.element_type < ElementType::tensor_symmetric)
+          use_dealii_diagonal = true;
+
+        const auto masks =
+          Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), data.constraint_mask);
+        for (unsigned int i = 0; i < masks.size(); ++i)
+          if (masks(i) != dealii::internal::MatrixFreeFunctions::ConstraintKinds::unconstrained)
+            has_hanging_nodes = true;
+      }
+    {
+      const MPI_Comm comm = dof_handler.get_mpi_communicator();
+      has_hanging_nodes   = Utilities::MPI::logical_or(has_hanging_nodes, comm);
+      use_dealii_diagonal =
+        Utilities::MPI::logical_or(use_dealii_diagonal || has_hanging_nodes, comm);
+    }
+    if (use_dealii_diagonal)
+      matrix_free = mf;
+
+    {
+      const auto               &partitioner = cell_data.partitioner;
+      std::vector<unsigned int> constrained;
+      for (const auto index : dof_handler.locally_owned_dofs())
+        if (constraints.is_constrained(index))
+          constrained.push_back(partitioner ? partitioner->global_to_local(index) : index);
+
+      constrained_dofs = Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space>(
+        Kokkos::view_alloc("ElasticityOperator constrained_dofs", Kokkos::WithoutInitializing),
+        constrained.size());
+      const auto host = Kokkos::create_mirror_view(constrained_dofs);
+      for (std::size_t i = 0; i < constrained.size(); ++i)
+        host(i) = constrained[i];
+      Kokkos::deep_copy(constrained_dofs, host);
+    }
 
     if constexpr (has_benchmark_kernel)
       {
@@ -537,7 +608,7 @@ namespace Portable
 
         for (unsigned int color = 0; color < colored_graph.size(); ++color)
           {
-            const auto data = matrix_free.get_data(color);
+            const auto &data = cell_data.colors[color];
 
             benchmark_kernels.emplace_back(
               data.n_cells, requested_batch_size, basis, dbasis, benchmark_stress());
@@ -545,17 +616,6 @@ namespace Portable
               data.n_cells, requested_batch_size, basis, dbasis, benchmark_stress());
             // its own batch size; reads no geometry beyond data.n_cells
             portable_kernels.emplace_back(data.n_cells, basis, dbasis, benchmark_stress());
-            // both kernels read G of their padded last batch
-            benchmark_geometry.push_back(internal::benchmark_geometry<dim, number, n_q_points_1d>(
-              data,
-              std::max(benchmark_kernels.back().n_elements_padded(),
-                       bk3_kernels.back().n_elements_padded())));
-
-            const auto masks =
-              Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), data.constraint_mask);
-            for (unsigned int i = 0; i < masks.size(); ++i)
-              if (masks(i) != dealii::internal::MatrixFreeFunctions::ConstraintKinds::unconstrained)
-                has_hanging_nodes = true;
           }
       }
   }
@@ -571,21 +631,6 @@ namespace Portable
     vmult_batched(dst, src);
   }
 
-
-
-  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
-  void
-  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::vmult_dealii(
-    VectorType       &dst,
-    const VectorType &src) const
-  {
-    dst = 0.;
-
-    const CellLocalOperator cell_operator(material);
-    matrix_free.cell_loop(cell_operator, src, dst);
-
-    matrix_free.copy_constrained_values(src, dst);
-  }
 
 
 
@@ -605,7 +650,7 @@ namespace Portable
 
     const unsigned int n_dof_handler = 1;
     Kokkos::Array<BatchedPrecomputedData, n_max_dof_handlers> colored_data;
-    colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(color), dof_indices[color]);
+    colored_data[0] = cell_data.colors[color];
 
     const int batch_size = batched::compute_batch_size<dim, number>(
       BatchedLocalOperator::n_q_points, n_dof_handler, colored_data, requested_batch_size);
@@ -626,23 +671,23 @@ namespace Portable
 
 
   template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
-  bool
-  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::conforming_on_all_ranks()
-    const
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::set_constrained_values(
+    const number value,
+    VectorType  &dst) const
   {
-    bool conforming = true;
-    for (unsigned int color = 0; color < colored_graph.size(); ++color)
-      {
-        const auto masks =
-          Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
-                                              matrix_free.get_data(color).constraint_mask);
-        for (unsigned int i = 0; i < masks.size(); ++i)
-          conforming =
-            conforming &&
-            masks(i) == ::dealii::internal::MatrixFreeFunctions::ConstraintKinds::unconstrained;
-      }
-    return Utilities::MPI::min(conforming ? 1u : 0u,
-                               matrix_free.get_dof_handler().get_mpi_communicator()) == 1u;
+    internal::set_values(constrained_dofs, value, dst.get_values());
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::copy_constrained_values(
+    const VectorType &src,
+    VectorType       &dst) const
+  {
+    internal::copy_values(constrained_dofs, src.get_values(), dst.get_values());
   }
 
 
@@ -663,7 +708,7 @@ namespace Portable
     AssertThrow(!linearization_from_solution,
                 ExcMessage(
                   "add_linearized_matrix() reads the stored data: not at storage level 0."));
-    AssertThrow(conforming_on_all_ranks(),
+    AssertThrow(!has_hanging_nodes,
                 ExcMessage("add_linearized_matrix() does not support hanging nodes."));
     AssertThrow(
       n_linearization_components == 0 || linearization_data.values.extent(0) == n_q_points_total,
@@ -673,8 +718,7 @@ namespace Portable
     VectorType unused_src, unused_dst;
     initialize_dof_vector(unused_src);
     initialize_dof_vector(unused_dst);
-    Copy::Portable::internal::batched::cell_loop(matrix_free,
-                                                 dof_indices,
+    Copy::Portable::internal::batched::cell_loop(cell_data,
                                                  LocalOperator(material,
                                                                linearization_data,
                                                                matrix),
@@ -706,7 +750,7 @@ namespace Portable
     VectorType unused;
     initialize_dof_vector(unused);
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free, dof_indices, LocalOperator(material, sums), u, unused, requested_batch_size);
+      cell_data, LocalOperator(material, sums), u, unused, requested_batch_size);
     Kokkos::fence();
 
     std::array<double, n_sums> result;
@@ -721,7 +765,7 @@ namespace Portable
         result[k] = sum;
       }
     for (double &value : result)
-      value = Utilities::MPI::sum(value, matrix_free.get_dof_handler().get_mpi_communicator());
+      value = Utilities::MPI::sum(value, dof_handler->get_mpi_communicator());
     return result;
   }
 
@@ -767,10 +811,10 @@ namespace Portable
           for (const unsigned int l : cell->line_indices())
             flat = flat && cell->line(l)->manifold_id() == numbers::flat_manifold_id;
         }
-    const MPI_Comm comm = matrix_free.get_dof_handler().get_mpi_communicator();
+    const MPI_Comm comm = dof_handler->get_mpi_communicator();
     AssertThrow(Utilities::MPI::min(flat ? 1u : 0u, comm) == 1u,
                 ExcMessage("interpolate_linear_field() needs cells without manifolds."));
-    AssertThrow(conforming_on_all_ranks(),
+    AssertThrow(!has_hanging_nodes,
                 ExcMessage("interpolate_linear_field() does not support hanging nodes."));
 
     dst = 0.;
@@ -778,7 +822,7 @@ namespace Portable
     const unsigned int         n_owned = dst.locally_owned_size();
     for (unsigned int color = 0; color < colored_graph.size(); ++color)
       {
-        const auto         data    = matrix_free.get_data(color);
+        const auto        &data    = cell_data.colors[color];
         const unsigned int n_cells = data.n_cells;
         if (n_cells == 0)
           continue;
@@ -798,7 +842,7 @@ namespace Portable
           Kokkos::deep_copy(vertices, host);
         }
 
-        const auto indices = dof_indices[color];
+        const auto indices = data.dof_indices;
         Kokkos::parallel_for(
           "ElasticityOperator linear field",
           Kokkos::RangePolicy<MemorySpaceType::execution_space>(0,
@@ -839,7 +883,7 @@ namespace Portable
               }
           });
       }
-    matrix_free.set_constrained_values(number(0.), dst);
+    set_constrained_values(number(0.), dst);
     Kokkos::fence();
   }
 
@@ -854,9 +898,9 @@ namespace Portable
     dst = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free, dof_indices, BatchedLocalOperator(material), src, dst, requested_batch_size);
+      cell_data, BatchedLocalOperator(material), src, dst, requested_batch_size);
 
-    matrix_free.copy_constrained_values(src, dst);
+    copy_constrained_values(src, dst);
   }
 
 
@@ -905,17 +949,25 @@ namespace Portable
     static_assert(has_benchmark_kernel, "vmult_benchmark() needs dim == 3");
     AssertThrow(!has_hanging_nodes, ExcMessage("vmult_benchmark() does not support hanging nodes"));
 
+    if (benchmark_geometry.empty())
+      for (unsigned int color = 0; color < benchmark_kernels.size(); ++color)
+        // both kernels read G of their padded last batch
+        benchmark_geometry.push_back(internal::benchmark_geometry<dim, number, n_q_points_1d>(
+          cell_data.colors[color],
+          std::max(benchmark_kernels[color].n_elements_padded(),
+                   bk3_kernels[color].n_elements_padded())));
+
     dst = 0.;
     src.update_ghost_values();
 
     for (unsigned int color = 0; color < benchmark_kernels.size(); ++color)
       {
-        const auto data = matrix_free.get_data(color);
+        const auto &data = cell_data.colors[color];
         if (data.n_cells == 0)
           continue;
 
         const internal::BenchmarkGlobalAccess<number, fe_degree + 1> access{
-          dof_indices[color], src.get_values(), dst.get_values(), data.n_cells, data.use_coloring};
+          data.dof_indices, src.get_values(), dst.get_values(), data.n_cells, data.use_coloring};
         if constexpr (kind == KernelKind::bk3)
           bk3_kernels[color].apply(benchmark_geometry[color],
                                    access,
@@ -934,7 +986,7 @@ namespace Portable
     dst.compress(VectorOperation::add);
     src.zero_out_ghost_values();
 
-    matrix_free.copy_constrained_values(src, dst);
+    copy_constrained_values(src, dst);
   }
 
 
@@ -948,9 +1000,9 @@ namespace Portable
     dst = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free, dof_indices, FusedLocalOperator(material), src, dst, requested_batch_size);
+      cell_data, FusedLocalOperator(material), src, dst, requested_batch_size);
 
-    matrix_free.copy_constrained_values(src, dst);
+    copy_constrained_values(src, dst);
   }
 
 
@@ -1050,14 +1102,13 @@ namespace Portable
     residual = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free,
-      dof_indices,
+      cell_data,
       LinearizationLocalOperator<fused, false>(material, linearization_data),
       u,
       residual,
       requested_batch_size);
 
-    matrix_free.copy_constrained_values(u, residual);
+    copy_constrained_values(u, residual);
   }
 
 
@@ -1076,14 +1127,13 @@ namespace Portable
     dst = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free,
-      dof_indices,
+      cell_data,
       LinearizationLocalOperator<fused, true>(material, linearization_data),
       src,
       dst,
       requested_batch_size);
 
-    matrix_free.copy_constrained_values(src, dst);
+    copy_constrained_values(src, dst);
   }
 
 
@@ -1130,7 +1180,7 @@ namespace Portable
           continue;
 
         Kokkos::Array<BatchedPrecomputedData, n_max_dof_handlers> colored_data;
-        colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(color), dof_indices[color]);
+        colored_data[0] = cell_data.colors[color];
         colored_data[1] = colored_data[0];
 
         const int batch_size = batched::compute_batch_size<dim, number>(
@@ -1161,7 +1211,7 @@ namespace Portable
     if (!u_has_ghosts)
       u.zero_out_ghost_values();
 
-    matrix_free.copy_constrained_values(src, dst);
+    copy_constrained_values(src, dst);
   }
 
 
@@ -1181,7 +1231,7 @@ namespace Portable
 
     const unsigned int n_colors = colored_graph.size();
 
-    if (matrix_free.use_overlap_communication_computation())
+    if (cell_data.overlap_communication_computation)
       {
         if (ghost_exchange_on)
           src.update_ghost_values_start(0);
@@ -1226,7 +1276,7 @@ namespace Portable
     if (ghost_exchange_on)
       src.zero_out_ghost_values();
 
-    matrix_free.copy_constrained_values(src, dst);
+    copy_constrained_values(src, dst);
   }
 
 
@@ -1248,7 +1298,10 @@ namespace Portable
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::initialize_dof_vector(
     VectorType &vec) const
   {
-    matrix_free.initialize_dof_vector(vec);
+    if (cell_data.partitioner)
+      vec.reinit(cell_data.partitioner);
+    else
+      vec.reinit(dof_handler->n_dofs());
   }
 
 
@@ -1259,9 +1312,7 @@ namespace Portable
     VectorType       &diagonal,
     const VectorType &u) const
   {
-    using ElementType = ::dealii::internal::MatrixFreeFunctions::ElementType;
-    if (!has_hanging_nodes && colored_graph.size() > 0 &&
-        matrix_free.get_data(0).element_type >= ElementType::tensor_symmetric)
+    if (matrix_free == nullptr)
       linearized_diagonal_kernel(diagonal, u);
     else
       compute_linearized_diagonal_dealii(diagonal, u);
@@ -1297,17 +1348,13 @@ namespace Portable
           }
         VectorType residual;
         initialize_dof_vector(residual);
-        Copy::Portable::internal::batched::cell_loop(matrix_free,
-                                                     dof_indices,
-                                                     StoreOperator(material, data),
-                                                     u,
-                                                     residual,
-                                                     requested_batch_size);
+        Copy::Portable::internal::batched::cell_loop(
+          cell_data, StoreOperator(material, data), u, residual, requested_batch_size);
 
         const ElasticityLinearizedOperatorQuad<dim, fe_degree, n_q_points_1d, number, BaseMaterial>
           operator_quad(material, data);
         MatrixFreeTools::compute_diagonal<dim, fe_degree, n_q_points_1d, dim, number>(
-          matrix_free,
+          *matrix_free,
           diagonal,
           operator_quad,
           EvaluationFlags::gradients,
@@ -1323,7 +1370,7 @@ namespace Portable
         const ElasticityLinearizedOperatorQuad<dim, fe_degree, n_q_points_1d, number, Material>
           operator_quad(material, linearization_data);
         MatrixFreeTools::compute_diagonal<dim, fe_degree, n_q_points_1d, dim, number>(
-          matrix_free,
+          *matrix_free,
           diagonal,
           operator_quad,
           EvaluationFlags::gradients,
@@ -1372,7 +1419,7 @@ namespace Portable
           continue;
 
         typename Kernel::PrecomputedArray colored_data;
-        colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(color), dof_indices[color]);
+        colored_data[0] = cell_data.colors[color];
         colored_data[1] = colored_data[0];
 
         int batch_size = batched::compute_batch_size<dim, number>(LocalOperator::n_q_points,
@@ -1400,7 +1447,7 @@ namespace Portable
     if (linearization_from_solution && !u_has_ghosts)
       u.zero_out_ghost_values();
 
-    matrix_free.set_constrained_values(number(1.), diagonal);
+    set_constrained_values(number(1.), diagonal);
   }
 
 
@@ -1413,15 +1460,13 @@ namespace Portable
     VectorType &inverse_diagonal = inverse_diagonal_entries->get_vector();
     initialize_dof_vector(inverse_diagonal);
 
-    const ElasticityOperatorQuad<dim, fe_degree, n_q_points_1d, number, Material> operator_quad(
-      material);
-
-    MatrixFreeTools::compute_diagonal<dim, fe_degree, n_q_points_1d, dim, number>(
-      matrix_free,
-      inverse_diagonal,
-      operator_quad,
-      EvaluationFlags::gradients,
-      EvaluationFlags::gradients);
+    // the linear material: no linearization data, u is not read
+    if constexpr (is_linear_material)
+      compute_linearized_diagonal(inverse_diagonal, inverse_diagonal);
+    else
+      AssertThrow(false,
+                  ExcMessage("compute_diagonal() is for the linear material, "
+                             "see compute_linearized_diagonal()"));
 
     number *raw_diagonal = inverse_diagonal.get_values();
 
@@ -1455,8 +1500,8 @@ namespace Portable
   types::global_dof_index
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::m() const
   {
-    const auto &partitioner = matrix_free.get_vector_partitioner();
-    return partitioner ? partitioner->size() : matrix_free.get_dof_handler().n_dofs();
+    const auto &partitioner = cell_data.partitioner;
+    return partitioner ? partitioner->size() : dof_handler->n_dofs();
   }
 
 
@@ -1486,14 +1531,6 @@ namespace Portable
 
 
 
-  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
-  const MatrixFree<dim, number> &
-  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::get_matrix_free() const
-  {
-    return matrix_free;
-  }
-
-
 
   template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
   const Material &
@@ -1509,7 +1546,7 @@ namespace Portable
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::get_vector_partitioner()
     const
   {
-    return matrix_free.get_vector_partitioner();
+    return cell_data.partitioner;
   }
 
 
@@ -1518,7 +1555,7 @@ namespace Portable
   const DoFHandler<dim> &
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::get_dof_handler() const
   {
-    return matrix_free.get_dof_handler();
+    return *dof_handler;
   }
 
 
@@ -1537,7 +1574,7 @@ namespace Portable
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::
     use_overlap_communication_computation() const
   {
-    return matrix_free.use_overlap_communication_computation();
+    return cell_data.overlap_communication_computation;
   }
 
 
@@ -1548,7 +1585,7 @@ namespace Portable
     const
   {
     Kokkos::Array<BatchedPrecomputedData, n_max_dof_handlers> colored_data;
-    colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(0), dof_indices[0]);
+    colored_data[0] = cell_data.colors[0];
     return Copy::Portable::internal::batched::compute_batch_size<dim, number>(
       BatchedLocalOperator::n_q_points, 1, colored_data, requested_batch_size);
   }

@@ -297,8 +297,8 @@ namespace Copy
 
         /**
          * Portable::MatrixFree::PrecomputedData with the DoFIndices of
-         * make_dof_indices(), which the batched kernels read instead of
-         * local_to_global.
+         * make_cell_loop_data(), which the batched kernels read instead of
+         * local_to_global (empty there).
          */
         template <int dim, typename Number>
         struct PrecomputedData : MatrixFree<dim, Number>::PrecomputedData

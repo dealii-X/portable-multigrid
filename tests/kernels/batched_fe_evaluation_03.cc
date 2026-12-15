@@ -221,13 +221,12 @@ test(const bool use_coloring, const int batch_size)
     "values_read", n_cells * n_dofs_per_component, n_components);
 
   // Batched cell loop
-  const auto dof_indices_device =
-    Copy::Portable::internal::batched::make_dof_indices(matrix_free);
+  const auto cell_loop_data =
+    Copy::Portable::internal::batched::make_cell_loop_data(matrix_free);
   MemorySpace::Default::kokkos_space::execution_space exec;
   for (unsigned int color = 0; color < n_colors; ++color)
     {
-      const typename Functor::PrecomputedData gpu_data(
-        matrix_free.get_data(color), dof_indices_device[color]);
+      const auto &gpu_data = cell_loop_data.colors[color];
       if (gpu_data.n_cells == 0)
         continue;
 

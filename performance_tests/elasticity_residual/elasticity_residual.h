@@ -9,6 +9,7 @@
 #include <string>
 
 #include "operators/portable_elasticity_operator.h"
+#include "operators/portable_elasticity_operator_dealii.h"
 
 using Number = double;
 
@@ -38,11 +39,13 @@ using MaterialOgdenJacobi =
   dealii::Portable::OgdenMaterial<3, Number, dealii::Portable::EigenSolver::jacobi>;
 
 // mesh_file: a Gmsh mesh in place of the box, or empty
+// operator_only: without vmult_dealii, _benchmark, _bk3 and _portable
 template <int degree, typename Material>
 int
 run(const double       target_n_dofs,
     const int          n_repetitions,
     const unsigned int cells_per_batch,
-    const std::string &mesh_file);
+    const std::string &mesh_file,
+    const bool         operator_only);
 
 #endif

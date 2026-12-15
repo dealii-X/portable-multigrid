@@ -15,6 +15,7 @@
 
 #include "deformed_mesh_util.h"
 #include "operators/portable_elasticity_operator.h"
+#include "operators/portable_elasticity_operator_dealii.h"
 
 using namespace dealii;
 using namespace deformed_mesh_test;
@@ -55,6 +56,8 @@ test(const bool overlap)
   constraints.close();
 
   Operator op(dof_handler, constraints, material, overlap);
+  const Portable::ElasticityOperatorDealii<dim, fe_degree, Number, Material, n_q_points_1d>
+    op_dealii(dof_handler, constraints, material, overlap);
 
   VectorType src, dst, dst_ref, diag_ref;
   op.initialize_dof_vector(src);
@@ -89,7 +92,16 @@ test(const bool overlap)
 
   check("vmult", [&](VectorType &d, const VectorType &s) { op.vmult(d, s); });
   check("Tvmult", [&](VectorType &d, const VectorType &s) { op.Tvmult(d, s); });
-  check("vmult_dealii", [&](VectorType &d, const VectorType &s) { op.vmult_dealii(d, s); });
+  check("vmult_dealii",
+        [&](VectorType &d, const VectorType &s)
+        {
+          VectorType d_dealii, s_dealii;
+          op_dealii.initialize_dof_vector(d_dealii);
+          op_dealii.initialize_dof_vector(s_dealii);
+          s_dealii.copy_locally_owned_data_from(s);
+          op_dealii.vmult(d_dealii, s_dealii);
+          d.copy_locally_owned_data_from(d_dealii);
+        });
   check("vmult_batched", [&](VectorType &d, const VectorType &s) { op.vmult_batched(d, s); });
   check("vmult_fused", [&](VectorType &d, const VectorType &s) { op.vmult_fused(d, s); });
   check("vmult_dummy",

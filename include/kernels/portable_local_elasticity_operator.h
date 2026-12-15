@@ -1493,29 +1493,6 @@ namespace Portable
 
 
 
-  // The same form at one quadrature point, for MatrixFreeTools::compute_diagonal().
-  template <int dim, int fe_degree, int n_q_points_1d, typename Number, typename Material>
-  class ElasticityOperatorQuad
-  {
-  public:
-    static constexpr unsigned int n_q_points = Utilities::pow(n_q_points_1d, dim);
-
-    DEAL_II_HOST_DEVICE
-    ElasticityOperatorQuad(const Material &material)
-      : material(material)
-    {}
-
-    DEAL_II_HOST_DEVICE void
-    operator()(Portable::FEEvaluation<dim, fe_degree, n_q_points_1d, dim, Number> *fe_eval,
-               const int                                                           q_point) const
-    {
-      fe_eval->submit_gradient(material.stress(fe_eval->get_gradient(q_point)), q_point);
-    }
-
-  private:
-    Material material;
-  };
-
   // The linearized form at one quadrature point, at the data stored by
   // evaluate_residual_and_linearize(), for MatrixFreeTools::compute_diagonal().
   template <int dim, int fe_degree, int n_q_points_1d, typename Number, typename Material>

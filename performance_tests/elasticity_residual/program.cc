@@ -41,7 +41,7 @@
 // Every line prints the number of non-finite entries of dst (should be 0).
 //
 //   ./program degree [n_dofs (default 1e7)] [n_repetitions (default 20)]
-//             [cells_per_batch (default 0)] [material (default svk)] [mesh.msh]
+//             [cells_per_batch (default 0)] [material (default svk)] [mesh.msh] [operator]
 //   material: linear, svk, ogden (stores grad u) or ogden2 .. ogden5, the
 //   further levels of Portable::OgdenLinearization (eigenvectors, stretches,
 //   stress_coefficients, folded), or svk0, ogden0: nothing stored, grad u
@@ -49,7 +49,11 @@
 //   Jacobi eigensolver
 //   mesh.msh: a Gmsh hex mesh in place of the box, not refined (n_dofs
 //   ignored), u = 0 on the faces at x_min only (the walls of an alveolar
-//   geometry stay free); the field of ogden vanishes on the bounding box
+//   geometry stay free); the field of ogden vanishes on the bounding box;
+//   "": the box
+//   operator: without vmult_dealii, vmult_benchmark, vmult_bk3 and
+//   vmult_portable, which hold a geometry of their own: for the largest size
+//   that fits
 //
 // Only the materials and degrees of the CMake variables
 // ELASTICITY_RESIDUAL_MATERIALS and ELASTICITY_RESIDUAL_DEGREES are compiled
@@ -119,31 +123,33 @@ run_degree(const int          degree,
            const double       n_dofs,
            const int          n_repetitions,
            const unsigned int cells_per_batch,
-           const std::string &mesh_file)
+           const std::string &mesh_file,
+           const bool         operator_only)
 {
   switch (degree)
     {
 #if ELASTICITY_RESIDUAL_DEGREE_1
       case 1:
-        return run<1, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file);
+        return run<1, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_DEGREE_2
       case 2:
-        return run<2, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file);
+        return run<2, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_DEGREE_3
       case 3:
-        return run<3, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file);
+        return run<3, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_DEGREE_4
       case 4:
-        return run<4, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file);
+        return run<4, Material>(n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
       default:
         (void)n_dofs;
         (void)n_repetitions;
         (void)cells_per_batch;
         (void)mesh_file;
+        (void)operator_only;
         std::cerr << "degree " << degree
                   << " not compiled (ELASTICITY_RESIDUAL_DEGREES, degrees 1 to 4)" << std::endl;
         return 1;
@@ -163,7 +169,7 @@ main(int argc, char *argv[])
                 << " degree [n_dofs (default 1e7)] [n_repetitions (default 20)]"
                 << " [cells_per_batch (default 0)]"
                 << " [material linear|svk|svk0|ogden|ogden0|ogden2..5|ogdenj (default svk)]"
-                << " [mesh.msh]" << std::endl;
+                << " [mesh.msh or \"\"] [operator]" << std::endl;
       return 1;
     }
 
@@ -173,6 +179,7 @@ main(int argc, char *argv[])
   const unsigned int cells_per_batch = (argc > 4) ? std::atoi(argv[4]) : 0;
   const std::string  material        = (argc > 5) ? argv[5] : "svk";
   const std::string  mesh_file       = (argc > 6) ? argv[6] : "";
+  const bool                     operator_only   = (argc > 7) && argv[7] == std::string("operator");
   const std::vector<std::string> materials = {
     "linear", "svk", "svk0", "ogden", "ogden0", "ogden2", "ogden3", "ogden4", "ogden5", "ogdenj"};
   if (std::find(materials.begin(), materials.end(), material) == materials.end())
@@ -184,44 +191,53 @@ main(int argc, char *argv[])
 
 #if ELASTICITY_RESIDUAL_LINEAR
   if (material == "linear")
-    return run_degree<MaterialLinear>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialLinear>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_SVK
   if (material == "svk")
-    return run_degree<MaterialSvk>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialSvk>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_OGDEN
   if (material == "ogden")
-    return run_degree<MaterialOgden>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialOgden>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_SVK0
   if (material == "svk0")
-    return run_degree<MaterialSvk0>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialSvk0>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_OGDEN0
   if (material == "ogden0")
-    return run_degree<MaterialOgden0>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialOgden0>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_OGDEN2
   if (material == "ogden2")
-    return run_degree<MaterialOgden2>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialOgden2>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_OGDEN3
   if (material == "ogden3")
-    return run_degree<MaterialOgden3>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialOgden3>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_OGDEN4
   if (material == "ogden4")
-    return run_degree<MaterialOgden4>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialOgden4>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_OGDEN5
   if (material == "ogden5")
-    return run_degree<MaterialOgden5>(degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+    return run_degree<MaterialOgden5>(
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
 #if ELASTICITY_RESIDUAL_OGDENJ
   if (material == "ogdenj")
     return run_degree<MaterialOgdenJacobi>(
-      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file);
+      degree, n_dofs, n_repetitions, cells_per_batch, mesh_file, operator_only);
 #endif
   std::cerr << "material " << material << " not compiled (ELASTICITY_RESIDUAL_MATERIALS)"
             << std::endl;
