@@ -329,6 +329,18 @@ namespace Portable
     Kokkos::View<number *, MemorySpace::Default::kokkos_space> G_all_colors;
 
     unsigned int cells_per_batch = default_cells_per_batch();
+
+    // for vmult_batched() and vmult_fused*(), set up by the first of them.
+    // Not dof_indices_per_color, which does not resolve hanging nodes.
+    const std::vector<::Copy::Portable::internal::batched::DoFIndices> &
+    batched_dof_indices() const
+    {
+      if (batched_indices.empty())
+        batched_indices = ::Copy::Portable::internal::batched::make_dof_indices(matrix_free);
+      return batched_indices;
+    }
+
+    mutable std::vector<::Copy::Portable::internal::batched::DoFIndices> batched_indices;
   };
 
   template <int dim, int fe_degree, typename number>
@@ -391,6 +403,7 @@ namespace Portable
     dst = 0.;
     ::Copy::Portable::internal::batched::cell_loop(
       matrix_free,
+      batched_dof_indices(),
       LocalLaplaceOperatorBatchedCopy<dim, fe_degree, fe_degree + 1, number, false>(),
       src,
       dst,
@@ -407,6 +420,7 @@ namespace Portable
     dst = 0.;
     ::Copy::Portable::internal::batched::cell_loop(
       matrix_free,
+      batched_dof_indices(),
       LocalLaplaceOperatorBatchedCopy<dim, fe_degree, fe_degree + 1, number, true>(),
       src,
       dst,
@@ -423,6 +437,7 @@ namespace Portable
     dst = 0.;
     ::Copy::Portable::internal::batched::cell_loop(
       matrix_free,
+      batched_dof_indices(),
       LocalLaplaceOperatorBatchedCopyG<dim, fe_degree, fe_degree + 1, number>{G_all_colors},
       src,
       dst,

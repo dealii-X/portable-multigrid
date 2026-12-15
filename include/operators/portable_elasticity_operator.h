@@ -32,7 +32,6 @@
 #include "kernels/portable_local_elasticity_operator.h"
 #include "matrix_free_dealii/portable_batched_cell_loop.h"
 #include "matrix_free_dealii/portable_batched_fe_evaluation.h"
-#include "matrix_free_dealii/portable_constrained_dof.h"
 
 DEAL_II_NAMESPACE_OPEN
 
@@ -41,23 +40,23 @@ namespace Portable
   namespace internal
   {
     // Access of Benchmark::LinearElasticityKernel to a global vector through
-    // the local_to_global map of one color: node (i, j, k) is the
+    // the DoF indices of one color: node (i, j, k) is the
     // lexicographic DoF i + nm (j + nm k) of the component, Dirichlet DoFs
     // read as zero and are not written, the elements of the padded last
     // batch are skipped.
     template <typename number, unsigned int nm>
     struct BenchmarkGlobalAccess
     {
-      Kokkos::View<types::global_dof_index **, MemorySpace::Default::kokkos_space> local_to_global;
-      const number                                                                *src;
-      number                                                                      *dst;
-      std::size_t                                                                  n_cells;
-      bool                                                                         use_coloring;
+      Copy::Portable::internal::batched::DoFIndices dof_indices;
+      const number                                 *src;
+      number                                       *dst;
+      std::size_t                                   n_cells;
+      bool                                          use_coloring;
 
-      KOKKOS_INLINE_FUNCTION types::global_dof_index
+      KOKKOS_INLINE_FUNCTION unsigned int
       index(const int c, const std::size_t cell, const int i, const int j, const int k) const
       {
-        return local_to_global(i + nm * (j + nm * k) + nm * nm * nm * c, cell);
+        return dof_indices(i + nm * (j + nm * k) + nm * nm * nm * c, cell);
       }
 
       KOKKOS_INLINE_FUNCTION number
@@ -65,8 +64,8 @@ namespace Portable
       {
         if (cell >= n_cells)
           return 0;
-        const types::global_dof_index dof = index(c, cell, i, j, k);
-        return Copy::Portable::internal::is_constrained_dof_index(dof) ? number(0) : src[dof];
+        const unsigned int dof = index(c, cell, i, j, k);
+        return (dof == numbers::invalid_unsigned_int) ? number(0) : src[dof];
       }
 
       KOKKOS_INLINE_FUNCTION void
@@ -79,8 +78,8 @@ namespace Portable
       {
         if (cell >= n_cells)
           return;
-        const types::global_dof_index dof = index(c, cell, i, j, k);
-        if (Copy::Portable::internal::is_constrained_dof_index(dof))
+        const unsigned int dof = index(c, cell, i, j, k);
+        if (dof == numbers::invalid_unsigned_int)
           return;
         if (use_coloring)
           dst[dof] += value;
@@ -359,6 +358,7 @@ namespace Portable
     cells_per_batch_portable() const;
 
   private:
+    using BatchedPrecomputedData = Copy::Portable::internal::batched::PrecomputedData<dim, number>;
     using BatchedFEEvaluation =
       Copy::Portable::internal::batched::FEEvaluation<dim, fe_degree, n_q_points_1d, dim, number>;
     using BatchedLocalOperator =
@@ -464,6 +464,11 @@ namespace Portable
 
     MatrixFree<dim, number> matrix_free;
 
+    // the local_to_global maps of matrix_free with 32 bit indices, read by all
+    // kernels but those of deal.II's own loops (vmult_dealii(),
+    // MatrixFreeTools::compute_diagonal())
+    std::vector<Copy::Portable::internal::batched::DoFIndices> dof_indices;
+
     // cells per batch of all batched variants
     unsigned int requested_batch_size;
 
@@ -514,6 +519,7 @@ namespace Portable
     matrix_free.reinit(
       mapping, dof_handler, constraints, QGauss<1>(n_q_points_1d), additional_data);
     colored_graph = make_colored_graph<dim>(matrix_free.get_colored_graph());
+    dof_indices   = Copy::Portable::internal::batched::make_dof_indices(matrix_free);
     for (unsigned int color = 0; color < colored_graph.size(); ++color)
       n_q_points_total += static_cast<std::size_t>(matrix_free.get_data(color).n_cells) *
                           Utilities::pow(n_q_points_1d, dim);
@@ -598,9 +604,8 @@ namespace Portable
     MemorySpace::Default::kokkos_space::execution_space exec;
 
     const unsigned int n_dof_handler = 1;
-    Kokkos::Array<typename MatrixFree<dim, number>::PrecomputedData, n_max_dof_handlers>
-      colored_data;
-    colored_data[0] = matrix_free.get_data(color);
+    Kokkos::Array<BatchedPrecomputedData, n_max_dof_handlers> colored_data;
+    colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(color), dof_indices[color]);
 
     const int batch_size = batched::compute_batch_size<dim, number>(
       BatchedLocalOperator::n_q_points, n_dof_handler, colored_data, requested_batch_size);
@@ -669,6 +674,7 @@ namespace Portable
     initialize_dof_vector(unused_src);
     initialize_dof_vector(unused_dst);
     Copy::Portable::internal::batched::cell_loop(matrix_free,
+                                                 dof_indices,
                                                  LocalOperator(material,
                                                                linearization_data,
                                                                matrix),
@@ -700,7 +706,7 @@ namespace Portable
     VectorType unused;
     initialize_dof_vector(unused);
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free, LocalOperator(material, sums), u, unused, requested_batch_size);
+      matrix_free, dof_indices, LocalOperator(material, sums), u, unused, requested_batch_size);
     Kokkos::fence();
 
     std::array<double, n_sums> result;
@@ -792,7 +798,7 @@ namespace Portable
           Kokkos::deep_copy(vertices, host);
         }
 
-        const auto local_to_global = data.local_to_global;
+        const auto indices = dof_indices[color];
         Kokkos::parallel_for(
           "ElasticityOperator linear field",
           Kokkos::RangePolicy<MemorySpaceType::execution_space>(0,
@@ -826,8 +832,9 @@ namespace Portable
             // cells sharing a node write the same value
             for (unsigned int c = 0; c < dim; ++c)
               {
-                const auto index = local_to_global(i + n_scalar_dofs * c, cell);
-                if (!Copy::Portable::internal::is_constrained_dof_index(index) && index < n_owned)
+                const unsigned int index = indices(i + n_scalar_dofs * c, cell);
+                // n_owned < numbers::invalid_unsigned_int
+                if (index < n_owned)
                   values(index) = static_cast<number>(factor[c] * (x[c] - x0[c]));
               }
           });
@@ -847,7 +854,7 @@ namespace Portable
     dst = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free, BatchedLocalOperator(material), src, dst, requested_batch_size);
+      matrix_free, dof_indices, BatchedLocalOperator(material), src, dst, requested_batch_size);
 
     matrix_free.copy_constrained_values(src, dst);
   }
@@ -907,11 +914,8 @@ namespace Portable
         if (data.n_cells == 0)
           continue;
 
-        const internal::BenchmarkGlobalAccess<number, fe_degree + 1> access{data.local_to_global,
-                                                                            src.get_values(),
-                                                                            dst.get_values(),
-                                                                            data.n_cells,
-                                                                            data.use_coloring};
+        const internal::BenchmarkGlobalAccess<number, fe_degree + 1> access{
+          dof_indices[color], src.get_values(), dst.get_values(), data.n_cells, data.use_coloring};
         if constexpr (kind == KernelKind::bk3)
           bk3_kernels[color].apply(benchmark_geometry[color],
                                    access,
@@ -944,7 +948,7 @@ namespace Portable
     dst = 0.;
 
     Copy::Portable::internal::batched::cell_loop(
-      matrix_free, FusedLocalOperator(material), src, dst, requested_batch_size);
+      matrix_free, dof_indices, FusedLocalOperator(material), src, dst, requested_batch_size);
 
     matrix_free.copy_constrained_values(src, dst);
   }
@@ -1047,6 +1051,7 @@ namespace Portable
 
     Copy::Portable::internal::batched::cell_loop(
       matrix_free,
+      dof_indices,
       LinearizationLocalOperator<fused, false>(material, linearization_data),
       u,
       residual,
@@ -1072,6 +1077,7 @@ namespace Portable
 
     Copy::Portable::internal::batched::cell_loop(
       matrix_free,
+      dof_indices,
       LinearizationLocalOperator<fused, true>(material, linearization_data),
       src,
       dst,
@@ -1123,9 +1129,8 @@ namespace Portable
         if (colored_graph[color].size() == 0)
           continue;
 
-        Kokkos::Array<typename MatrixFree<dim, number>::PrecomputedData, n_max_dof_handlers>
-          colored_data;
-        colored_data[0] = matrix_free.get_data(color);
+        Kokkos::Array<BatchedPrecomputedData, n_max_dof_handlers> colored_data;
+        colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(color), dof_indices[color]);
         colored_data[1] = colored_data[0];
 
         const int batch_size = batched::compute_batch_size<dim, number>(
@@ -1292,8 +1297,12 @@ namespace Portable
           }
         VectorType residual;
         initialize_dof_vector(residual);
-        Copy::Portable::internal::batched::cell_loop(
-          matrix_free, StoreOperator(material, data), u, residual, requested_batch_size);
+        Copy::Portable::internal::batched::cell_loop(matrix_free,
+                                                     dof_indices,
+                                                     StoreOperator(material, data),
+                                                     u,
+                                                     residual,
+                                                     requested_batch_size);
 
         const ElasticityLinearizedOperatorQuad<dim, fe_degree, n_q_points_1d, number, BaseMaterial>
           operator_quad(material, data);
@@ -1363,7 +1372,7 @@ namespace Portable
           continue;
 
         typename Kernel::PrecomputedArray colored_data;
-        colored_data[0] = matrix_free.get_data(color);
+        colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(color), dof_indices[color]);
         colored_data[1] = colored_data[0];
 
         int batch_size = batched::compute_batch_size<dim, number>(LocalOperator::n_q_points,
@@ -1538,9 +1547,8 @@ namespace Portable
   ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::cells_per_batch_batched()
     const
   {
-    Kokkos::Array<typename MatrixFree<dim, number>::PrecomputedData, n_max_dof_handlers>
-      colored_data;
-    colored_data[0] = matrix_free.get_data(0);
+    Kokkos::Array<BatchedPrecomputedData, n_max_dof_handlers> colored_data;
+    colored_data[0] = BatchedPrecomputedData(matrix_free.get_data(0), dof_indices[0]);
     return Copy::Portable::internal::batched::compute_batch_size<dim, number>(
       BatchedLocalOperator::n_q_points, 1, colored_data, requested_batch_size);
   }

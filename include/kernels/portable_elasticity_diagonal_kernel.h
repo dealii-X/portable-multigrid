@@ -347,7 +347,8 @@ namespace Portable
     using TeamHandle =
       Kokkos::TeamPolicy<MemorySpace::Default::kokkos_space::execution_space>::member_type;
     using PrecomputedArray =
-      Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData, n_max_dof_handlers>;
+      Kokkos::Array<Copy::Portable::internal::batched::PrecomputedData<dim, Number>,
+                    n_max_dof_handlers>;
     using SharedData = Copy::Portable::internal::batched::SharedData<dim, Number>;
 
     static constexpr unsigned int n_dof_handler = 2;

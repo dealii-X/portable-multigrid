@@ -29,7 +29,7 @@ struct CountCells
 {
   using Number = double;
   using PrecomputedData =
-    typename Portable::MatrixFree<dim, Number>::PrecomputedData;
+    Copy::Portable::internal::batched::PrecomputedData<dim, Number>;
   using SharedData = Copy::Portable::internal::batched::SharedData<dim, Number>;
 
   DEAL_II_HOST_DEVICE void
@@ -131,10 +131,10 @@ test(const bool use_coloring)
         for (unsigned int color = 0; color < n_colors; ++color)
           {
             Kokkos::Array<
-              typename Portable::MatrixFree<dim, Number>::PrecomputedData,
+              batched::PrecomputedData<dim, Number>,
               Portable::n_max_dof_handlers>
               precomputed_data;
-            precomputed_data[0] = matrix_free.get_data(color);
+            precomputed_data[0] = {matrix_free.get_data(color), {}};
             if (precomputed_data[0].n_cells == 0)
               continue;
 

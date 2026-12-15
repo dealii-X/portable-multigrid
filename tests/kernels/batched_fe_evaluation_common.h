@@ -213,7 +213,7 @@ struct BatchedCellOperator
 {
   using Number = double;
   using PrecomputedData =
-    typename Portable::MatrixFree<dim, Number>::PrecomputedData;
+    Copy::Portable::internal::batched::PrecomputedData<dim, Number>;
   using SharedData  = Copy::Portable::internal::batched::SharedData<dim, Number>;
   using BatchedData = Copy::Portable::internal::batched::BatchedData<dim, Number>;
 
@@ -406,9 +406,12 @@ test(const bool lobatto,
 
   // Batched cell loop, with the launch of the library (batch_size < 0:
   // automatic batch size) or with at most two teams per color
+  const auto dof_indices_device =
+    Copy::Portable::internal::batched::make_dof_indices(matrix_free);
   if (use_cell_loop)
     Copy::Portable::internal::batched::cell_loop(
       matrix_free,
+      dof_indices_device,
       BatchedLocalOperator<dim, fe_degree, n_q_points_1d, Operator>{
         Portable::DeviceVector<Number>(coefficient.get_values(),
                                        coefficient.size())},
@@ -420,7 +423,8 @@ test(const bool lobatto,
       MemorySpace::Default::kokkos_space::execution_space exec;
       for (unsigned int color = 0; color < n_colors; ++color)
         {
-          const auto gpu_data = matrix_free.get_data(color);
+          const typename Functor::PrecomputedData gpu_data(
+            matrix_free.get_data(color), dof_indices_device[color]);
           if (gpu_data.n_cells == 0)
             continue;
 
