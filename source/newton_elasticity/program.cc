@@ -187,8 +187,6 @@
 #include <deal.II/lac/solver_gmres.h>
 #include <deal.II/lac/tridiagonal_matrix.h>
 
-#include <deal.II/numerics/data_component_interpretation.h>
-#include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/vector_tools.h>
 
 #include <Kokkos_Core.hpp>
@@ -215,6 +213,7 @@
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
 #include "operators/portable_surface_tension_operator.h"
+#include "solution_writer.h"
 #include "tangent_pmg.h"
 
 using namespace dealii;
@@ -967,33 +966,9 @@ run(const Options &options, const Material &material, const std::string &materia
     return u_host;
   };
 
-  std::vector<std::pair<double, std::string>> pvd_records;
-  const auto write_solution = [&](const unsigned int step, const double load)
-  {
-    const auto u_host = displacement_on_host();
-
-    DataOut<dim>          data_out;
-    DataOutBase::VtkFlags flags;
-    flags.write_higher_order_cells = true;
-    data_out.set_flags(flags);
-    data_out.attach_dof_handler(dof_handler);
-    data_out.add_data_vector(u_host,
-                             std::vector<std::string>(dim, "u"),
-                             DataOut<dim>::type_dof_data,
-                             std::vector<DataComponentInterpretation::DataComponentInterpretation>(
-                               dim, DataComponentInterpretation::component_is_part_of_vector));
-    data_out.build_patches(mapping, degree, DataOut<dim>::curved_inner_cells);
-
-    pvd_records.emplace_back(load,
-                             data_out.write_vtu_with_pvtu_record("./", "solution", step, comm, 2));
-    if (Utilities::MPI::this_mpi_process(comm) == 0)
-      {
-        std::ofstream pvd("solution.pvd");
-        DataOutBase::write_pvd_record(pvd, pvd_records);
-      }
-  };
+  SolutionWriter<dim, Number> writer(dof_handler, mapping, constraints);
   if (output)
-    write_solution(0, 0.);
+    writer.write_host(displacement_on_host(), 0, 0.);
 
   // --macroscopic: the first Piola-Kirchhoff stress integrated over the solid
   // and divided by the volume of the bounding box, and the reference and
@@ -1540,7 +1515,7 @@ run(const Options &options, const Material &material, const std::string &materia
       if (options.macroscopic)
         print_macroscopic(load);
       if (output)
-        write_solution(step, has_path ? time : load);
+        writer.write_host(displacement_on_host(), step, has_path ? time : load);
     }
   if (!loads.empty())
     close_step();
