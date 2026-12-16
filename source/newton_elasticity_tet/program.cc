@@ -23,6 +23,12 @@
 // x_min/x_max, 2/3 y, 4/5 z, 6 elsewhere. Symmetry conditions as with
 // --stretch, the faces at the upper bounds prescribed only with --stretch.
 //
+// --periodic, --gradient=H11,H12,...,H33 and --pinned-point=x,y,z with a mesh
+// file, as source/newton_elasticity: u = H X + w with w periodic between
+// opposite faces of the bounding box, in place of the symmetry conditions. The
+// triangles on opposite faces have to match, as in a mesh of subdivided
+// hexahedra. Needs g = 0.
+//
 // The materials, the stopping criteria and the options of the solver: see
 // source/newton_elasticity (--macroscopic: P and the solid volume after
 // each load step, without surface terms); not here: --stretch-field (the
@@ -77,9 +83,9 @@
 #include <vector>
 
 #include "../newton_elasticity/mixed_precision.h"
+#include "../newton_elasticity/pinned_vertex.h"
 #include "../newton_elasticity/solution_writer.h"
 #include "../newton_elasticity/tangent_pmg_tet.h"
-
 using namespace dealii;
 
 using Number     = double;
@@ -149,6 +155,10 @@ struct Options
   unsigned int   amg_eig_iterations   = 30;
   unsigned int   smoothing_degree     = 5;
 
+  bool                      periodic = false;
+  Tensor<2, dim>            gradient;
+  std::optional<Point<dim>> pinned_point;
+
   // the Chebyshev smoothers; --amg-param in the order given
   unsigned int             smoother_eig_iterations = 15;
   double                   smoothing_range         = 15.;
@@ -157,10 +167,19 @@ struct Options
 
 
 
+// Material: an AffineGradientMaterial with --periodic
 template <int degree, typename Material>
 int
 run(const Options &options, const Material &material, const std::string &material_description)
 {
+  constexpr bool periodic = Portable::HasMacroscopicGradient<Material>::value;
+  AssertThrow(periodic == options.periodic, ExcInternalError());
+  AssertThrow(periodic || options.gradient.norm() == 0., ExcMessage("--gradient needs --periodic"));
+  AssertThrow(!periodic || (!options.mesh_file.empty() && options.g == 0. && options.predictor &&
+                            (options.gradient.norm() == 0. || options.stretch.norm() == 0.)),
+              ExcMessage("--periodic needs --mesh and g = 0, one of --stretch and --gradient, and "
+                         "no --no-predictor"));
+
   using Levels    = TetTangentLevels<Number, Material>;
   using FineLevel = typename Levels::template Operator<degree>;
 
@@ -187,7 +206,7 @@ run(const Options &options, const Material &material, const std::string &materia
 
   // with --stretch: symmetry, the faces at the upper bounds are prescribed;
   // with --mesh: symmetry
-  const bool has_stretch = stretch.norm() != 0.;
+  const bool has_stretch = stretch.norm() != 0. || options.gradient.norm() != 0.;
   const bool symmetry    = has_stretch || !options.mesh_file.empty();
 
   const MPI_Comm     comm = MPI_COMM_WORLD;
@@ -202,8 +221,10 @@ run(const Options &options, const Material &material, const std::string &materia
 
   // beam: 5 tetrahedra per cell of the grid; boundary ids 0/1 at x_min/x_max,
   // 2/3 y, 4/5 z (mesh file: 6 elsewhere)
-  BoundingBox<dim>   box({Point<dim>(), Point<dim>(4., 1., 1.)});
-  Triangulation<dim> serial;
+  // --periodic: one more, since 0 is the id of the outer faces of ghost cells
+  constexpr types::boundary_id first_id = periodic ? 1 : 0;
+  BoundingBox<dim>             box({Point<dim>(), Point<dim>(4., 1., 1.)});
+  Triangulation<dim>           serial;
   if (options.mesh_file.empty())
     {
       setup_part.emplace("setup: distributed triangulation");
@@ -222,7 +243,18 @@ run(const Options &options, const Material &material, const std::string &materia
       std::ifstream in(options.mesh_file);
       AssertThrow(in, ExcMessage("cannot open " + options.mesh_file));
       grid_in.read_msh(in);
-      serial.refine_global(n_subdivisions);
+
+      if (periodic && n_subdivisions > 0)
+        {
+          // one level: add_periodicity() fails on refined tetrahedra
+          Triangulation<dim> refined;
+          refined.copy_triangulation(serial);
+          refined.refine_global(n_subdivisions);
+          serial.clear();
+          GridGenerator::flatten_triangulation(refined, serial);
+        }
+      else
+        serial.refine_global(n_subdivisions);
 
       box              = GridTools::compute_bounding_box(serial);
       const double tol = 1e-8 * box.side_length(0);
@@ -230,14 +262,14 @@ run(const Options &options, const Material &material, const std::string &materia
         for (const auto &face : cell->face_iterators())
           if (face->at_boundary())
             {
-              face->set_boundary_id(6);
+              face->set_boundary_id(first_id + 6);
               const Point<dim> c = face->center();
               for (unsigned int d = 0; d < dim; ++d)
                 {
                   if (std::abs(c[d] - box.lower_bound(d)) < tol)
-                    face->set_boundary_id(2 * d);
+                    face->set_boundary_id(first_id + 2 * d);
                   else if (std::abs(c[d] - box.upper_bound(d)) < tol)
-                    face->set_boundary_id(2 * d + 1);
+                    face->set_boundary_id(first_id + 2 * d + 1);
                 }
             }
       setup_part.emplace("setup: distributed triangulation");
@@ -256,9 +288,37 @@ run(const Options &options, const Material &material, const std::string &materia
     for (const auto &cell : serial.active_cell_iterators())
       cell->set_subdomain_id(subdomain[cell->active_cell_index()]);
   }
+  const auto add_periodicity = [](Triangulation<dim> &triangulation)
+  {
+    std::vector<GridTools::PeriodicFacePair<typename Triangulation<dim>::cell_iterator>> face_pairs;
+    for (unsigned int d = 0; d < dim; ++d)
+      GridTools::collect_periodic_faces(
+        triangulation, first_id + 2 * d, first_id + 2 * d + 1, d, face_pairs);
+    triangulation.add_periodicity(face_pairs);
+  };
+  // of the serial mesh: the cells behind a periodic face become ghost cells
+  if (periodic)
+    {
+      // deal.II checks the matching, but not that there are faces
+      const auto ids = serial.get_boundary_ids();
+      for (unsigned int d = 0; d < dim; ++d)
+        AssertThrow(std::count(ids.begin(), ids.end(), first_id + 2 * d) == 1,
+                    ExcMessage("--periodic: no faces on the bounding box"));
+      add_periodicity(serial);
+    }
   parallel::fullydistributed::Triangulation<dim> tria(comm);
   tria.create_triangulation(
     TriangulationDescription::Utilities::create_description_from_triangulation(serial, comm));
+  if (periodic)
+    add_periodicity(tria);
+
+  Point<dim> pinned_vertex;
+  if (periodic)
+    {
+      pinned_vertex =
+        find_pinned_vertex(tria, box, options.pinned_point ? *options.pinned_point : box.center());
+      pcout << "periodic: w = 0 at the vertex " << pinned_vertex << std::endl;
+    }
 
   setup_part.emplace("setup: DoFs and constraints");
   const FESystem<dim>  fe(FE_SimplexP<dim>{degree}, dim);
@@ -271,8 +331,8 @@ run(const Options &options, const Material &material, const std::string &materia
 
   // clamped at x = 0; with --stretch or --mesh symmetry, u_d = 0 on the face
   // at the lower bound in direction d, and with --stretch u_d prescribed on
-  // the face at the upper bound, by the driver. The same for every multigrid
-  // level.
+  // the face at the upper bound, by the driver. --periodic: periodicity and the
+  // pinned vertex, nothing prescribed. The same for every multigrid level.
   const auto level_setup = [&](const DoFHandler<dim>     &level_dof_handler,
                                AffineConstraints<Number> &level_constraints,
                                IndexSet                  &prescribed)
@@ -280,7 +340,16 @@ run(const Options &options, const Material &material, const std::string &materia
     level_constraints.reinit(level_dof_handler.locally_owned_dofs(),
                              DoFTools::extract_locally_relevant_dofs(level_dof_handler));
     prescribed = IndexSet(level_dof_handler.n_dofs());
-    if (!symmetry)
+    if (periodic)
+      {
+        // right for tetrahedra, see tests/operators/periodicity_constraints_02;
+        // not for hexahedra (base/periodicity_constraints.h)
+        for (unsigned int d = 0; d < dim; ++d)
+          DoFTools::make_periodicity_constraints(
+            level_dof_handler, first_id + 2 * d, first_id + 2 * d + 1, d, level_constraints);
+        constrain_pinned_vertex(level_dof_handler, box, pinned_vertex, level_constraints);
+      }
+    else if (!symmetry)
       VectorTools::interpolate_boundary_values(mapping,
                                                level_dof_handler,
                                                0,
@@ -416,6 +485,30 @@ run(const Options &options, const Material &material, const std::string &materia
     stretch_direction.import_elements(rw_stretch, VectorOperation::insert);
   }
 
+  // H = F - I at a load factor
+  const auto macroscopic_gradient = [&](const double load)
+  {
+    Tensor<2, dim> H = load * options.gradient;
+    for (unsigned int d = 0; d < dim; ++d)
+      H[d][d] += load * stretch[d] / box.side_length(d);
+    return H;
+  };
+  // --periodic: H of the material on all levels
+  const auto set_macroscopic_gradient = [&](const double load)
+  {
+    if constexpr (periodic)
+      {
+        const Tensor<2, dim> H = macroscopic_gradient(load);
+        fine_level.set_macroscopic_gradient(H);
+        if (pmg_fine)
+          pmg_fine->set_macroscopic_gradient(H);
+        if (pmg)
+          pmg->set_macroscopic_gradient(H);
+      }
+    else
+      (void)load;
+  };
+
   // the stretch at load factor 1, the homogeneous deformation
   // u_d = d_d (x_d - x_min,d) / L_d: 0 on the symmetry faces, d_d on
   // the stretched ones; prescribing it on the faces only puts the whole
@@ -423,7 +516,8 @@ run(const Options &options, const Material &material, const std::string &materia
   setup_part.emplace("setup: stretch field");
   VectorType stretch_increment;
   fine_level.initialize_dof_vector(stretch_increment);
-  if (has_stretch)
+  // --periodic: H has the homogeneous part
+  if (has_stretch && !periodic)
     {
       Tensor<1, dim> slope;
       for (unsigned int d = 0; d < dim; ++d)
@@ -477,8 +571,11 @@ run(const Options &options, const Material &material, const std::string &materia
         << " tetrahedra, mesh=" << (options.mesh_file.empty() ? "beam" : options.mesh_file)
         << " degree=" << degree << " cells=" << tria.n_global_active_cells()
         << " dofs=" << dof_handler.n_dofs() << " ranks=" << Utilities::MPI::n_mpi_processes(comm)
-        << " g=" << g << " stretch=" << stretch << (options.predictor ? "" : " (no predictor)")
-        << " load_steps=" << n_load_steps << " first_step=" << options.first_step
+        << " g=" << g << " stretch=" << stretch;
+  if (periodic)
+    pcout << " periodic, H=" << macroscopic_gradient(1.);
+  pcout << (options.predictor ? "" : " (no predictor)") << " load_steps=" << n_load_steps
+        << " first_step=" << options.first_step
         << (options.extrapolate ? " (extrapolated guess)" : "") << " cg_tolerance=" << cg_tolerance
         << " cg_absolute=" << options.cg_absolute << " newton=" << options.newton_relative
         << " (relative), " << options.newton_absolute << " (absolute)" << std::endl;
@@ -511,8 +608,8 @@ run(const Options &options, const Material &material, const std::string &materia
     return norm;
   };
 
-  // P (row-major) averaged over the box, F = I + load diag(stretch / L), the
-  // solid volume reference -> current
+  // P (row-major) averaged over the box, F (its diagonal, --periodic:
+  // row-major), the solid volume reference -> current
   const auto print_macroscopic = [&](const double load)
   {
     const auto sums       = fine_level.get_operator().integrate_stress(u);
@@ -521,8 +618,11 @@ run(const Options &options, const Material &material, const std::string &materia
       box_volume *= box.side_length(d);
     const std::streamsize precision = pcout.get_stream().precision();
     pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " F";
+    const Tensor<2, dim> H = macroscopic_gradient(load);
     for (unsigned int d = 0; d < dim; ++d)
-      pcout << " " << 1. + load * stretch[d] / box.side_length(d);
+      for (unsigned int e = 0; e < dim; ++e)
+        if (periodic || d == e)
+          pcout << " " << H[d][e] + (d == e ? 1. : 0.);
     pcout << " P";
     for (unsigned int i = 0; i < dim * dim; ++i)
       pcout << " " << sums[i] / box_volume;
@@ -568,9 +668,20 @@ run(const Options &options, const Material &material, const std::string &materia
                             now.time_total - step_start.time_total});
   };
 
-  SolutionWriter<dim, Number> writer(dof_handler, mapping, constraints);
+  // --periodic: H X + w
+  const auto u_on_host = [&](const double load)
+  {
+    return displacement_on_host(dof_handler,
+                                mapping,
+                                constraints,
+                                u,
+                                periodic,
+                                macroscopic_gradient(load),
+                                box.get_boundary_points().first);
+  };
+  SolutionWriter<dim, Number> writer(dof_handler, mapping);
   if (options.output)
-    writer.write(u, 0, 0.);
+    writer.write(u_on_host(0.), 0, 0.);
 
   setup_part.reset();
   setup_timing.reset();
@@ -589,6 +700,7 @@ run(const Options &options, const Material &material, const std::string &materia
       // increment scaled by the ratio of the load increments; both give the
       // prescribed DoFs their new values
       const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
+      set_macroscopic_gradient(load);
       if (options.extrapolate && step > 1)
         {
           const double last_increment = loads[step - 2] - (step > 2 ? loads[step - 3] : 0.);
@@ -833,13 +945,13 @@ run(const Options &options, const Material &material, const std::string &materia
       if (options.macroscopic)
         print_macroscopic(load);
       if (options.output)
-        writer.write(u, step, load);
+        writer.write(u_on_host(load), step, load);
     }
   if (!loads.empty())
     close_step();
 
-  pcout << "max |u| = " << u.linfty_norm() << ", Newton iterations " << n_newton_total
-        << ", CG iterations " << n_cg_total;
+  pcout << "max |u| = " << (periodic ? u_on_host(1.).linfty_norm() : u.linfty_norm())
+        << ", Newton iterations " << n_newton_total << ", CG iterations " << n_cg_total;
   if (pmg)
     pcout << ", coarse CG iterations " << n_coarse_total;
   if (pmg && options.coarse_solver != CoarseSolver::cg)
@@ -976,6 +1088,27 @@ main(int argc, char *argv[])
         options.coarse_tolerance = std::stod(a.substr(13));
       else if (a.rfind("--smoothing-degree=", 0) == 0)
         options.smoothing_degree = std::stoi(a.substr(19));
+      else if (a == "--periodic")
+        options.periodic = true;
+      else if (a.rfind("--gradient=", 0) == 0)
+        {
+          std::vector<double> H;
+          std::stringstream   stream(a.substr(11));
+          for (std::string item; std::getline(stream, item, ',');)
+            H.push_back(std::stod(item));
+          AssertThrow(H.size() == dim * dim, ExcMessage("--gradient needs nine values"));
+          for (unsigned int i = 0; i < dim * dim; ++i)
+            options.gradient[i / dim][i % dim] = H[i];
+        }
+      else if (a.rfind("--pinned-point=", 0) == 0)
+        {
+          std::vector<double> x;
+          std::stringstream   stream(a.substr(15));
+          for (std::string item; std::getline(stream, item, ',');)
+            x.push_back(std::stod(item));
+          AssertThrow(x.size() == dim, ExcMessage("--pinned-point needs three values"));
+          options.pinned_point = Point<dim>(x[0], x[1], x[2]);
+        }
       else
         args.push_back(argv[i]);
     }
@@ -1008,7 +1141,8 @@ main(int argc, char *argv[])
         << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
         << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
         << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
-        << " [--macroscopic] [--output]" << std::endl;
+        << " [--macroscopic] [--output] [--periodic] [--gradient=H11,H12,...,H33]"
+        << " [--pinned-point=x,y,z]" << std::endl;
     return 1;
   };
 
@@ -1027,6 +1161,16 @@ main(int argc, char *argv[])
           return usage();
       }
   };
+  // with the macroscopic gradient of --periodic
+  const auto run_material = [&](const auto &material, const std::string &description)
+  {
+    using Material = std::decay_t<decltype(material)>;
+    if (options.periodic)
+      return run_degree(Portable::AffineGradientMaterial<dim, Number, Material>(material,
+                                                                                Tensor<2, dim>()),
+                        description);
+    return run_degree(material, description);
+  };
 
   if (options.material == "svk")
     {
@@ -1034,9 +1178,9 @@ main(int argc, char *argv[])
       const double lame_lambda = E * nu / ((1. + nu) * (1. - 2. * nu)),
                    lame_mu     = E / (2. * (1. + nu));
       const Portable::SaintVenantKirchhoffMaterial<dim, Number> material{lame_lambda, lame_mu};
-      return run_degree(material,
-                        "SVK lambda=" + std::to_string(lame_lambda) +
-                          " mu=" + std::to_string(lame_mu));
+      return run_material(material,
+                          "SVK lambda=" + std::to_string(lame_lambda) +
+                            " mu=" + std::to_string(lame_mu));
     }
   else if (options.material == "ogden")
     {
@@ -1059,7 +1203,7 @@ main(int argc, char *argv[])
       description << "Ogden mu1=" << material.mu1 << " alpha1=" << material.alpha1
                   << " mu2=" << material.mu2 << " alpha2=" << material.alpha2
                   << " kappa=" << material.kappa;
-      return run_degree(material, description.str());
+      return run_material(material, description.str());
     }
   else
     return usage();
