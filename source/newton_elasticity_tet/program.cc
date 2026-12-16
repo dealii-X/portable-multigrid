@@ -25,8 +25,9 @@
 //
 // The materials, the stopping criteria and the options of the solver: see
 // source/newton_elasticity (--macroscopic: P and the solid volume after
-// each load step, without surface terms); not here: the output and
-// --stretch-field (the stretch field is set up on the host). --pmg is the polynomial multigrid of
+// each load step, without surface terms); not here: --stretch-field (the
+// stretch field is set up on the host). --output: u after each load step, as
+// output = 1 there. --pmg is the polynomial multigrid of
 // tangent_pmg_tet.h with the degrees p, p - 1, ..., 1.
 
 #include <deal.II/base/conditional_ostream.h>
@@ -76,6 +77,7 @@
 #include <vector>
 
 #include "../newton_elasticity/mixed_precision.h"
+#include "../newton_elasticity/solution_writer.h"
 #include "../newton_elasticity/tangent_pmg_tet.h"
 
 using namespace dealii;
@@ -138,6 +140,7 @@ struct Options
   double         first_step           = 1.;
   bool           extrapolate          = false;
   bool           macroscopic          = false;
+  bool           output               = false;
   double         amg_adaptive         = 0.;
   bool           amg_timers           = false;
   bool           device_memory        = false;
@@ -565,6 +568,10 @@ run(const Options &options, const Material &material, const std::string &materia
                             now.time_total - step_start.time_total});
   };
 
+  SolutionWriter<dim, Number> writer(dof_handler, mapping, constraints);
+  if (options.output)
+    writer.write(u, 0, 0.);
+
   setup_part.reset();
   setup_timing.reset();
   SolverTimings::memory("end of the setup");
@@ -825,6 +832,8 @@ run(const Options &options, const Material &material, const std::string &materia
       AssertThrow(converged, ExcMessage("Newton did not converge"));
       if (options.macroscopic)
         print_macroscopic(load);
+      if (options.output)
+        writer.write(u, step, load);
     }
   if (!loads.empty())
     close_step();
@@ -923,6 +932,8 @@ main(int argc, char *argv[])
         options.extrapolate = true;
       else if (a == "--macroscopic")
         options.macroscopic = true;
+      else if (a == "--output")
+        options.output = true;
       else if (a == "--pmg")
         options.pmg = true;
       else if (a == "--tangent=float")
@@ -997,7 +1008,7 @@ main(int argc, char *argv[])
         << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
         << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
         << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
-        << " [--macroscopic]" << std::endl;
+        << " [--macroscopic] [--output]" << std::endl;
     return 1;
   };
 
