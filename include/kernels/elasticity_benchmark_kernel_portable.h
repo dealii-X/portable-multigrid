@@ -188,6 +188,12 @@ namespace Benchmark
       Kokkos::deep_copy(d_dbasis, host);
     }
 
+    void
+    set_stress(const Stress &new_stress)
+    {
+      stress = new_stress;
+    }
+
     // the element-local arrays of ElementAccess are padded to whole batches;
     // the elements beyond nelmt are neither read nor written
     std::size_t

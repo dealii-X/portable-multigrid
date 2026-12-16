@@ -178,6 +178,47 @@ namespace deformed_mesh_test
 
 
 
+  // the cells behind a periodic face become ghost cells: all directions of an
+  // unrefined box with colorized faces
+  template <int dim>
+  void
+  add_periodicity(parallel::distributed::Triangulation<dim> &triangulation)
+  {
+    std::vector<GridTools::PeriodicFacePair<typename Triangulation<dim>::cell_iterator>> pairs;
+    for (unsigned int d = 0; d < dim; ++d)
+      GridTools::collect_periodic_faces(triangulation, 2 * d, 2 * d + 1, d, pairs);
+    triangulation.add_periodicity(pairs);
+  }
+
+
+
+  // homogeneous constraints of the owned DoFs of all ranks, on every rank
+  template <typename Number>
+  AffineConstraints<double>
+  gather_constraints(const AffineConstraints<Number> &constraints, const IndexSet &owned)
+  {
+    using Entries = std::vector<std::pair<types::global_dof_index, double>>;
+    std::vector<std::pair<types::global_dof_index, Entries>> lines;
+    for (const auto &line : constraints.get_lines())
+      if (owned.is_element(line.index))
+        {
+          Entries entries;
+          for (const auto &[i, weight] : line.entries)
+            entries.emplace_back(i, weight);
+          lines.emplace_back(line.index, entries);
+        }
+
+    const IndexSet            all = complete_index_set(owned.size());
+    AffineConstraints<double> result(all, all);
+    for (const auto &rank_lines : Utilities::MPI::all_gather(MPI_COMM_WORLD, lines))
+      for (const auto &[i, entries] : rank_lines)
+        result.add_constraint(i, entries);
+    result.close();
+    return result;
+  }
+
+
+
   // CPU reference for the Laplace operator (component-wise for vector-valued
   // elements): dst = A src and diag = diag(A), assembled cell by cell with
   // FEValues in double, in the Dirichlet convention of the Portable

@@ -1,0 +1,283 @@
+
+DEAL:0::dim = 2, fe_degree = 1, n_q_points_1d = 2
+DEAL:0::n_dofs = 50, periodic slaves = 18, constrained = 20
+DEAL:0::vmult: OK
+DEAL:0::Tvmult: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_batched, overlap requested: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::dim = 2, fe_degree = 2, n_q_points_1d = 3
+DEAL:0::n_dofs = 162, periodic slaves = 34, constrained = 36
+DEAL:0::vmult: OK
+DEAL:0::Tvmult: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_batched, overlap requested: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::dim = 3, fe_degree = 1, n_q_points_1d = 2
+DEAL:0::n_dofs = 375, periodic slaves = 183, constrained = 186
+DEAL:0::vmult: OK
+DEAL:0::Tvmult: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_batched, overlap requested: OK
+DEAL:0::vmult_benchmark: OK
+DEAL:0::vmult_bk3: OK
+DEAL:0::vmult_portable: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::dim = 3, fe_degree = 2, n_q_points_1d = 3
+DEAL:0::n_dofs = 2187, periodic slaves = 651, constrained = 654
+DEAL:0::vmult: OK
+DEAL:0::Tvmult: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_batched, overlap requested: OK
+DEAL:0::vmult_benchmark: OK
+DEAL:0::vmult_bk3: OK
+DEAL:0::vmult_portable: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::dim = 3, fe_degree = 3, n_q_points_1d = 4
+DEAL:0::n_dofs = 6591, periodic slaves = 1407, constrained = 1410
+DEAL:0::vmult: OK
+DEAL:0::Tvmult: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_batched, overlap requested: OK
+DEAL:0::vmult_benchmark: OK
+DEAL:0::vmult_bk3: OK
+DEAL:0::vmult_portable: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+
+DEAL:1::dim = 2, fe_degree = 1, n_q_points_1d = 2
+DEAL:1::n_dofs = 50, periodic slaves = 18, constrained = 20
+DEAL:1::vmult: OK
+DEAL:1::Tvmult: OK
+DEAL:1::vmult_batched: OK
+DEAL:1::vmult_fused: OK
+DEAL:1::vmult_batched, overlap requested: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::evaluate_residual: OK
+DEAL:1::evaluate_residual_and_linearize_fused: OK
+DEAL:1::vmult_linearized: OK
+DEAL:1::vmult_linearized_fused: OK
+DEAL:1::dim = 2, fe_degree = 2, n_q_points_1d = 3
+DEAL:1::n_dofs = 162, periodic slaves = 34, constrained = 36
+DEAL:1::vmult: OK
+DEAL:1::Tvmult: OK
+DEAL:1::vmult_batched: OK
+DEAL:1::vmult_fused: OK
+DEAL:1::vmult_batched, overlap requested: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::evaluate_residual: OK
+DEAL:1::evaluate_residual_and_linearize_fused: OK
+DEAL:1::vmult_linearized: OK
+DEAL:1::vmult_linearized_fused: OK
+DEAL:1::dim = 3, fe_degree = 1, n_q_points_1d = 2
+DEAL:1::n_dofs = 375, periodic slaves = 183, constrained = 186
+DEAL:1::vmult: OK
+DEAL:1::Tvmult: OK
+DEAL:1::vmult_batched: OK
+DEAL:1::vmult_fused: OK
+DEAL:1::vmult_batched, overlap requested: OK
+DEAL:1::vmult_benchmark: OK
+DEAL:1::vmult_bk3: OK
+DEAL:1::vmult_portable: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::evaluate_residual: OK
+DEAL:1::evaluate_residual_and_linearize_fused: OK
+DEAL:1::vmult_linearized: OK
+DEAL:1::vmult_linearized_fused: OK
+DEAL:1::dim = 3, fe_degree = 2, n_q_points_1d = 3
+DEAL:1::n_dofs = 2187, periodic slaves = 651, constrained = 654
+DEAL:1::vmult: OK
+DEAL:1::Tvmult: OK
+DEAL:1::vmult_batched: OK
+DEAL:1::vmult_fused: OK
+DEAL:1::vmult_batched, overlap requested: OK
+DEAL:1::vmult_benchmark: OK
+DEAL:1::vmult_bk3: OK
+DEAL:1::vmult_portable: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::evaluate_residual: OK
+DEAL:1::evaluate_residual_and_linearize_fused: OK
+DEAL:1::vmult_linearized: OK
+DEAL:1::vmult_linearized_fused: OK
+DEAL:1::dim = 3, fe_degree = 3, n_q_points_1d = 4
+DEAL:1::n_dofs = 6591, periodic slaves = 1407, constrained = 1410
+DEAL:1::vmult: OK
+DEAL:1::Tvmult: OK
+DEAL:1::vmult_batched: OK
+DEAL:1::vmult_fused: OK
+DEAL:1::vmult_batched, overlap requested: OK
+DEAL:1::vmult_benchmark: OK
+DEAL:1::vmult_bk3: OK
+DEAL:1::vmult_portable: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::evaluate_residual: OK
+DEAL:1::evaluate_residual_and_linearize_fused: OK
+DEAL:1::vmult_linearized: OK
+DEAL:1::vmult_linearized_fused: OK
+
+
+DEAL:2::dim = 2, fe_degree = 1, n_q_points_1d = 2
+DEAL:2::n_dofs = 50, periodic slaves = 18, constrained = 20
+DEAL:2::vmult: OK
+DEAL:2::Tvmult: OK
+DEAL:2::vmult_batched: OK
+DEAL:2::vmult_fused: OK
+DEAL:2::vmult_batched, overlap requested: OK
+DEAL:2::compute_diagonal: OK
+DEAL:2::evaluate_residual: OK
+DEAL:2::evaluate_residual_and_linearize_fused: OK
+DEAL:2::vmult_linearized: OK
+DEAL:2::vmult_linearized_fused: OK
+DEAL:2::dim = 2, fe_degree = 2, n_q_points_1d = 3
+DEAL:2::n_dofs = 162, periodic slaves = 34, constrained = 36
+DEAL:2::vmult: OK
+DEAL:2::Tvmult: OK
+DEAL:2::vmult_batched: OK
+DEAL:2::vmult_fused: OK
+DEAL:2::vmult_batched, overlap requested: OK
+DEAL:2::compute_diagonal: OK
+DEAL:2::evaluate_residual: OK
+DEAL:2::evaluate_residual_and_linearize_fused: OK
+DEAL:2::vmult_linearized: OK
+DEAL:2::vmult_linearized_fused: OK
+DEAL:2::dim = 3, fe_degree = 1, n_q_points_1d = 2
+DEAL:2::n_dofs = 375, periodic slaves = 183, constrained = 186
+DEAL:2::vmult: OK
+DEAL:2::Tvmult: OK
+DEAL:2::vmult_batched: OK
+DEAL:2::vmult_fused: OK
+DEAL:2::vmult_batched, overlap requested: OK
+DEAL:2::vmult_benchmark: OK
+DEAL:2::vmult_bk3: OK
+DEAL:2::vmult_portable: OK
+DEAL:2::compute_diagonal: OK
+DEAL:2::evaluate_residual: OK
+DEAL:2::evaluate_residual_and_linearize_fused: OK
+DEAL:2::vmult_linearized: OK
+DEAL:2::vmult_linearized_fused: OK
+DEAL:2::dim = 3, fe_degree = 2, n_q_points_1d = 3
+DEAL:2::n_dofs = 2187, periodic slaves = 651, constrained = 654
+DEAL:2::vmult: OK
+DEAL:2::Tvmult: OK
+DEAL:2::vmult_batched: OK
+DEAL:2::vmult_fused: OK
+DEAL:2::vmult_batched, overlap requested: OK
+DEAL:2::vmult_benchmark: OK
+DEAL:2::vmult_bk3: OK
+DEAL:2::vmult_portable: OK
+DEAL:2::compute_diagonal: OK
+DEAL:2::evaluate_residual: OK
+DEAL:2::evaluate_residual_and_linearize_fused: OK
+DEAL:2::vmult_linearized: OK
+DEAL:2::vmult_linearized_fused: OK
+DEAL:2::dim = 3, fe_degree = 3, n_q_points_1d = 4
+DEAL:2::n_dofs = 6591, periodic slaves = 1407, constrained = 1410
+DEAL:2::vmult: OK
+DEAL:2::Tvmult: OK
+DEAL:2::vmult_batched: OK
+DEAL:2::vmult_fused: OK
+DEAL:2::vmult_batched, overlap requested: OK
+DEAL:2::vmult_benchmark: OK
+DEAL:2::vmult_bk3: OK
+DEAL:2::vmult_portable: OK
+DEAL:2::compute_diagonal: OK
+DEAL:2::evaluate_residual: OK
+DEAL:2::evaluate_residual_and_linearize_fused: OK
+DEAL:2::vmult_linearized: OK
+DEAL:2::vmult_linearized_fused: OK
+
+
+DEAL:3::dim = 2, fe_degree = 1, n_q_points_1d = 2
+DEAL:3::n_dofs = 50, periodic slaves = 18, constrained = 20
+DEAL:3::vmult: OK
+DEAL:3::Tvmult: OK
+DEAL:3::vmult_batched: OK
+DEAL:3::vmult_fused: OK
+DEAL:3::vmult_batched, overlap requested: OK
+DEAL:3::compute_diagonal: OK
+DEAL:3::evaluate_residual: OK
+DEAL:3::evaluate_residual_and_linearize_fused: OK
+DEAL:3::vmult_linearized: OK
+DEAL:3::vmult_linearized_fused: OK
+DEAL:3::dim = 2, fe_degree = 2, n_q_points_1d = 3
+DEAL:3::n_dofs = 162, periodic slaves = 34, constrained = 36
+DEAL:3::vmult: OK
+DEAL:3::Tvmult: OK
+DEAL:3::vmult_batched: OK
+DEAL:3::vmult_fused: OK
+DEAL:3::vmult_batched, overlap requested: OK
+DEAL:3::compute_diagonal: OK
+DEAL:3::evaluate_residual: OK
+DEAL:3::evaluate_residual_and_linearize_fused: OK
+DEAL:3::vmult_linearized: OK
+DEAL:3::vmult_linearized_fused: OK
+DEAL:3::dim = 3, fe_degree = 1, n_q_points_1d = 2
+DEAL:3::n_dofs = 375, periodic slaves = 183, constrained = 186
+DEAL:3::vmult: OK
+DEAL:3::Tvmult: OK
+DEAL:3::vmult_batched: OK
+DEAL:3::vmult_fused: OK
+DEAL:3::vmult_batched, overlap requested: OK
+DEAL:3::vmult_benchmark: OK
+DEAL:3::vmult_bk3: OK
+DEAL:3::vmult_portable: OK
+DEAL:3::compute_diagonal: OK
+DEAL:3::evaluate_residual: OK
+DEAL:3::evaluate_residual_and_linearize_fused: OK
+DEAL:3::vmult_linearized: OK
+DEAL:3::vmult_linearized_fused: OK
+DEAL:3::dim = 3, fe_degree = 2, n_q_points_1d = 3
+DEAL:3::n_dofs = 2187, periodic slaves = 651, constrained = 654
+DEAL:3::vmult: OK
+DEAL:3::Tvmult: OK
+DEAL:3::vmult_batched: OK
+DEAL:3::vmult_fused: OK
+DEAL:3::vmult_batched, overlap requested: OK
+DEAL:3::vmult_benchmark: OK
+DEAL:3::vmult_bk3: OK
+DEAL:3::vmult_portable: OK
+DEAL:3::compute_diagonal: OK
+DEAL:3::evaluate_residual: OK
+DEAL:3::evaluate_residual_and_linearize_fused: OK
+DEAL:3::vmult_linearized: OK
+DEAL:3::vmult_linearized_fused: OK
+DEAL:3::dim = 3, fe_degree = 3, n_q_points_1d = 4
+DEAL:3::n_dofs = 6591, periodic slaves = 1407, constrained = 1410
+DEAL:3::vmult: OK
+DEAL:3::Tvmult: OK
+DEAL:3::vmult_batched: OK
+DEAL:3::vmult_fused: OK
+DEAL:3::vmult_batched, overlap requested: OK
+DEAL:3::vmult_benchmark: OK
+DEAL:3::vmult_bk3: OK
+DEAL:3::vmult_portable: OK
+DEAL:3::compute_diagonal: OK
+DEAL:3::evaluate_residual: OK
+DEAL:3::evaluate_residual_and_linearize_fused: OK
+DEAL:3::vmult_linearized: OK
+DEAL:3::vmult_linearized_fused: OK
+
