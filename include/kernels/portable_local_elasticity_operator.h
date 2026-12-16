@@ -12,7 +12,6 @@
 #include <type_traits>
 
 #include "kernels/portable_symmetric_eigenbasis.h"
-#include "matrix_free_dealii/portable_constrained_dof.h"
 
 DEAL_II_NAMESPACE_OPEN
 
@@ -1341,14 +1340,14 @@ namespace Portable
                                {
                                  const int  cell = first_cell + t / static_cast<int>(n_scalar_dofs);
                                  const int  i    = t % static_cast<int>(n_scalar_dofs);
-                                 const auto column = precomputed.local_to_global(j, cell);
-                                 if (Copy::Portable::internal::is_constrained_dof_index(column))
+                                 const auto column = precomputed.dof_indices(j, cell);
+                                 if (column == numbers::invalid_unsigned_int)
                                    return;
                                  for (unsigned int c = 0; c < dim; ++c)
                                    {
                                      const auto row =
-                                       precomputed.local_to_global(i + n_scalar_dofs * c, cell);
-                                     if (!Copy::Portable::internal::is_constrained_dof_index(row))
+                                       precomputed.dof_indices(i + n_scalar_dofs * c, cell);
+                                     if (row != numbers::invalid_unsigned_int)
                                        matrix.add(row, column, values(t, c));
                                    }
                                });
@@ -1493,29 +1492,6 @@ namespace Portable
   };
 
 
-
-  // The same form at one quadrature point, for MatrixFreeTools::compute_diagonal().
-  template <int dim, int fe_degree, int n_q_points_1d, typename Number, typename Material>
-  class ElasticityOperatorQuad
-  {
-  public:
-    static constexpr unsigned int n_q_points = Utilities::pow(n_q_points_1d, dim);
-
-    DEAL_II_HOST_DEVICE
-    ElasticityOperatorQuad(const Material &material)
-      : material(material)
-    {}
-
-    DEAL_II_HOST_DEVICE void
-    operator()(Portable::FEEvaluation<dim, fe_degree, n_q_points_1d, dim, Number> *fe_eval,
-               const int                                                           q_point) const
-    {
-      fe_eval->submit_gradient(material.stress(fe_eval->get_gradient(q_point)), q_point);
-    }
-
-  private:
-    Material material;
-  };
 
   // The linearized form at one quadrature point, at the data stored by
   // evaluate_residual_and_linearize(), for MatrixFreeTools::compute_diagonal().

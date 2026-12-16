@@ -123,7 +123,7 @@ struct BatchedEvaluation
 
   using Number = double;
   using PrecomputedData =
-    typename Portable::MatrixFree<dim, Number>::PrecomputedData;
+    Copy::Portable::internal::batched::PrecomputedData<dim, Number>;
   using SharedData  = Copy::Portable::internal::batched::SharedData<dim, Number>;
   using BatchedData = Copy::Portable::internal::batched::BatchedData<dim, Number>;
 

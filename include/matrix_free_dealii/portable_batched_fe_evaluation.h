@@ -1,7 +1,9 @@
 // Copy of Portable::internal::batched::FEEvaluation from the deal.II branch
 // portable-batched-cell-loop (include/deal.II/matrix_free/
 // portable_fe_evaluation.h), in namespace Copy, so that it does not depend on
-// the version of the installed deal.II. Keep in sync with the branch.
+// the version of the installed deal.II. Difference to the branch: the 32 bit
+// PrecomputedData::dof_indices instead of local_to_global. Keep the rest in
+// sync with the branch.
 
 #ifndef matrix_free_dealii_portable_batched_fe_evaluation_h
 #define matrix_free_dealii_portable_batched_fe_evaluation_h
@@ -21,7 +23,6 @@
 
 #include "matrix_free_dealii/portable_batched_evaluation_kernels.h"
 #include "matrix_free_dealii/portable_batched_hanging_nodes.h"
-#include "matrix_free_dealii/portable_constrained_dof.h"
 
 namespace Copy
 {
@@ -248,9 +249,8 @@ namespace Copy
         private:
           const unsigned int dof_handler_index;
           const data_type   *data;
-          const typename MatrixFree<dim, Number>::PrecomputedData
-                                  *precomputed_data;
-          SharedData<dim, Number> *shared_data;
+          const PrecomputedData<dim, Number> *precomputed_data;
+          SharedData<dim, Number>            *shared_data;
 
           /**
            * Index of the first cell of the batch, BatchedData::cell_range.first.
@@ -553,14 +553,16 @@ namespace Copy
               const int cell = first_cell_id + b;
               for (unsigned int c = 0; c < n_components_; ++c)
                 {
-                  types::global_dof_index index[n_dofs_1d];
+                  unsigned int index[n_dofs_1d];
                   for (int k = 0; k < n_dofs_1d; ++k)
-                    index[k] = precomputed_data->local_to_global(
+                    index[k] = precomputed_data->dof_indices(
                       line + k * n_lines + n_dofs * c, cell);
                   Number value[n_dofs_1d];
                   for (int k = 0; k < n_dofs_1d; ++k)
                     // Dirichlet constrained DoFs read as zero
-                    value[k] = is_constrained_dof_index(index[k]) ? Number(0) : src[index[k]];
+                    value[k] = (index[k] == numbers::invalid_unsigned_int) ?
+                                 Number(0) :
+                                 src[index[k]];
                   for (int k = 0; k < n_dofs_1d; ++k)
                     shared_data->values(b * n_dofs + line + k * n_lines, c) =
                       value[k];
@@ -618,9 +620,9 @@ namespace Copy
                   const int dof  = i % n_dofs;
                   for (unsigned int c = 0; c < n_components_; ++c)
                     {
-                      const types::global_dof_index index =
-                        precomputed_data->local_to_global(dof + n_dofs * c, cell);
-                      if (!is_constrained_dof_index(index))
+                      const unsigned int index =
+                        precomputed_data->dof_indices(dof + n_dofs * c, cell);
+                      if (index != numbers::invalid_unsigned_int)
                         dst[index] += shared_data->values(i, c);
                     }
                 });
@@ -634,9 +636,9 @@ namespace Copy
                   const int dof  = i % n_dofs;
                   for (unsigned int c = 0; c < n_components_; ++c)
                     {
-                      const types::global_dof_index index =
-                        precomputed_data->local_to_global(dof + n_dofs * c, cell);
-                      if (!is_constrained_dof_index(index))
+                      const unsigned int index =
+                        precomputed_data->dof_indices(dof + n_dofs * c, cell);
+                      if (index != numbers::invalid_unsigned_int)
                         Kokkos::atomic_add(&dst[index],
                                            shared_data->values(i, c));
                     }

@@ -40,6 +40,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -183,7 +184,8 @@ int
 run(const double       target_n_dofs,
     const int          n_repetitions,
     const unsigned int cells_per_batch,
-    const std::string &mesh_file)
+    const std::string &mesh_file,
+    const bool         operator_only)
 {
   constexpr int  dim    = 3;
   constexpr bool linear = std::is_same_v<Material, Portable::LinearElasticMaterial<dim, Number>>;
@@ -308,6 +310,19 @@ run(const double       target_n_dofs,
             << std::endl;
     }
 
+  // the reference, released once it is timed
+  using OperatorDealii =
+    Portable::ElasticityOperatorDealii<dim, degree, Number, Material, degree + 1>;
+  std::unique_ptr<const OperatorDealii> op_dealii;
+  VectorType                            src_dealii, dst_dealii;
+  if (!operator_only)
+    {
+      op_dealii = std::make_unique<const OperatorDealii>(dof_handler, constraints, material, false);
+      op_dealii->initialize_dof_vector(src_dealii);
+      op_dealii->initialize_dof_vector(dst_dealii);
+      src_dealii.copy_locally_owned_data_from(src);
+    }
+
   // new_reference: compare this and the following variants with this one
   struct Variant
   {
@@ -316,13 +331,19 @@ run(const double       target_n_dofs,
     std::function<void()> vmult;
     bool                  new_reference = false;
   };
-  std::vector<Variant> variants = {
-    {"vmult_dealii", 1, [&]() { op.vmult_dealii(dst, src); }},
-    {"vmult_batched", op.cells_per_batch_batched(), [&]() { op.vmult_batched(dst, src); }},
-    {"vmult_fused", op.cells_per_batch_batched(), [&]() { op.vmult_fused(dst, src); }},
-    {"vmult_benchmark", op.cells_per_batch_benchmark(), [&]() { op.vmult_benchmark(dst, src); }},
-    {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }},
-    {"vmult_portable", op.cells_per_batch_portable(), [&]() { op.vmult_portable(dst, src); }}};
+  std::vector<Variant> variants;
+  if (!operator_only)
+    variants.push_back({"vmult_dealii", 1, [&]() { op_dealii->vmult(dst_dealii, src_dealii); }});
+  variants.insert(
+    variants.end(),
+    {{"vmult_batched", op.cells_per_batch_batched(), [&]() { op.vmult_batched(dst, src); }},
+     {"vmult_fused", op.cells_per_batch_batched(), [&]() { op.vmult_fused(dst, src); }}});
+  if (!operator_only)
+    variants.insert(
+      variants.end(),
+      {{"vmult_benchmark", op.cells_per_batch_benchmark(), [&]() { op.vmult_benchmark(dst, src); }},
+       {"vmult_bk3", op.cells_per_batch_bk3(), [&]() { op.vmult_bk3(dst, src); }},
+       {"vmult_portable", op.cells_per_batch_portable(), [&]() { op.vmult_portable(dst, src); }}});
   if constexpr (!linear)
     variants.insert(
       variants.end(),
@@ -365,6 +386,14 @@ run(const double       target_n_dofs,
       std::sort(times.begin(), times.end());
       const double t_min    = times.front();
       const double t_median = times[times.size() / 2];
+
+      if (op_dealii)
+        {
+          dst.copy_locally_owned_data_from(dst_dealii);
+          op_dealii.reset();
+          src_dealii.reinit(0);
+          dst_dealii.reinit(0);
+        }
 
       // the first variant (vmult_dealii) is the reference
       if (reference_norm == 0. || new_reference)

@@ -38,7 +38,7 @@ struct BatchedDoFValues
 {
   using Number = double;
   using PrecomputedData =
-    typename Portable::MatrixFree<dim, Number>::PrecomputedData;
+    Copy::Portable::internal::batched::PrecomputedData<dim, Number>;
   using SharedData  = Copy::Portable::internal::batched::SharedData<dim, Number>;
   using BatchedData = Copy::Portable::internal::batched::BatchedData<dim, Number>;
 
@@ -221,10 +221,12 @@ test(const bool use_coloring, const int batch_size)
     "values_read", n_cells * n_dofs_per_component, n_components);
 
   // Batched cell loop
+  const auto cell_loop_data =
+    Copy::Portable::internal::batched::make_cell_loop_data(matrix_free);
   MemorySpace::Default::kokkos_space::execution_space exec;
   for (unsigned int color = 0; color < n_colors; ++color)
     {
-      const auto gpu_data = matrix_free.get_data(color);
+      const auto &gpu_data = cell_loop_data.colors[color];
       if (gpu_data.n_cells == 0)
         continue;
 

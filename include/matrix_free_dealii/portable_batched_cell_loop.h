@@ -2,8 +2,9 @@
 // portable-batched-cell-loop (include/deal.II/matrix_free/
 // portable_matrix_free.templates.h), in namespace Copy, so that it does not depend on
 // the version of the installed deal.II. Difference to the branch: cell_loop()
-// exchanges the ghost values, as MatrixFree::cell_loop() does. Keep the rest in
-// sync with the branch.
+// exchanges the ghost values, as MatrixFree::cell_loop() does, and takes
+// CellLoopData in place of the MatrixFree object. Keep the rest in sync with
+// the branch.
 
 #ifndef matrix_free_dealii_portable_batched_cell_loop_h
 #define matrix_free_dealii_portable_batched_cell_loop_h
@@ -15,16 +16,21 @@
 
 #include <deal.II/lac/la_parallel_vector.h>
 
+#include <deal.II/base/partitioner.h>
+
 #include <deal.II/matrix_free/portable_matrix_free.h>
 #include <deal.II/matrix_free/portable_matrix_free.templates.h>
 
 #include <Kokkos_Core.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "matrix_free_dealii/portable_batched_evaluation_kernels.h"
+#include "matrix_free_dealii/portable_constrained_dof.h"
 
 namespace Copy
 {
@@ -36,6 +42,72 @@ namespace Copy
 
       namespace batched
       {
+        /**
+         * What cell_loop() reads of a MatrixFree object, which is not needed
+         * after make_cell_loop_data().
+         */
+        template <int dim, typename Number>
+        struct CellLoopData
+        {
+          /** One entry per color, without local_to_global. */
+          std::vector<PrecomputedData<dim, Number>>          colors;
+          std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
+          bool overlap_communication_computation = false;
+        };
+
+
+
+        /**
+         * The CellLoopData of the first DoFHandler of @p matrix_free: shares
+         * its geometry, shape and constraint data, copies its DoF indices to
+         * DoFIndices.
+         */
+        template <int dim, typename Number>
+        CellLoopData<dim, Number>
+        make_cell_loop_data(const MatrixFree<dim, Number> &matrix_free)
+        {
+          using ExecutionSpace =
+            MemorySpace::Default::kokkos_space::execution_space;
+
+          CellLoopData<dim, Number> result;
+          result.partitioner = matrix_free.get_vector_partitioner();
+          result.overlap_communication_computation =
+            matrix_free.use_overlap_communication_computation();
+
+          const unsigned int n_colors = matrix_free.get_colored_graph().size();
+          for (unsigned int color = 0; color < n_colors; ++color)
+            {
+              auto              data            = matrix_free.get_data(color);
+              const auto        local_to_global = data.local_to_global;
+              const std::size_t n_dofs          = local_to_global.extent(0);
+              const std::size_t n_cells         = local_to_global.extent(1);
+
+              const DoFIndices dof_indices(
+                Kokkos::view_alloc("dof_indices_" + std::to_string(color),
+                                   Kokkos::WithoutInitializing),
+                n_dofs,
+                n_cells);
+              Kokkos::parallel_for(
+                "make_cell_loop_data",
+                Kokkos::RangePolicy<ExecutionSpace>(0, n_dofs * n_cells),
+                KOKKOS_LAMBDA(const std::size_t t) {
+                  const std::size_t i     = t % n_dofs;
+                  const std::size_t cell  = t / n_dofs;
+                  const auto        index = local_to_global(i, cell);
+                  dof_indices(i, cell)    = is_constrained_dof_index(index) ?
+                                              numbers::invalid_unsigned_int :
+                                              static_cast<unsigned int>(index);
+                });
+
+              data.local_to_global = {};
+              result.colors.emplace_back(data, dof_indices);
+            }
+          Kokkos::fence();
+          return result;
+        }
+
+
+
         /**
          * Threads of a warp and the largest team of the automatic batch size,
          * see default_batch_size().
@@ -122,8 +194,8 @@ namespace Copy
           const unsigned int                       n_q_points_per_cell,
           const int                                batch_size,
           const unsigned int                       n_dof_handler,
-          const Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData,
-                              n_max_dof_handlers> &precomputed_data)
+          const Kokkos::Array<PrecomputedData<dim, Number>, n_max_dof_handlers>
+            &precomputed_data)
         {
           std::size_t result = 0;
           for (unsigned int d = 0; d < n_dof_handler; ++d)
@@ -146,8 +218,8 @@ namespace Copy
         compute_batch_size(
           const unsigned int                       n_q_points_per_cell,
           const unsigned int                       n_dof_handler,
-          const Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData,
-                              n_max_dof_handlers> &precomputed_data,
+          const Kokkos::Array<PrecomputedData<dim, Number>, n_max_dof_handlers>
+            &precomputed_data,
           const unsigned int requested_batch_size = numbers::invalid_unsigned_int)
         {
           unsigned int n_q_points_1d = 1;
@@ -193,8 +265,8 @@ namespace Copy
           const unsigned int                       n_q_points_per_cell,
           const int                                batch_size,
           const unsigned int                       n_dof_handler,
-          const Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData,
-                              n_max_dof_handlers> &precomputed_data,
+          const Kokkos::Array<PrecomputedData<dim, Number>, n_max_dof_handlers>
+            &precomputed_data,
           const unsigned int requested_team_size = numbers::invalid_unsigned_int)
         {
           using TeamPolicy = Kokkos::TeamPolicy<
@@ -316,9 +388,8 @@ namespace Copy
 
           Functor            func;
           const unsigned int n_dof_handler;
-          const Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData,
-                              n_max_dof_handlers>
-                                     precomputed_data;
+          const Kokkos::Array<PrecomputedData<dim, Number>, n_max_dof_handlers>
+            precomputed_data;
           const int                  batch_size;
           const DeviceVector<Number> src;
           const DeviceVector<Number> dst;
@@ -327,20 +398,19 @@ namespace Copy
 
 
         /**
-         * Batched counterpart of MatrixFree::cell_loop() for the first
-         * DoFHandler of @p matrix_free: apply @p func, as described in
-         * ApplyKernel, to batches of cells with the launch parameters of
+         * Batched counterpart of MatrixFree::cell_loop() for the DoFHandler
+         * of @p cell_loop_data: apply @p func, as described in ApplyKernel, to batches of cells with the launch parameters of
          * compute_batch_size() and make_team_policy(). As in
          * MatrixFree::cell_loop(), the ghost values of @p src are updated
          * before and the contributions to ghost entries of @p dst are sent to
          * their owners after the loop, overlapped with the computation if
-         * @p matrix_free was set up for it.
+         * the MatrixFree object of @p cell_loop_data was set up for it.
          */
         template <int dim, typename Number, typename Functor>
         void
         cell_loop(
-          const MatrixFree<dim, Number> &matrix_free,
-          const Functor                 &func,
+          const CellLoopData<dim, Number> &cell_loop_data,
+          const Functor                   &func,
           const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>
                                                                            &src,
           LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &dst,
@@ -348,12 +418,11 @@ namespace Copy
           const unsigned int requested_team_size  = numbers::invalid_unsigned_int)
         {
           const unsigned int n_dof_handler = 1;
-          const unsigned int n_colors = matrix_free.get_colored_graph().size();
+          const unsigned int n_colors      = cell_loop_data.colors.size();
 
           MemorySpace::Default::kokkos_space::execution_space exec;
 
-          Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData,
-                        n_max_dof_handlers>
+          Kokkos::Array<PrecomputedData<dim, Number>, n_max_dof_handlers>
             colored_data;
 
           // helper to process one color
@@ -361,7 +430,7 @@ namespace Copy
             if (color >= n_colors)
               return;
 
-            colored_data[0] = matrix_free.get_data(color);
+            colored_data[0] = cell_loop_data.colors[color];
             if (colored_data[0].n_cells == 0)
               return;
 
@@ -392,13 +461,13 @@ namespace Copy
               apply_kernel);
           };
 
-          if (matrix_free.get_vector_partitioner() == nullptr)
+          if (cell_loop_data.partitioner == nullptr)
             {
               for (unsigned int color = 0; color < n_colors; ++color)
                 do_color(color);
               exec.fence();
             }
-          else if (matrix_free.use_overlap_communication_computation())
+          else if (cell_loop_data.overlap_communication_computation)
             {
               // as in MatrixFree::distributed_cell_loop(): the cells of
               // colors 0 and 2 touch no ghost entries

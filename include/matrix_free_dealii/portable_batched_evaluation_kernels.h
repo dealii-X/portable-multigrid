@@ -286,6 +286,38 @@ namespace Copy
 
 
         /**
+         * The local_to_global map of one color with 32 bit indices: they are
+         * local to the rank, types::global_dof_index may have 64 bits.
+         * Dirichlet constrained DoFs are numbers::invalid_unsigned_int.
+         */
+        using DoFIndices =
+          Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space>;
+
+
+
+        /**
+         * Portable::MatrixFree::PrecomputedData with the DoFIndices of
+         * make_cell_loop_data(), which the batched kernels read instead of
+         * local_to_global (empty there).
+         */
+        template <int dim, typename Number>
+        struct PrecomputedData : MatrixFree<dim, Number>::PrecomputedData
+        {
+          PrecomputedData() = default;
+
+          PrecomputedData(
+            const typename MatrixFree<dim, Number>::PrecomputedData &data,
+            const DoFIndices                                        &dof_indices)
+            : MatrixFree<dim, Number>::PrecomputedData(data)
+            , dof_indices(dof_indices)
+          {}
+
+          DoFIndices dof_indices;
+        };
+
+
+
+        /**
          * Same as Portable::MatrixFree::Data, but with the above SharedData
          * struct and with a range of cells handled by the team instead of a
          * single cell index.
@@ -324,8 +356,8 @@ namespace Copy
            * Precomputed data of each DoFHandler (shape data, mapping data, dof
            * indices) in global memory.
            */
-          const Kokkos::Array<typename MatrixFree<dim, Number>::PrecomputedData,
-                              n_max_dof_handlers> &precomputed_data;
+          const Kokkos::Array<PrecomputedData<dim, Number>, n_max_dof_handlers>
+            &precomputed_data;
 
           /**
            * Shared memory of each DoFHandler: staged shape data, the dof or

@@ -58,10 +58,12 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "operators/portable_elasticity_operator.h"
+#include "operators/portable_elasticity_operator_dealii.h"
 
 using namespace dealii;
 
@@ -163,6 +165,16 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
         << memory_op_max * (1u << 30) / (n_dofs / double(Utilities::MPI::n_mpi_processes(comm)))
         << " bytes/dof)" << std::endl;
 
+  // the reference, released once it is timed
+  using OperatorDealii =
+    Portable::ElasticityOperatorDealii<dim, degree, Number, Material, degree + 1>;
+  auto op_dealii =
+    std::make_unique<const OperatorDealii>(dof_handler, constraints, material, false);
+  VectorType src_dealii, dst_dealii;
+  op_dealii->initialize_dof_vector(src_dealii);
+  op_dealii->initialize_dof_vector(dst_dealii);
+  src_dealii.copy_locally_owned_data_from(src);
+
   struct Variant
   {
     std::string           name;
@@ -170,7 +182,7 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
     std::function<void()> vmult;
   };
   const std::vector<Variant> variants = {
-    {"vmult_dealii", 1, [&]() { op.vmult_dealii(dst, src); }},
+    {"vmult_dealii", 1, [&]() { op_dealii->vmult(dst_dealii, src_dealii); }},
     {"vmult_batched", op.cells_per_batch_batched(), [&]() { op.vmult_batched(dst, src); }},
     {"vmult_fused", op.cells_per_batch_batched(), [&]() { op.vmult_fused(dst, src); }},
     {"vmult_benchmark", op.cells_per_batch_benchmark(), [&]() { op.vmult_benchmark(dst, src); }},
@@ -197,6 +209,14 @@ run(const double target_n_dofs, const int n_repetitions, const unsigned int cell
       std::sort(times.begin(), times.end());
       const double t_min    = times.front();
       const double t_median = times[times.size() / 2];
+
+      if (op_dealii)
+        {
+          dst.copy_locally_owned_data_from(dst_dealii);
+          op_dealii.reset();
+          src_dealii.reinit(0);
+          dst_dealii.reinit(0);
+        }
 
       // the first variant (vmult_dealii) is the reference
       if (reference_norm == 0.)

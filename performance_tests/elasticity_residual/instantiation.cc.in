@@ -6,4 +6,5 @@
 template int run<@_DEGREE@, @_MATERIAL_TYPE@>(const double,
                                               const int,
                                               const unsigned int,
-                                              const std::string &);
+                                              const std::string &,
+                                              const bool);

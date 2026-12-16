@@ -1,0 +1,35 @@
+
+DEAL:0::dim = 2, fe_degree = 1
+DEAL:0::hanging nodes: true
+DEAL:0::vmult: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::dim = 2, fe_degree = 2
+DEAL:0::hanging nodes: true
+DEAL:0::vmult: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::dim = 3, fe_degree = 1
+DEAL:0::hanging nodes: true
+DEAL:0::vmult: OK
+DEAL:0::compute_diagonal: OK
+DEAL:0::dim = 3, fe_degree = 2
+DEAL:0::hanging nodes: true
+DEAL:0::vmult: OK
+DEAL:0::compute_diagonal: OK
+
+DEAL:1::dim = 2, fe_degree = 1
+DEAL:1::hanging nodes: true
+DEAL:1::vmult: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::dim = 2, fe_degree = 2
+DEAL:1::hanging nodes: true
+DEAL:1::vmult: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::dim = 3, fe_degree = 1
+DEAL:1::hanging nodes: true
+DEAL:1::vmult: OK
+DEAL:1::compute_diagonal: OK
+DEAL:1::dim = 3, fe_degree = 2
+DEAL:1::hanging nodes: true
+DEAL:1::vmult: OK
+DEAL:1::compute_diagonal: OK
+
