@@ -62,6 +62,10 @@ namespace Portable
       linearization_point = &u;
     }
 
+    // ElasticityOperator::set_macroscopic_gradient(), before linearize()
+    void
+    set_macroscopic_gradient(const Tensor<2, dim> &H);
+
     Operator &
     get_operator();
 
@@ -106,6 +110,9 @@ namespace Portable
 
     bool
     use_overlap_communication_computation() const override;
+
+    types::global_dof_index
+    get_periodic_master(const types::global_dof_index dof) const override;
 
   private:
     Operator           op;
@@ -200,6 +207,16 @@ namespace Portable
   {
     op.evaluate_residual_and_linearize(tmp, u);
     linearization_point = &u;
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material>
+  void
+  ElasticityTangentLevelOperator<dim, fe_degree, number, Material>::set_macroscopic_gradient(
+    const Tensor<2, dim> &H)
+  {
+    op.set_macroscopic_gradient(H);
   }
 
 
@@ -370,6 +387,16 @@ namespace Portable
     use_overlap_communication_computation() const
   {
     return op.use_overlap_communication_computation();
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material>
+  types::global_dof_index
+  ElasticityTangentLevelOperator<dim, fe_degree, number, Material>::get_periodic_master(
+    const types::global_dof_index dof) const
+  {
+    return op.get_periodic_master(dof);
   }
 
 } // namespace Portable

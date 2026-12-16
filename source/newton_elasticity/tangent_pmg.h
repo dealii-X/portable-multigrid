@@ -123,6 +123,11 @@ public:
              const double                     coarse_tolerance,
              const CoarseSolver               coarse_solver = CoarseSolver::cg);
 
+  // for an AffineGradientMaterial, before update(): H of the coarser levels
+  // and of the AMG; that of the fine level is set by the caller
+  void
+  set_macroscopic_gradient(const Tensor<2, dim> &H);
+
   // linearize the coarser levels at the interpolation of the fine u (the fine
   // level is linearized by the caller), set up diagonals and smoothers; the
   // AMG on the coarse level is rebuilt only if asked to
@@ -202,6 +207,8 @@ private:
     std::unique_ptr<LevelMatrixType>           owned_matrix;
     LevelMatrixType                           *matrix = nullptr;
     std::function<void(const VectorType &)>    linearize;
+    // empty without a macroscopic gradient in the material
+    std::function<void(const Tensor<2, dim> &)> set_macroscopic_gradient;
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
     // adds the element matrices of the level to the matrix of the AMG
     std::function<void(const typename TangentMueLu<dim, Number, AMGMaterial>::CellAccess &)>
@@ -321,7 +328,7 @@ TangentPMG<dim, Number, Material, Levels, AMGMaterial>::TangentPMG(
       AssertThrow(levels[0].degree == 1,
                   ExcMessage("The AMG coarse solver needs a level of degree 1."));
       coarse_amg = std::make_unique<TangentMueLu<dim, Number, AMGMaterial>>(
-        levels[0].matrix->get_dof_handler(),
+        *levels[0].matrix,
         *levels[0].transfer_constraints,
         amg_material,
         *Levels::make_mapping(),
@@ -488,6 +495,9 @@ TangentPMG<dim, Number, Material, Levels, AMGMaterial>::add_coarser_levels(
                                                  level.prescribed);
       CoarseOperator *op_ptr = op.get();
       level.linearize        = [op_ptr](const VectorType &u) { op_ptr->linearize(u); };
+      if constexpr (Portable::HasMacroscopicGradient<Material>::value)
+        level.set_macroscopic_gradient = [op_ptr](const Tensor<2, dim> &H)
+        { op_ptr->set_macroscopic_gradient(H); };
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
       if constexpr (Levels::cell_assembly)
         level.assemble_cells =
@@ -500,6 +510,22 @@ TangentPMG<dim, Number, Material, Levels, AMGMaterial>::add_coarser_levels(
         std::make_unique<typename Levels::template Transfer<coarse_degree, fe_degree>>();
       levels.push_back(std::move(level));
     }
+}
+
+
+
+template <int dim, typename Number, typename Material, typename Levels, typename AMGMaterial>
+void
+TangentPMG<dim, Number, Material, Levels, AMGMaterial>::set_macroscopic_gradient(
+  const Tensor<2, dim> &H)
+{
+  for (Level &level : levels)
+    if (level.set_macroscopic_gradient)
+      level.set_macroscopic_gradient(H);
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+  if (coarse_amg)
+    coarse_amg->set_macroscopic_gradient(H);
+#endif
 }
 
 

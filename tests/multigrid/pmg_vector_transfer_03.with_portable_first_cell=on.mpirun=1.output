@@ -1,0 +1,31 @@
+
+DEAL:0::dim = 2, p_coarse = 1, p_fine = 2
+DEAL:0::n_dofs coarse = 50, fine = 162, periodic slaves coarse = 18, fine = 34, constrained coarse = 20, fine = 36, with prescribed coarse = 24, fine = 46
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
+DEAL:0::dim = 2, p_coarse = 2, p_fine = 4
+DEAL:0::n_dofs coarse = 98, fine = 338, periodic slaves coarse = 26, fine = 50, constrained coarse = 28, fine = 52, with prescribed coarse = 35, fine = 67
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
+DEAL:0::dim = 2, p_coarse = 2, p_fine = 3
+DEAL:0::n_dofs coarse = 162, fine = 338, periodic slaves coarse = 34, fine = 50, constrained coarse = 36, fine = 52, with prescribed coarse = 46, fine = 67
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
+DEAL:0::dim = 3, p_coarse = 1, p_fine = 2
+DEAL:0::n_dofs coarse = 192, fine = 1029, periodic slaves coarse = 111, fine = 381, constrained coarse = 114, fine = 384, with prescribed coarse = 132, fine = 474
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
+DEAL:0::dim = 3, p_coarse = 2, p_fine = 4
+DEAL:0::n_dofs coarse = 375, fine = 2187, periodic slaves coarse = 183, fine = 651, constrained coarse = 186, fine = 654, with prescribed coarse = 222, fine = 822
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
+DEAL:0::dim = 3, p_coarse = 1, p_fine = 3
+DEAL:0::n_dofs coarse = 192, fine = 3000, periodic slaves coarse = 111, fine = 813, constrained coarse = 114, fine = 816, with prescribed coarse = 132, fine = 1032
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK

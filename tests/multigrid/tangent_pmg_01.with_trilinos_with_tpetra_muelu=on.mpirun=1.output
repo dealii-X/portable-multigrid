@@ -1,0 +1,31 @@
+
+DEAL:0::degrees 1, cells, cells = 64, dofs = 375
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, cells, cells = 64, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 4 2 1, cells, cells = 8, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 1, cells, cells = 1728, dofs = 6591
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, cells, cells = 1728, dofs = 46875
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 1, host, cells = 64, dofs = 375
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, host, cells = 64, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 4 2 1, host, cells = 8, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 1, host, cells = 1728, dofs = 6591
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, host, cells = 1728, dofs = 46875
+DEAL:0::iterations OK
+DEAL:0::solution OK

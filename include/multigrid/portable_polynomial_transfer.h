@@ -689,6 +689,10 @@ namespace Portable
 
     using MGTransferBase<dim, number>::reinit;
 
+    // Periodic slaves are replaced by the masters of the operators, and the
+    // constraints say which DoFs are fixed (also more than in the operators).
+    // Slaves in src are not read, those in dst left unchanged; interpolate()
+    // sets them too.
     void
     reinit(const OperatorInfoBase<dim>     &op_coarse,
            const OperatorInfoBase<dim>     &op_fine,
@@ -1064,7 +1068,7 @@ namespace Portable
     }
 
     // 2. coarse DoF indices as in setup_weights_and_dof_indices(), none
-    //    left out, and weights 1
+    //    left out (periodic slaves included), and weights 1
     const auto        &dof_handler_coarse   = operator_info_coarse->get_dof_handler();
     const auto        &fe_coarse            = dof_handler_coarse.get_fe();
     const auto        &colored_graph_coarse = operator_info_coarse->get_colored_graph();
@@ -1235,6 +1239,12 @@ namespace Portable
     Assert(n_colors == colored_graph_coarse.size(),
            ExcMessage("Portable matrix free objects must have the same number of colors"));
 
+    for (const auto &[op, constraints] : {std::make_pair(operator_info_fine, constraints_fine),
+                                          std::make_pair(operator_info_coarse, constraints_coarse)})
+      for (const auto &[slave, master] : make_periodic_masters(op->get_dof_handler(), *constraints))
+        AssertThrow(op->get_periodic_master(slave) == master,
+                    ExcMessage("Periodicity constraints that the operator does not have"));
+
     const unsigned int n_dofs_per_cell_fine   = fe_fine.n_dofs_per_cell();
     const unsigned int n_dofs_per_cell_coarse = fe_coarse.n_dofs_per_cell();
 
@@ -1265,7 +1275,8 @@ namespace Portable
     const unsigned int n_scalar_dofs_fine   = n_dofs_per_cell_fine / n_components;
     const unsigned int n_scalar_dofs_coarse = n_dofs_per_cell_coarse / n_components;
 
-    // lexicographic fine DoF indices, cell after cell in colored-graph order
+    // lexicographic fine DoF indices, cell after cell in colored-graph order,
+    // periodic slaves replaced by their masters (also for the weights)
     std::vector<types::global_dof_index> fine_indices_lex;
 
     // setup weights
@@ -1299,6 +1310,9 @@ namespace Portable
 
             for (unsigned int i = 0; i < n_dofs_per_cell_fine; ++i)
               local_dof_indices_lex_fine[i] = local_dof_indices_fine[lex_numbering_fine[i]];
+
+            for (auto &index : local_dof_indices_lex_fine)
+              index = operator_info_fine->get_periodic_master(index);
 
             std::copy(local_dof_indices_lex_fine.begin(),
                       local_dof_indices_lex_fine.end(),
@@ -1399,6 +1413,14 @@ namespace Portable
                   cell->get_dof_indices(local_dof_indices_coarse);
 
                   triacell->get_dof_indices(subdomain_dof_indices_coarse);
+
+                  for (unsigned int i = 0; i < n_dofs_per_cell_coarse; ++i)
+                    {
+                      local_dof_indices_coarse[i] =
+                        operator_info_coarse->get_periodic_master(local_dof_indices_coarse[i]);
+                      subdomain_dof_indices_coarse[i] =
+                        operator_info_coarse->get_periodic_master(subdomain_dof_indices_coarse[i]);
+                    }
 
                   if (partitioner_coarse)
                     for (auto &index : local_dof_indices_coarse)
