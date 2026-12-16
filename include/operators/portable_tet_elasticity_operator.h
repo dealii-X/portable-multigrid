@@ -26,6 +26,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "base/portable_operator_info_base.h"
@@ -182,8 +183,12 @@ namespace Portable
   // The linearized operator as ElasticityOperator: Material selects through
   // MaterialLinearization what evaluate_residual_and_linearize() stores per
   // quadrature point, nothing with RecomputedLinearization (level 0).
-  // The constraints may only fix DoFs (Dirichlet); the operator is the
-  // identity on them and takes them as zero in u.
+  // The constraints may fix DoFs (Dirichlet): the operator is the identity on
+  // them and takes them as zero in u. Or periodicity u_s = u_m: P^T A P,
+  // dst[s] = src[s], as ElasticityOperator. On several ranks that needs
+  // Triangulation::add_periodicity() on the serial triangulation, before the
+  // description of the fullydistributed one is created (the cells behind the
+  // periodic faces are ghost cells then), and on the latter.
   // Only the constraints on the DoFs of the locally owned cells are used:
   // on a parallel::fullydistributed::Triangulation the outer faces of the
   // ghost cells are boundary faces with boundary id 0, so
@@ -315,6 +320,11 @@ namespace Portable
     void
     set_linearization_values(const typename StoredData::ViewType &values);
 
+    // for an AffineGradientMaterial, as ElasticityOperator: H of all later
+    // calls, the stored linearization data stay
+    void
+    set_macroscopic_gradient(const Tensor<2, dim> &H);
+
     // dst = src on the constrained DoFs, linearized: and on the prescribed
     // ones (public for nvcc: it has a kernel)
     void
@@ -354,6 +364,13 @@ namespace Portable
       return false;
     }
 
+    types::global_dof_index
+    get_periodic_master(const types::global_dof_index dof) const override
+    {
+      const auto it = periodic_masters.find(dof);
+      return it == periodic_masters.end() ? dof : it->second;
+    }
+
   private:
     using DeviceSpace = MemorySpace::Default::kokkos_space;
 
@@ -361,6 +378,7 @@ namespace Portable
     ColoredGraph                                       colored_graph;
     std::size_t                                        n_owned_cells;
     std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
+    std::unordered_map<types::global_dof_index, types::global_dof_index> periodic_masters;
 
     // [(3 cell + c) nm + i]
     Kokkos::View<unsigned int *, DeviceSpace> dof_indices;
@@ -426,7 +444,9 @@ namespace Portable
     const MPI_Comm comm          = dof_handler.get_mpi_communicator();
     const IndexSet locally_owned = dof_handler.locally_owned_dofs();
 
-    // the DoFs of the locally owned cells
+    periodic_masters = make_periodic_masters(dof_handler, constraints);
+
+    // the DoFs of the locally owned cells, masters for periodic slaves
     std::vector<std::vector<types::global_dof_index>> cell_dofs;
     std::vector<number>                               host_geometry;
     std::vector<types::global_dof_index>              indices(fe.n_dofs_per_cell());
@@ -436,6 +456,8 @@ namespace Portable
         {
           AssertThrow(cell->reference_cell() == ReferenceCells::Tetrahedron, ExcNotImplemented());
           cell->get_dof_indices(indices);
+          for (auto &index : indices)
+            index = get_periodic_master(index);
           cell_dofs.push_back(indices);
           colored_graph[0].push_back(cell);
           for (const auto index : indices)
@@ -467,8 +489,9 @@ namespace Portable
       if (!constraints.is_constrained(index))
         return false;
       const auto *entries = constraints.get_constraint_entries(index);
-      AssertThrow(entries == nullptr || entries->empty(),
-                  ExcMessage("TetElasticityOperator: only constraints fixing a DoF"));
+      AssertThrow(entries == nullptr || entries->empty() || get_periodic_master(index) != index,
+                  ExcMessage(
+                    "TetElasticityOperator: only constraints fixing a DoF or periodicity"));
       return true;
     };
     const auto is_prescribed = [&](const types::global_dof_index index)
@@ -665,6 +688,28 @@ namespace Portable
         // the kernels hold a copy of the view
         setup_stored_kernels();
       }
+  }
+
+
+
+  template <int fe_degree,
+            typename number,
+            typename Material,
+            unsigned int         n_q_points,
+            Benchmark::TetLayout layout>
+  void
+  TetElasticityOperator<fe_degree, number, Material, n_q_points, layout>::set_macroscopic_gradient(
+    const Tensor<2, dim> &H)
+  {
+    static_assert(HasMacroscopicGradient<Material>::value, "needs an AffineGradientMaterial");
+    material.H = H;
+    kernel->set_stress(Stress{material});
+    if (linearized_kernel != nullptr)
+      linearized_kernel->set_stress(LinearizedStress{material});
+    if (store_kernel != nullptr)
+      store_kernel->set_stress(StoreStress{material, linearization_data});
+    if (stored_kernel != nullptr)
+      stored_kernel->set_stress(StoredStress{material, linearization_data});
   }
 
 
@@ -1176,7 +1221,7 @@ namespace Portable
                     grad_u[c][a] += values[c][i] * grad;
                 }
             const Tensor<2, dim, number> P = point_material.stress(grad_u);
-            Tensor<2, dim, number>       F = grad_u;
+            Tensor<2, dim, number>       F = total_gradient(point_material, grad_u);
             for (unsigned int d = 0; d < 3; ++d)
               F[d][d] += number(1.);
             const double JxW = static_cast<double>(det * weights(q));

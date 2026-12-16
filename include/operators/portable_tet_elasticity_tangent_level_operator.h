@@ -71,6 +71,13 @@ namespace Portable
       linearization_point = &u;
     }
 
+    // TetElasticityOperator::set_macroscopic_gradient(), before linearize()
+    void
+    set_macroscopic_gradient(const Tensor<2, dim> &H)
+    {
+      op.set_macroscopic_gradient(H);
+    }
+
     Operator &
     get_operator()
     {
@@ -152,6 +159,12 @@ namespace Portable
     use_overlap_communication_computation() const override
     {
       return op.use_overlap_communication_computation();
+    }
+
+    types::global_dof_index
+    get_periodic_master(const types::global_dof_index dof) const override
+    {
+      return op.get_periodic_master(dof);
     }
 
   private:

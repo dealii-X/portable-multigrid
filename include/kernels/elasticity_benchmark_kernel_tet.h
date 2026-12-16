@@ -289,6 +289,12 @@ namespace Benchmark
       Kokkos::deep_copy(d_db, host);
     }
 
+    void
+    set_stress(const Stress &new_stress)
+    {
+      stress = new_stress;
+    }
+
     std::size_t
     n_batches() const
     {
@@ -658,7 +664,7 @@ namespace Benchmark
     Kokkos::View<Packet *> d_db;
     Kokkos::View<T *>      d_weights;
 
-    const Stress stress;
+    Stress stress;
   };
 } // namespace Benchmark
 

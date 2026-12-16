@@ -102,6 +102,12 @@ namespace Benchmark
         }
     }
 
+    void
+    set_stress(const Stress &new_stress)
+    {
+      stress = new_stress;
+    }
+
     std::size_t
     n_batches() const
     {
@@ -351,7 +357,7 @@ namespace Benchmark
     Kokkos::View<T *> d_db;
     Kokkos::View<T *> d_weights;
 
-    const Stress stress;
+    Stress stress;
   };
 
 
