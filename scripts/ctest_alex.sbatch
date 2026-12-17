@@ -10,7 +10,7 @@
 # the mpirun=2 variants get one GPU per rank. Submit from the checkout to test.
 #
 #   SRC=$SLURM_SUBMIT_DIR          checkout
-#   BUILD=$SRC/build-tests-a100    removed and configured anew
+#   BUILD=$SRC/build-tests-a100    removed and configured anew, named build-tests*
 #   JOBS=16                        tests (and their compiles) at the same time
 #   REGEX=""                       ctest -R, all tests if empty
 #   TIME_LIMIT=1800                seconds per test, compile included
@@ -34,6 +34,11 @@ if [ ! -x "$OMPI_CXX" ]; then
   exit 1
 fi
 
+case "$(basename "$BUILD")" in
+  build-tests*) ;;
+  *) echo "not removing BUILD=$BUILD: the name has to match build-tests*" >&2; exit 1 ;;
+esac
+echo "removing $BUILD"
 rm -rf "$BUILD"
 # several mpirun=2 tests at once share the slots and the cores
 cmake -S "$SRC/tests" -B "$BUILD" \
