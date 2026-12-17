@@ -1456,6 +1456,13 @@ namespace Portable
     const types::global_dof_index n_owned  = faces.size();
     const auto [first_block, n_blocks_all] = Utilities::MPI::partial_and_total_sum(n_owned, comm);
 
+    // no face between two ranks anywhere (e.g. all cells on one rank): nothing
+    // to exchange; the empty send_faces/receive_faces make the exchange a
+    // no-op, and a partitioner of an empty index space divides by zero in
+    // Utilities::MPI::compute_index_owner_and_requesters()
+    if (n_blocks_all == 0)
+      return;
+
     // global block numbers of the traces, by cell and face number
     using FaceBlocks = std::array<types::global_dof_index, 2 * dim>;
     std::vector<FaceBlocks> blocks(cell_local_info.size());
