@@ -51,11 +51,11 @@ namespace Portable
            const AffineConstraints<number> &constraints_coarse,
            const AffineConstraints<number> &constraints_fine) = 0;
 
-    // Set up from bare DoFHandlers: builds its own partitioners (locally owned
-    // + locally relevant DoFs) and single-color cell lists, see
-    // DoFHandlerOperatorInfo. Vectors passed later must be compatible with
-    // those partitioners, which any operator on the same DoFHandler built
-    // from the same index sets satisfies.
+    // Set up from bare DoFHandlers: builds its own partitioners and
+    // single-color cell lists, see DoFHandlerOperatorInfo. Vectors passed
+    // later must be compatible with make_tight_partitioner(), as those of
+    // LaplaceOperatorBK3 are; for operators built on deal.II's portable
+    // matrix-free class use the function above.
     void
     reinit(const DoFHandler<dim>           &dof_handler_coarse,
            const DoFHandler<dim>           &dof_handler_fine,

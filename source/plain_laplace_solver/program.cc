@@ -288,16 +288,19 @@ void
 LaplaceProblem<dim, fe_degree>::test()
 {
   LinearAlgebra::distributed::Vector<double, MemorySpace::Default> src, temp,
-    temp_bk3, err;
+    src_bk3, temp_bk3, err;
 
+  // the two operators have different ghost DoFs
   system_matrix->initialize_dof_vector(src);
   temp.reinit(src);
-  temp_bk3.reinit(src);
+  system_matrix_bk3->initialize_dof_vector(src_bk3);
+  temp_bk3.reinit(src_bk3);
 
-  src = 1.;
+  src     = 1.;
+  src_bk3 = 1.;
 
   system_matrix->vmult(temp, src);
-  system_matrix_bk3->vmult(temp_bk3, src);
+  system_matrix_bk3->vmult(temp_bk3, src_bk3);
 
   err = temp;
   err -= temp_bk3;
