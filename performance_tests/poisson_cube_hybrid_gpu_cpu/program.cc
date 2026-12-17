@@ -453,17 +453,21 @@ main(int argc, char **argv)
       layout.print(std::cout);
       hybrid::check_layout(layout);
 
-      // only warnings: on pc02 they never fire; on JUPITER they catch a wrong
+      // only warnings: on pc02 they never fire; on clusters they catch a wrong
       // srun rank placement or --ntasks-per-node that does not match k
-      const bool share_socket = layout.blocks_share_socket();
-      const bool match_gpus   = layout.blocks_match_slurm_gpus();
+      const bool share_l3       = layout.blocks_share_l3();
+      const bool different_gpus = layout.blocks_use_different_gpus();
+      const bool match_gpus     = layout.blocks_match_slurm_gpus();
       if (is_root)
         {
-          if (!share_socket)
-            std::cout << "WARNING: the ranks of some block are not pinned to one CPU socket."
+          if (!share_l3)
+            std::cout << "WARNING: the ranks of some block are not pinned to one L3 cache domain."
                       << std::endl
-                      << "         With srun use --distribution=block:block --cpu-bind=cores."
-                      << std::endl;
+                      << "         With srun use --distribution=block:block --cpu-bind=cores"
+                      << std::endl
+                      << "         (JUPITER) or a core mask per rank (LUMI)." << std::endl;
+          if (!different_gpus)
+            std::cout << "WARNING: the GPU ranks of two blocks use the same GPU." << std::endl;
           if (!match_gpus)
             std::cout << "WARNING: ranks per node / ranks_per_gpu differs from SLURM_GPUS_ON_NODE."
                       << std::endl;

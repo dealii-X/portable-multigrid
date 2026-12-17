@@ -8,6 +8,7 @@
 #include <sched.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
@@ -22,10 +23,28 @@ namespace hybrid
 
   namespace internal
   {
-    // CPU socket of the cores this rank may run on, -1 if they span several
-    // sockets (rank not pinned) or the topology is unknown.
+    // First core of the L3 cache domain of `cpu`, the cores next to one GPU: a
+    // whole Grace on JUPITER, 8 cores on LUMI-G (one socket for 8 GPUs). CPU
+    // socket if there is no L3 cache in sysfs, -1 if that is unknown, too.
     inline int
-    socket_of_affinity_mask()
+    l3_domain(const int cpu)
+    {
+      const std::string path = "/sys/devices/system/cpu/cpu" + std::to_string(cpu);
+
+      int domain = -1;
+      if (std::ifstream l3(path + "/cache/index3/shared_cpu_list"); l3 >> domain)
+        return domain;
+
+      std::ifstream socket(path + "/topology/physical_package_id");
+      return socket >> domain ? domain : -1;
+    }
+
+
+
+    // L3 domain of the cores this rank may run on, -1 if they span several
+    // ones (rank not pinned) or the topology is unknown.
+    inline int
+    l3_domain_of_affinity_mask()
     {
       // affinity mask = set of cores the OS may run this rank on
       cpu_set_t mask;
@@ -33,21 +52,40 @@ namespace hybrid
       if (sched_getaffinity(0, sizeof(mask), &mask) != 0)
         return -1;
 
-      // Linux lists the socket of each core in sysfs; all allowed cores
-      // have to agree
-      int socket = -1;
+      // all allowed cores have to agree
+      int domain = -1;
       for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu)
         if (CPU_ISSET(cpu, &mask))
           {
-            std::ifstream file("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
-                               "/topology/physical_package_id");
-            int cpu_socket = -1;
-            file >> cpu_socket;
-            if (cpu_socket < 0 || (socket >= 0 && cpu_socket != socket))
+            const int cpu_domain = l3_domain(cpu);
+            if (cpu_domain < 0 || (domain >= 0 && cpu_domain != domain))
               return -1;
-            socket = cpu_socket;
+            domain = cpu_domain;
           }
-      return socket;
+      return domain;
+    }
+
+
+
+    // PCI address of the GPU that Kokkos uses on this rank, "-" without a GPU
+    // backend. Unlike the device number it does not depend on which GPUs are
+    // visible to the rank.
+    inline std::string
+    gpu_pci_address()
+    {
+#if defined(KOKKOS_ENABLE_CUDA)
+      char address[32] = {};
+      if (cudaDeviceGetPCIBusId(address, sizeof(address), Kokkos::device_id()) == cudaSuccess)
+        return address;
+      return "unknown";
+#elif defined(KOKKOS_ENABLE_HIP)
+      char address[32] = {};
+      if (hipDeviceGetPCIBusId(address, sizeof(address), Kokkos::device_id()) == hipSuccess)
+        return address;
+      return "unknown";
+#else
+      return "-";
+#endif
     }
 
 
@@ -70,8 +108,9 @@ namespace hybrid
   /**
    * Rank roles for the hybrid CPU-GPU multigrid. The ranks of a node are
    * grouped into blocks of k = ranks_per_gpu consecutive node-local ranks, one
-   * block per GPU (on JUPITER: per Grace). The first rank of a block drives
-   * the GPU, the other k-1 ranks only work on the CPU levels.
+   * block per GPU (on JUPITER: per Grace, on LUMI-G: per L3 cache domain). The
+   * first rank of a block drives the GPU, the other k-1 ranks only work on the
+   * CPU levels.
    *
    *   comm_world: all ranks              -> CPU levels
    *   comm_gpu:   first rank of a block  -> GPU levels, outer CG
@@ -100,9 +139,14 @@ namespace hybrid
     print(std::ostream &out) const;
 
     // Collective on comm_world. False if the ranks of some block are not all
-    // pinned to the same CPU socket.
+    // pinned to the same L3 cache domain.
     bool
-    blocks_share_socket() const;
+    blocks_share_l3() const;
+
+    // Collective on comm_world. False if the GPU ranks of two blocks of a node
+    // use the same GPU. True without a GPU backend.
+    bool
+    blocks_use_different_gpus() const;
 
     // Collective on comm_world. False if SLURM_GPUS_ON_NODE is set and differs
     // from the number of blocks on some node (--ntasks-per-node != GPUs * k).
@@ -210,19 +254,39 @@ namespace hybrid
 
 
   inline bool
-  MPILayout::blocks_share_socket() const
+  MPILayout::blocks_share_l3() const
   {
-    // socket of every rank in my block
-    const std::vector<int> sockets =
-      Utilities::MPI::all_gather(comm_grace, internal::socket_of_affinity_mask());
+    // L3 domain of every rank in my block
+    const std::vector<int> domains =
+      Utilities::MPI::all_gather(comm_grace, internal::l3_domain_of_affinity_mask());
 
-    // my block is fine if all its ranks report the same, known socket
-    bool block_ok = sockets[0] >= 0;
-    for (const int socket : sockets)
-      block_ok = block_ok && socket == sockets[0];
+    // my block is fine if all its ranks report the same, known domain
+    bool block_ok = domains[0] >= 0;
+    for (const int domain : domains)
+      block_ok = block_ok && domain == domains[0];
 
     // logical AND over all blocks
     return Utilities::MPI::min(block_ok ? 1u : 0u, comm_world) == 1u;
+  }
+
+
+
+  inline bool
+  MPILayout::blocks_use_different_gpus() const
+  {
+    // GPUs of the GPU ranks of the node; empty strings from the other ranks
+    std::vector<std::string> gpus =
+      Utilities::MPI::all_gather(comm_node, is_gpu_rank ? internal::gpu_pci_address() : "");
+    gpus.erase(std::remove_if(gpus.begin(),
+                              gpus.end(),
+                              [](const std::string &gpu) { return gpu.empty() || gpu == "-"; }),
+               gpus.end());
+    std::sort(gpus.begin(), gpus.end());
+
+    const bool node_ok = std::adjacent_find(gpus.begin(), gpus.end()) == gpus.end();
+
+    // logical AND over all nodes
+    return Utilities::MPI::min(node_ok ? 1u : 0u, comm_world) == 1u;
   }
 
 
@@ -248,16 +312,6 @@ namespace hybrid
     char host[256] = {};
     gethostname(host, sizeof(host) - 1);
 
-    // set by srun --gpu-bind on JUPITER, unset on pc02
-    const char *visible_devices = std::getenv("CUDA_VISIBLE_DEVICES");
-
-    // GPU that Kokkos uses on this rank; -1 = no GPU backend (pc02)
-#if KOKKOS_VERSION >= 40500
-    const int kokkos_device = Kokkos::device_id();
-#else
-    const int kokkos_device = -2;
-#endif
-
     // one table row per rank; cpu = core it runs on at this moment
     std::ostringstream line;
     line << std::setw(6) << Utilities::MPI::this_mpi_process(comm_world) << std::setw(6)
@@ -265,9 +319,9 @@ namespace hybrid
          << (is_gpu_rank ? "GPU" : "CPU") << std::setw(10)
          << (is_gpu_rank ? std::to_string(Utilities::MPI::this_mpi_process(comm_gpu)) : "-")
          << std::setw(12) << Utilities::MPI::this_mpi_process(comm_grace) << std::setw(6)
-         << sched_getcpu() << std::setw(11) << internal::socket_of_affinity_mask() << std::setw(9)
-         << internal::n_allowed_cpus() << std::setw(8) << kokkos_device << "  "
-         << (visible_devices ? visible_devices : "-") << "  " << host;
+         << sched_getcpu() << std::setw(11) << internal::l3_domain_of_affinity_mask()
+         << std::setw(8) << internal::n_allowed_cpus() << "  " << std::setw(12)
+         << internal::gpu_pci_address() << "  " << host;
 
     // collect all rows on rank 0, which prints them in world-rank order
     const std::vector<std::string> lines = Utilities::MPI::gather(comm_world, line.str(), 0);
@@ -277,8 +331,8 @@ namespace hybrid
         out << "Hybrid MPI layout: " << Utilities::MPI::n_mpi_processes(comm_world)
             << " ranks, " << ranks_per_gpu << " ranks per GPU, " << n_graces << " GPUs"
             << (simulated_nodes ? " (simulated nodes)" : "") << std::endl
-            << " world  node  grace  role  gpu_rank  grace_rank   cpu     socket  n_cpus  device"
-            << "  CUDA_VISIBLE_DEVICES  host" << std::endl;
+            << " world  node  grace  role  gpu_rank  grace_rank   cpu  l3_domain  n_cpus"
+            << "           gpu  host" << std::endl;
         for (const std::string &l : lines)
           out << l << std::endl;
         out << std::endl;
