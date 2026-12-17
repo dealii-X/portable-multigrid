@@ -2,9 +2,12 @@
 #define testsuite_rt_operator_reference_h
 
 // FEValues reference of the Raviart-Thomas operator
-//   factor_mass (u, v) + factor_laplace (grad u, grad v)
-// and its SIPG face terms on a sheared (affine) mesh, and the test driver
-// against Portable::RT::RaviartThomasOperatorBase.
+//   factor_mass (u, v) + factor_laplace (grad u, grad v) - (u (x) w, grad v)
+// with the SIPG face terms of the Laplacian and the Lax-Friedrichs flux
+//   ({u (w.n)} + factor_LF / 2 max|w.n| [u], [v])
+// of the convective term, w a given RT field (the speed), on a sheared
+// (affine) mesh, and the test driver against
+// Portable::RT::RaviartThomasOperatorBase.
 
 #include <deal.II/base/quadrature_lib.h>
 
@@ -25,6 +28,8 @@
 #include <deal.II/lac/full_matrix.h>
 #include <deal.II/lac/la_parallel_vector.h>
 #include <deal.II/lac/read_write_vector.h>
+
+#include <deal.II/numerics/vector_tools_interpolate.h>
 
 #include <sstream>
 #include <vector>
@@ -52,6 +57,28 @@ namespace rt_operator_test
 
 
 
+  // non-constant convective speed, interpolated into the RT space
+  template <int dim>
+  class SpeedFunction : public Function<dim>
+  {
+  public:
+    SpeedFunction()
+      : Function<dim>(dim)
+    {}
+
+    double
+    value(const Point<dim> &p, const unsigned int component) const override
+    {
+      if (component == 0)
+        return 1.0 + 0.5 * std::sin(numbers::PI * p[1]) + 0.3 * p[0] * p[1];
+      if (component == 1)
+        return -0.7 + 0.6 * std::cos(numbers::PI * p[0]) - 0.2 * p[1] * p[1];
+      return 0.4 + 0.5 * std::sin(numbers::PI * (p[0] + p[1])) * p[dim - 1];
+    }
+  };
+
+
+
   // |J^{-1} n| at face point q
   template <int dim>
   double
@@ -67,6 +94,11 @@ namespace rt_operator_test
   // dst = A src; with_faces: SIPG terms of factor_laplace (grad u, grad v),
   // boundary id 0 natural, others homogeneous Dirichlet, penalty
   // (|J^{-1} n|^- + |J^{-1} n|^+) max(p, 1) (p + 1), p = fe.degree.
+  // speed != nullptr: convective term -(u (x) w, grad v) on the cells and,
+  // with_faces, the Lax-Friedrichs flux in the convention of the kernels:
+  //   inner faces      ({u (w.n)} + factor_LF / 2 max(|w^-.n|, |w^+.n|) [u], [v])
+  //   Dirichlet faces  (factor_LF |w.n| u, v)   (mirror u^+ = -u^-)
+  //   natural faces    ((w.n) u, v)             (u^+ = u^-)
   template <int dim>
   void
   apply_reference(const Mapping<dim>    &mapping,
@@ -76,6 +108,8 @@ namespace rt_operator_test
                   const double           factor_laplace,
                   const bool             with_faces,
                   const HostVector      &src,
+                  const HostVector      *speed,
+                  const double           factor_LF,
                   HostVector            &dst)
   {
     const FiniteElement<dim>        &fe = dof_handler.get_fe();
@@ -93,6 +127,8 @@ namespace rt_operator_test
     };
 
     src.update_ghost_values();
+    if (speed != nullptr)
+      speed->update_ghost_values();
     dst = 0;
 
     {
@@ -104,24 +140,33 @@ namespace rt_operator_test
       std::vector<types::global_dof_index> dof_indices(fe.dofs_per_cell);
       std::vector<Tensor<1, dim>>          values(fe.dofs_per_cell);
       std::vector<Tensor<2, dim>>          gradients(fe.dofs_per_cell);
+      std::vector<Tensor<1, dim>>          speed_values(fe_values.n_quadrature_points);
 
       for (const auto &cell : dof_handler.active_cell_iterators())
         if (cell->is_locally_owned())
           {
             fe_values.reinit(cell);
+            if (speed != nullptr)
+              fe_values[u].get_function_values(*speed, speed_values);
             matrix = 0;
             for (const unsigned int q : fe_values.quadrature_point_indices())
               {
+                const Tensor<1, dim> w = speed != nullptr ? speed_values[q] : Tensor<1, dim>();
                 for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
                   {
                     values[i]    = fe_values[u].value(i, q);
                     gradients[i] = fe_values[u].gradient(i, q);
                   }
+                // (u (x) w) : grad v = u . (grad v w)
                 for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
-                  for (unsigned int j = 0; j < fe.dofs_per_cell; ++j)
-                    matrix(i, j) += (factor_mass * (values[i] * values[j]) +
-                                     factor_laplace * scalar_product(gradients[i], gradients[j])) *
-                                    fe_values.JxW(q);
+                  {
+                    const Tensor<1, dim> grad_v_w = gradients[i] * w;
+                    for (unsigned int j = 0; j < fe.dofs_per_cell; ++j)
+                      matrix(i, j) += (factor_mass * (values[i] * values[j]) +
+                                       factor_laplace * scalar_product(gradients[i], gradients[j]) -
+                                       values[j] * grad_v_w) *
+                                      fe_values.JxW(q);
+                  }
               }
             cell->get_dof_indices(dof_indices);
             apply_local(matrix, dof_indices);
@@ -156,6 +201,14 @@ namespace rt_operator_test
                   const auto          &fe_face_1 = fe_interface_values.get_fe_face_values(1);
                   const Tensor<1, dim> normal_0  = fe_interface_values.normal_vector(0);
 
+                  std::vector<Tensor<1, dim>> speed_0(face_quadrature.size()),
+                    speed_1(face_quadrature.size());
+                  if (speed != nullptr)
+                    {
+                      fe_face_0[u].get_function_values(*speed, speed_0);
+                      fe_face_1[u].get_function_values(*speed, speed_1);
+                    }
+
                   const double sigma =
                     (inverse_jacobian_times_normal_norm(fe_face_0, normal_0, 0) +
                      inverse_jacobian_times_normal_norm(fe_face_1, normal_0, 0)) *
@@ -166,6 +219,10 @@ namespace rt_operator_test
                   for (const unsigned int q : fe_interface_values.quadrature_point_indices())
                     {
                       const Tensor<1, dim> normal = fe_interface_values.normal_vector(q);
+                      const double         wn_0   = speed_0[q] * normal;
+                      const double         wn_1   = speed_1[q] * normal;
+                      const double         lambda =
+                        0.5 * factor_LF * std::max(std::abs(wn_0), std::abs(wn_1));
                       for (unsigned int i = 0; i < n_dofs; ++i)
                         {
                           const Tensor<1, dim> jump_i = fe_interface_values[u].jump_in_values(i, q);
@@ -177,18 +234,28 @@ namespace rt_operator_test
                                 fe_interface_values[u].jump_in_values(j, q);
                               const Tensor<1, dim> average_dn_j =
                                 fe_interface_values[u].average_of_gradients(j, q) * normal;
-                              matrix(i, j) += factor_laplace *
-                                              (sigma * (jump_j * jump_i) - average_dn_j * jump_i -
-                                               jump_j * average_dn_i) *
-                                              fe_interface_values.JxW(q);
+                              // {u (w.n)}: values of trial function j on both sides
+                              const Tensor<1, dim> average_uwn_j =
+                                0.5 * (fe_interface_values[u].value(true, j, q) * wn_0 +
+                                       fe_interface_values[u].value(false, j, q) * wn_1);
+                              matrix(i, j) +=
+                                (factor_laplace * (sigma * (jump_j * jump_i) -
+                                                   average_dn_j * jump_i - jump_j * average_dn_i) +
+                                 (average_uwn_j + lambda * jump_j) * jump_i) *
+                                fe_interface_values.JxW(q);
                             }
                         }
                     }
                   apply_local(matrix, fe_interface_values.get_interface_dof_indices());
                 }
-              else if (cell->at_boundary(f) && cell->face(f)->boundary_id() != 0)
+              else if (cell->at_boundary(f) &&
+                       (cell->face(f)->boundary_id() != 0 || speed != nullptr))
                 {
+                  const bool dirichlet = cell->face(f)->boundary_id() != 0;
                   fe_face_values.reinit(cell, f);
+                  std::vector<Tensor<1, dim>> speed_values(face_quadrature.size());
+                  if (speed != nullptr)
+                    fe_face_values[u].get_function_values(*speed, speed_values);
                   const double sigma =
                     2. *
                     inverse_jacobian_times_normal_norm(fe_face_values,
@@ -200,6 +267,9 @@ namespace rt_operator_test
                   for (const unsigned int q : fe_face_values.quadrature_point_indices())
                     {
                       const Tensor<1, dim> normal = fe_face_values.normal_vector(q);
+                      const double         wn     = speed_values[q] * normal;
+                      // convective flux times u.v: mirror (Dirichlet) or outflow (natural)
+                      const double convection = dirichlet ? factor_LF * std::abs(wn) : wn;
                       for (unsigned int i = 0; i < fe.dofs_per_cell; ++i)
                         {
                           const Tensor<1, dim> v_i  = fe_face_values[u].value(i, q);
@@ -208,9 +278,13 @@ namespace rt_operator_test
                             {
                               const Tensor<1, dim> v_j  = fe_face_values[u].value(j, q);
                               const Tensor<1, dim> dn_j = fe_face_values[u].gradient(j, q) * normal;
-                              matrix(i, j) += factor_laplace *
-                                              (2. * sigma * (v_j * v_i) - dn_j * v_i - v_j * dn_i) *
-                                              fe_face_values.JxW(q);
+                              const double sipg =
+                                dirichlet ?
+                                  factor_laplace *
+                                    (2. * sigma * (v_j * v_i) - dn_j * v_i - v_j * dn_i) :
+                                  0.;
+                              matrix(i, j) +=
+                                (sipg + convection * (v_j * v_i)) * fe_face_values.JxW(q);
                             }
                         }
                     }
@@ -227,12 +301,15 @@ namespace rt_operator_test
 
 
 
-  // Portable operator against apply_reference() for a few coefficient pairs
+  // Portable operator against apply_reference() for a few coefficient
+  // pairs; with_convection: speed = SpeedFunction interpolated into the RT
+  // space, otherwise zero (no convective terms)
   template <int dim>
   void
   test(const unsigned int                            degree,
        const bool                                    with_faces,
-       const std::vector<std::pair<double, double>> &factors)
+       const std::vector<std::pair<double, double>> &factors,
+       const bool                                    with_convection = false)
   {
     deallog << "dim = " << dim << ", degree = " << degree << std::endl;
 
@@ -267,8 +344,19 @@ namespace rt_operator_test
     for (const types::global_dof_index i : dof_handler.locally_owned_dofs())
       src_host(i) = std::sin(0.37 * i + 0.1);
 
-    deformed_mesh_test::DeviceVectorType<double> src, dst, dst_ref_device;
+    HostVector speed_host(src_host);
+    speed_host = 0;
+    if (with_convection)
+      {
+        HostVector speed_owned(dof_handler.locally_owned_dofs(), MPI_COMM_WORLD);
+        VectorTools::interpolate(mapping, dof_handler, SpeedFunction<dim>(), speed_owned);
+        for (const types::global_dof_index i : dof_handler.locally_owned_dofs())
+          speed_host(i) = speed_owned(i);
+      }
+
+    deformed_mesh_test::DeviceVectorType<double> src, speed, dst, dst_ref_device;
     rt_operator.initialize_dof_vector(src);
+    rt_operator.initialize_dof_vector(speed);
     rt_operator.initialize_dof_vector(dst);
     rt_operator.initialize_dof_vector(dst_ref_device);
 
@@ -280,6 +368,7 @@ namespace rt_operator_test
       device.import_elements(rw, VectorOperation::insert);
     };
     to_device(src_host, src);
+    to_device(speed_host, speed);
 
     for (const auto &[factor_mass, factor_laplace] : factors)
       {
@@ -290,17 +379,19 @@ namespace rt_operator_test
                         factor_laplace,
                         with_faces,
                         src_host,
+                        with_convection ? &speed_host : nullptr,
+                        1.,
                         dst_ref);
         to_device(dst_ref, dst_ref_device);
 
         if (with_faces)
-          rt_operator.vmult_abstracted(dst, src, factor_mass, factor_laplace);
+          rt_operator.vmult_abstracted(dst, src, speed, factor_mass, factor_laplace);
         else
-          rt_operator.cell_operator_abstracted(dst, src, factor_mass, factor_laplace);
+          rt_operator.cell_operator_abstracted(dst, src, speed, factor_mass, factor_laplace);
 
         std::ostringstream name;
         name << (with_faces ? "vmult_abstracted(" : "cell_operator_abstracted(") << factor_mass
-             << ", " << factor_laplace << ")";
+             << ", " << factor_laplace << ")" << (with_convection ? " + convection" : "");
         deformed_mesh_test::report(name.str(),
                                    deformed_mesh_test::relative_l2_difference(dst, dst_ref_device),
                                    1e-12);
