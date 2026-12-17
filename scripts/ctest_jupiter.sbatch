@@ -15,7 +15,7 @@
 # do not fit next to the running ones wait. Submit from the checkout to test.
 #
 #   SRC=$SLURM_SUBMIT_DIR                  checkout
-#   BUILD=$SRC/build-tests-jupiter         removed and configured anew
+#   BUILD=$SRC/build-tests-jupiter         removed and configured anew, named build-tests*
 #   DEAL_II_DIR=$WORK/dealii/dealii-master (scripts/jupiter/env.sh)
 #   NUMDIFF_DIR=$WORK/sw                   numdiff is not on PATH
 #   JOBS=32                                tests (and their compiles) at the same time
@@ -47,6 +47,11 @@ if [ ! -x "$OMPI_CXX" ]; then
   exit 1
 fi
 
+case "$(basename "$BUILD")" in
+  build-tests*) ;;
+  *) echo "not removing BUILD=$BUILD: the name has to match build-tests*" >&2; exit 1 ;;
+esac
+echo "removing $BUILD"
 rm -rf "$BUILD"
 cmake -S "$SRC/tests" -B "$BUILD" \
   -DDEAL_II_DIR="$DEAL_II_DIR" \
