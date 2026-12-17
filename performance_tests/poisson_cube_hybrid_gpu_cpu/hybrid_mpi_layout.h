@@ -69,18 +69,21 @@ namespace hybrid
 
     // PCI address of the GPU that Kokkos uses on this rank, "-" without a GPU
     // backend. Unlike the device number it does not depend on which GPUs are
-    // visible to the rank.
+    // visible to the rank. Not from Kokkos::device_id(): that is the position in
+    // KOKKOS_VISIBLE_DEVICES.
     inline std::string
     gpu_pci_address()
     {
 #if defined(KOKKOS_ENABLE_CUDA)
       char address[32] = {};
-      if (cudaDeviceGetPCIBusId(address, sizeof(address), Kokkos::device_id()) == cudaSuccess)
+      const int device = Kokkos::Cuda().cuda_device();
+      if (cudaDeviceGetPCIBusId(address, sizeof(address), device) == cudaSuccess)
         return address;
       return "unknown";
 #elif defined(KOKKOS_ENABLE_HIP)
       char address[32] = {};
-      if (hipDeviceGetPCIBusId(address, sizeof(address), Kokkos::device_id()) == hipSuccess)
+      const int device = Kokkos::HIP().hip_device();
+      if (hipDeviceGetPCIBusId(address, sizeof(address), device) == hipSuccess)
         return address;
       return "unknown";
 #else
