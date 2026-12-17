@@ -1,3 +1,36 @@
+// Poisson problem on a cube: CG solver preconditioned by a hybrid multigrid
+// (h-levels with Q1, p-levels Q2 and Q4, DG level of degree 4), with optional
+// overlap of the ghost exchange with the computation.
+//
+// Run command (one rank per GPU, e.g. 16 GPUs on 4 nodes):
+//
+//   srun -N 4 -n 16 ... ./program 4 1 500000000 5 5 d 16384 1 1000000
+//
+// Arguments, in this order:
+//   4          degree:              polynomial degree of the DG discretization
+//                                   (and of the finest continuous Q4 level)
+//   1          minsize:             skip mesh sizes whose projected number of
+//                                   continuous Q4 DoFs is smaller than this
+//   500000000  maxsize:             stop at the first mesh size whose projected
+//                                   number of continuous Q4 DoFs exceeds this
+//   5          n_pre_smooth:        degree of the Chebyshev pre-smoother
+//   5          n_post_smooth:       degree of the Chebyshev post-smoother (must equal
+//                                   n_pre_smooth)
+//   d          doubling:            'd' doubling mesh (DoFs grow by 2x per cycle),
+//                                   anything else uses the square mesh sizes
+//   16384      coarse_granularity:  minimal number of cells per rank on the coarse
+//                                   h-levels (fewer ranks on the coarse levels)
+//   1          overlap:             1 overlaps the communication with the
+//                                   computation (see use_overlap), 0 disables it
+//   1000000    overlap_min_dofs_per_rank: only levels with at least this many
+//                                   DoFs per rank overlap
+//   v          cycle (optional):    multigrid cycle, v (V-cycle, default), mx, mj,
+//                                   ms or ma (additive Multadd variants, see
+//                                   mg_cycle below)
+//   1          transfer degree (optional): degree k of the Chebyshev polynomial
+//                                   T_l in the smoothed transfer of mj and ms,
+//                                   k = 1 is damped Jacobi (see transfer_degree)
+
 #include <deal.II/base/conditional_ostream.h>
 #include <deal.II/base/convergence_table.h>
 #include <deal.II/base/quadrature_lib.h>
@@ -61,6 +94,54 @@ namespace multigrid
   // full_number and the number type for the multigrid v-cycle.
   using vcycle_number = float;
   using full_number   = double;
+
+  // Minimal number of cells per MPI rank on the geometric coarse levels. A
+  // larger value keeps the coarse levels on fewer ranks (agglomeration). Can
+  // be overwritten by the seventh command line argument.
+  unsigned int coarse_granularity = 16384;
+
+  // Overlap the communication with the computation in the matrix-vector
+  // products, the eighth command line argument (0 or 1).
+  //
+  // Continuous (FE_Q) levels: update_ghost_values_start(), cells away from
+  // the ghost layer, update_ghost_values_finish(), cells at the ghost layer,
+  // compress_start(), remaining cells, compress_finish(). This needs three
+  // colors of cells, and the polynomial and continuous transfers require the
+  // same coloring on both of their levels. Therefore the levels on the finest
+  // mesh (the last h-level, the p-levels and the DG level) get the three
+  // colors, while the h-levels below keep a single color (the geometric
+  // transfer does not depend on the coloring). Of the colored FE_Q levels,
+  // only those with at least overlap_min_dofs_per_rank DoFs per rank actually
+  // overlap in vmult(); on smaller levels the computation is too short to hide
+  // the exchange. If none of the FE_Q levels reaches the threshold, the levels
+  // are not colored either, so that small problems do not pay for it.
+  //
+  // DG level and outer DG operator: the face traces of the cells at the rank
+  // boundary are exchanged while the faces between owned cells and the
+  // boundary faces are computed (LaplaceOperatorDG::set_overlap_in_vmult(),
+  // independent of the coloring), on the levels reaching the same threshold.
+  bool use_overlap = false;
+
+  // Can be overwritten by the ninth command line argument.
+  types::global_dof_index overlap_min_dofs_per_rank = 1000000;
+
+  // Multigrid cycle used as the CG preconditioner, the tenth command line
+  // argument (see MultigridSolver::set_multadd()):
+  //   v   V-cycle
+  //   mx  Multadd with T_l = S_l and M_l = 2 S_l - S_l A_l S_l: the V-cycle in
+  //       additive form, same iteration counts as v (check)
+  //   mj  Multadd with damped Jacobi T_l (omega = 4/(3 lambda_max)) and
+  //       M_l = 2 S_l - S_l A_l S_l
+  //   ms  Multadd with damped Jacobi T_l and M_l = S_l
+  //   ma  additive multigrid without smoothed transfer (T_l = 0), M_l = S_l
+  std::string mg_cycle = "v";
+
+  // Degree k of the Chebyshev polynomial T_l in the smoothed transfer of mj and
+  // ms, the eleventh command line argument. k = 1 uses the smoothing range 4,
+  // i.e. damped Jacobi with omega = 4/(3 lambda_max); k > 1 uses the smoothing
+  // range 15 of the smoother S_l, so k = n_pre_smooth gives T_l = S_l (mj then
+  // reproduces mx, check).
+  unsigned int transfer_degree = 1;
 
 
 
@@ -149,6 +230,10 @@ namespace multigrid
 
     MGLevelObject<SmootherType> mg_smoothers;
 
+    // Damped Jacobi (degree-1 Chebyshev) or Chebyshev of degree
+    // transfer_degree for the smoothed transfer of the Multadd cycles mj and ms
+    MGLevelObject<SmootherType> transfer_smoothers;
+
     AffineConstraints<full_number> fine_level_constraints;
 
     std::unique_ptr<Portable::LaplaceOperatorBase<
@@ -161,8 +246,6 @@ namespace multigrid
       nullptr;
 
     const unsigned int refinement_cycles = 10;
-
-    const bool overlap_communication_computation = false;
 
     double setup_time;
 
@@ -181,15 +264,17 @@ namespace multigrid
       DoFHandler<dim>                  &dof_handler;
       AffineConstraints<vcycle_number> &constraints;
       bool                              overlap_communication_computation;
+      bool                              overlap_in_vmult;
       LaplaceProblem<dim, fe_degree>   &parent_problem;
 
       template <unsigned int degree>
       void
       run()
       {
-        parent_problem.level_matrices[level] =
-          std::make_unique<Portable::LaplaceOperatorBK3<dim, degree, vcycle_number>>(
-            dof_handler, constraints, overlap_communication_computation);
+        auto matrix = std::make_unique<Portable::LaplaceOperatorBK3<dim, degree, vcycle_number>>(
+          dof_handler, constraints, overlap_communication_computation);
+        matrix->set_overlap_in_vmult(overlap_in_vmult);
+        parent_problem.level_matrices[level] = std::move(matrix);
       }
     };
 
@@ -272,12 +357,27 @@ namespace multigrid
     Timer time;
 
     coarse_triangulations = create_refined_coarsening_sequence(
-      triangulation, RepartitioningPolicyTools::MinimalGranularityPolicy<dim>(16));
+      triangulation, RepartitioningPolicyTools::MinimalGranularityPolicy<dim>(coarse_granularity));
 
     setup_time += time.wall_time();
 
     time_details << "Coarse triangulations created  (CPU/wall)" << time.cpu_time() << "s/"
                  << time.wall_time() << 's' << std::endl;
+
+    for (unsigned int level = 0; level < coarse_triangulations.size(); ++level)
+      {
+        unsigned int owns_cells = 0;
+        for (const auto &cell : coarse_triangulations[level]->active_cell_iterators())
+          if (cell->is_locally_owned())
+            {
+              owns_cells = 1;
+              break;
+            }
+        const unsigned int n_active_ranks = Utilities::MPI::sum(owns_cells, MPI_COMM_WORLD);
+        time_details << "Coarse level " << level << ": "
+                     << coarse_triangulations[level]->n_global_active_cells() << " cells on "
+                     << n_active_ranks << " ranks" << std::endl;
+      }
   }
 
 
@@ -366,15 +466,36 @@ namespace multigrid
     Timer time;
     level_matrices.resize(0, level_dof_handlers.max_level());
 
+    std::string overlap_levels;
+
+    // Three colors on the levels on the finest mesh, but only if at least one
+    // of the FE_Q levels among them is large enough to overlap in vmult(),
+    // see use_overlap. The DG level (the last level) overlaps without the
+    // coloring, so it only needs to reach the threshold itself.
+    const types::global_dof_index min_overlap_dofs =
+      overlap_min_dofs_per_rank * Utilities::MPI::n_mpi_processes(mpi_communicator);
+    const unsigned int first_fine_mesh_level  = coarse_triangulations.size() - 1;
+    const unsigned int dg_level               = level_dof_handlers.max_level();
+    bool               color_fine_mesh_levels = false;
+    if (use_overlap)
+      for (unsigned int level = first_fine_mesh_level; level < dg_level; ++level)
+        if (level_dof_handlers[level].n_dofs() >= min_overlap_dofs)
+          color_fine_mesh_levels = true;
+
     for (unsigned int level = 0; level <= level_dof_handlers.max_level(); ++level)
       {
+        const bool colored          = color_fine_mesh_levels && level >= first_fine_mesh_level;
+        const bool overlap_in_vmult = (level == dg_level ? use_overlap : colored) &&
+                                      level_dof_handlers[level].n_dofs() >= min_overlap_dofs;
+        if (overlap_in_vmult)
+          overlap_levels += " " + std::to_string(level);
+
         if (level < coarse_triangulations.size())
           {
-            level_matrices[level] =
-              std::make_unique<Portable::LaplaceOperatorBK3<dim, 1, vcycle_number>>(
-                level_dof_handlers[level],
-                level_constraints[level],
-                overlap_communication_computation);
+            auto matrix = std::make_unique<Portable::LaplaceOperatorBK3<dim, 1, vcycle_number>>(
+              level_dof_handlers[level], level_constraints[level], colored);
+            matrix->set_overlap_in_vmult(overlap_in_vmult);
+            level_matrices[level] = std::move(matrix);
           }
 
         else if (level < level_dof_handlers.max_level())
@@ -383,7 +504,8 @@ namespace multigrid
             LaplaceOperatorRunner runner{level,
                                          level_dof_handlers[level],
                                          level_constraints[level],
-                                         overlap_communication_computation,
+                                         colored,
+                                         overlap_in_vmult,
                                          *this};
 
             bool success = Portable::OperatorDispatchFactory::dispatch(
@@ -400,12 +522,11 @@ namespace multigrid
             typename FineOperator::AdditionalData additional_data;
             additional_data.axis_aligned_cells = true;
 
-            auto fine_operator = std::make_unique<FineOperator>(mapping,
-                                                                level_dof_handlers[level],
-                                                                fine_level_constraints,
-                                                                overlap_communication_computation,
-                                                                additional_data);
-            fine_dg            = fine_operator.get();
+            auto fine_operator = std::make_unique<FineOperator>(
+              mapping, level_dof_handlers[level], fine_level_constraints, colored, additional_data);
+            // the V-cycle operator below takes the setting over in reinit()
+            fine_operator->set_overlap_in_vmult(overlap_in_vmult);
+            fine_dg = fine_operator.get();
 
             if constexpr (std::is_same_v<full_number, vcycle_number>)
               level_matrices[level] = std::move(fine_operator);
@@ -419,6 +540,16 @@ namespace multigrid
                 fine_level_matrix     = std::move(fine_operator);
               }
           }
+      }
+
+    if (use_overlap)
+      {
+        pcout << "Overlapping vmult on levels:"
+              << (overlap_levels.empty() ? std::string(" none (all below the threshold)") :
+                                           overlap_levels)
+              << (color_fine_mesh_levels ? "" : ", levels not colored") << std::endl;
+        if (fine_dg->get_overlap_in_vmult())
+          pcout << "Overlapping vmult of the outer DG operator" << std::endl;
       }
 
     fine_dg->initialize_dof_vector(solution_device);
@@ -527,6 +658,29 @@ namespace multigrid
         mg_smoothers[level].initialize(*level_matrices[level], smoother_data);
       }
 
+    if (mg_cycle == "mj" || mg_cycle == "ms")
+      {
+        // Chebyshev polynomial of degree transfer_degree. A degree-1
+        // Chebyshev iteration applies D^{-1} / theta with
+        // theta = (lambda_max + lambda_max / smoothing_range) / 2, so the
+        // smoothing range 4 gives the damped Jacobi weight
+        // omega = 4 / (3 lambda_max) (lambda_max including the safety factor
+        // of the eigenvalue estimate). Higher degrees use the range 15 of S_l.
+        transfer_smoothers.resize(level_matrices.min_level(), level_matrices.max_level());
+        for (unsigned int level = level_matrices.min_level() + 1;
+             level <= level_matrices.max_level();
+             ++level)
+          {
+            typename SmootherType::AdditionalData smoother_data;
+            smoother_data.smoothing_range     = transfer_degree == 1 ? 4. : 15.;
+            smoother_data.degree              = transfer_degree;
+            smoother_data.eig_cg_n_iterations = 10;
+            smoother_data.preconditioner =
+              level_matrices[level]->get_matrix_diagonal_inverse();
+            transfer_smoothers[level].initialize(*level_matrices[level], smoother_data);
+          }
+      }
+
     Kokkos::fence();
     setup_time += time.wall_time();
 
@@ -577,6 +731,15 @@ namespace multigrid
                                         system_rhs_device,
                                         n_pre_smooth,
                                         n_post_smooth);
+
+    if (mg_cycle == "mx")
+      solver->set_multadd(&mg_smoothers, true);
+    else if (mg_cycle == "mj")
+      solver->set_multadd(&transfer_smoothers, true);
+    else if (mg_cycle == "ms")
+      solver->set_multadd(&transfer_smoothers, false);
+    else if (mg_cycle == "ma")
+      solver->set_multadd(nullptr, false);
 
     Timer time;
 
@@ -991,10 +1154,15 @@ main(int argc, char *argv[])
           if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
             std::cout << "Expected at least one argument." << std::endl
                       << "Usage:" << std::endl
-                      << "./program degree minsize maxsize n_pre_smooth n_post_smooth doubling"
-                      << std::endl
+                      << "./program degree minsize maxsize n_pre_smooth n_post_smooth doubling "
+                      << "coarse_granularity overlap overlap_min_dofs_per_rank [cycle] "
+                      << "[transfer_degree]" << std::endl
                       << "The parameters degree to n_post_smooth are integers, "
-                      << "the last selects between a square mesh or a doubling mesh" << std::endl;
+                      << "doubling selects between a square mesh or a doubling mesh, "
+                      << "coarse_granularity is the minimal number of cells per rank "
+                      << "on the coarse levels, overlap (0 or 1) overlaps the "
+                      << "communication with the computation on the levels with at least "
+                      << "overlap_min_dofs_per_rank DoFs per rank" << std::endl;
           return 1;
         }
 
@@ -1010,6 +1178,22 @@ main(int argc, char *argv[])
         n_post_smooth = std::atoi(argv[5]);
       if (argc > 6)
         use_doubling_mesh = argv[6][0] == 'd';
+      if (argc > 7)
+        coarse_granularity = std::atoi(argv[7]);
+      if (argc > 8)
+        use_overlap = std::atoi(argv[8]) == 1;
+      if (argc > 9)
+        overlap_min_dofs_per_rank = std::atoll(argv[9]);
+      if (argc > 10)
+        mg_cycle = argv[10];
+      if (argc > 11)
+        transfer_degree = std::atoi(argv[11]);
+
+      AssertThrow(coarse_granularity > 0, ExcMessage("coarse_granularity must be positive."));
+      AssertThrow(mg_cycle == "v" || mg_cycle == "mx" || mg_cycle == "mj" || mg_cycle == "ms" ||
+                    mg_cycle == "ma",
+                  ExcMessage("cycle must be one of v, mx, mj, ms, ma."));
+      AssertThrow(transfer_degree > 0, ExcMessage("transfer_degree must be positive."));
 
       if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
         std::cout << "Settings of parameters: " << std::endl
@@ -1021,6 +1205,11 @@ main(int argc, char *argv[])
                   << "Number of pre-smoother iters:   " << n_pre_smooth << std::endl
                   << "Number of post-smoother iters:  " << n_post_smooth << std::endl
                   << "Use doubling mesh:              " << use_doubling_mesh << std::endl
+                  << "Coarse level granularity:       " << coarse_granularity << std::endl
+                  << "Overlap comm./comp.:            " << use_overlap << std::endl
+                  << "Overlap min DoFs per rank:      " << overlap_min_dofs_per_rank << std::endl
+                  << "Multigrid cycle:                " << mg_cycle << std::endl
+                  << "Transfer smoother degree:       " << transfer_degree << std::endl
                   << std::endl;
 
       LaplaceRunTime<dimension, minimal_degree, maximal_degree> run(
