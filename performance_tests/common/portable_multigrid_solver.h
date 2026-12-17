@@ -117,6 +117,36 @@ namespace multigrid
 
       fine_matrix->initialize_dof_vector(solution_fine);
     }
+
+    // Replace the V-cycle by the additive multigrid Multadd (Vassilevski and
+    // Yang 2014, Wolfson-Pou and Chow 2019),
+    //
+    //   B = sum_l Pbar_{L..l+1} M_l Pbar_{L..l+1}^T,
+    //
+    // with the smoothed transfer Pbar_l = (I - T_l A_l) P_l (and its transpose
+    // P_l^T (I - A_l T_l) for the restriction), the level correction M_l and
+    // the coarse solver on the coarsest level. The level corrections M_l r_l
+    // only depend on the restricted residuals, so they are independent of each
+    // other.
+    //
+    // transfer_smoothers: T_l. nullptr gives Pbar_l = P_l (plain additive
+    //                     multigrid), &smoothers (the Chebyshev smoother S_l)
+    //                     reproduces the V-cycle together with symmetrized =
+    //                     true, a degree-1 Chebyshev gives damped Jacobi.
+    // symmetrized:        M_l = 2 S_l - S_l A_l S_l (one smoother vmult and
+    //                     one step) if true, M_l = S_l if false.
+    void
+    set_multadd(const MGLevelObject<SmootherType> *transfer_smoothers,
+                const bool                         symmetrized)
+    {
+      use_multadd           = true;
+      transfer_smooth       = transfer_smoothers;
+      symmetrized_smoothing = symmetrized;
+
+      t2.resize(minlevel, maxlevel);
+      for (unsigned int level = minlevel; level <= maxlevel; ++level)
+        t2[level] = solution[level];
+    }
     // Print a summary of computation times on the various levels
     void
     print_wall_times()
@@ -194,7 +224,10 @@ namespace multigrid
       defect[maxlevel].copy_locally_owned_data_from(src);
 
 
-      v_cycle(maxlevel);
+      if (use_multadd)
+        multadd_cycle();
+      else
+        v_cycle(maxlevel);
 
 
       dst.copy_locally_owned_data_from(solution[maxlevel]);
@@ -299,6 +332,71 @@ namespace multigrid
     }
 
     /**
+     * Implements Multadd, see set_multadd(). The timings use the columns of
+     * the V-cycle: smoother = level correction M_l, mg_mv unused, restrict and
+     * prolongate include the smoothing T_l and the matvec of the smoothed
+     * transfer.
+     */
+    void
+    multadd_cycle() const
+    {
+      Timer time;
+
+      // Restricted residuals: r_{l-1} = P_l^T (I - A_l T_l) r_l
+      for (unsigned int level = maxlevel; level > minlevel; --level)
+        {
+          Kokkos::fence();
+          time.restart();
+          defect[level - 1] = 0;
+          if (transfer_smooth != nullptr)
+            {
+              (*transfer_smooth)[level].vmult(t[level], defect[level]);
+              matrix[level]->vmult(t2[level], t[level]);
+              t2[level].sadd(-1.0, 1.0, defect[level]);
+              transfer[level]->restrict_and_add(defect[level - 1], t2[level]);
+            }
+          else
+            transfer[level]->restrict_and_add(defect[level - 1], defect[level]);
+          Kokkos::fence();
+          timings[level][1] += time.wall_time();
+        }
+
+      // Coarse solve: e_0 = B_0 r_0
+      Kokkos::fence();
+      time.restart();
+      (coarse)(minlevel, solution[minlevel], defect[minlevel]);
+      Kokkos::fence();
+      timings[minlevel][0] += time.wall_time();
+
+      for (unsigned int level = minlevel + 1; level <= maxlevel; ++level)
+        {
+          // Level correction: c_l = M_l r_l
+          Kokkos::fence();
+          time.restart();
+          (smooth)[level].vmult(solution[level], defect[level]);
+          if (symmetrized_smoothing)
+            (smooth)[level].step(solution[level], defect[level]);
+          Kokkos::fence();
+          timings[level][5] += time.wall_time();
+
+          // e_l = c_l + (I - T_l A_l) P_l e_{l-1}
+          Kokkos::fence();
+          time.restart();
+          t[level] = 0;
+          transfer[level]->prolongate_and_add(t[level], solution[level - 1]);
+          solution[level] += t[level];
+          if (transfer_smooth != nullptr)
+            {
+              matrix[level]->vmult(t2[level], t[level]);
+              (*transfer_smooth)[level].vmult(t[level], t2[level]);
+              solution[level] -= t[level];
+            }
+          Kokkos::fence();
+          timings[level][2] += time.wall_time();
+        }
+    }
+
+    /**
      * Lowest level of cells.
      */
     unsigned int minlevel;
@@ -347,6 +445,18 @@ namespace multigrid
      * Auxiliary vector.
      */
     mutable MGLevelObject<VectorType> t;
+
+    /**
+     * Second auxiliary vector, only allocated for Multadd.
+     */
+    mutable MGLevelObject<VectorType> t2;
+
+    /**
+     * Multadd settings, see set_multadd().
+     */
+    bool                               use_multadd           = false;
+    const MGLevelObject<SmootherType> *transfer_smooth       = nullptr;
+    bool                               symmetrized_smoothing = false;
 
     /**
      * The coarse solver
