@@ -907,7 +907,12 @@ namespace BK3
       const unsigned int                                                  n_faces,
       const unsigned int n_faces_per_batch = numbers::invalid_unsigned_int,
       const unsigned int n_blocks          = numbers::invalid_unsigned_int,
-      const unsigned int threads_per_block = numbers::invalid_unsigned_int)
+      const unsigned int threads_per_block = numbers::invalid_unsigned_int,
+      // process the faces first_face, ..., first_face + n_faces - 1 of
+      // face_info; without the fence the kernel runs asynchronously (see
+      // LaplaceOperatorDG::vmult_impl())
+      const unsigned int first_face = 0,
+      const bool         fence      = true)
     {
       constexpr int nq_total_per_face = Utilities::pow(nq, dim - 1);
 
@@ -1033,7 +1038,7 @@ namespace BK3
                       const int e = tid / co_dimension_size;
                       const int q = tid % co_dimension_size;
 
-                      const int e_global = eb * nelmtPerBatch + e;
+                      const int e_global = static_cast<int>(first_face) + eb * nelmtPerBatch + e;
 
                       const int cell_minus = face_info(e_global, 0);
                       const int cell_plus  = face_info(e_global, 1);
@@ -1084,7 +1089,7 @@ namespace BK3
                     {
                       const int e = tid / co_dimension_size;
 
-                      const int e_global = eb * nelmtPerBatch + e;
+                      const int e_global = static_cast<int>(first_face) + eb * nelmtPerBatch + e;
 
                       const int f_minus = face_info(e_global, 2);
 
@@ -1217,7 +1222,7 @@ namespace BK3
 
                       const int p = tid % co_dimension_size;
 
-                      const int e_global = eb * nelmtPerBatch + e;
+                      const int e_global = static_cast<int>(first_face) + eb * nelmtPerBatch + e;
 
                       const int f_minus = face_info(e_global, 2);
 
@@ -1294,7 +1299,7 @@ namespace BK3
                       const int e = tid / co_dimension_size;
                       const int q = tid % co_dimension_size;
 
-                      const int e_global = eb * nelmtPerBatch + e;
+                      const int e_global = static_cast<int>(first_face) + eb * nelmtPerBatch + e;
 
                       const int cell_minus = face_info(e_global, 0);
                       const int cell_plus  = face_info(e_global, 1);
@@ -1374,7 +1379,8 @@ namespace BK3
                 eb += team_member.league_size();
               }
           });
-        Kokkos::fence();
+        if (fence)
+          Kokkos::fence();
       }
     }
 
@@ -1392,7 +1398,9 @@ namespace BK3
       const unsigned int                                                  n_faces,
       const unsigned int n_faces_per_batch = numbers::invalid_unsigned_int,
       const unsigned int n_blocks          = numbers::invalid_unsigned_int,
-      const unsigned int threads_per_block = numbers::invalid_unsigned_int)
+      const unsigned int threads_per_block = numbers::invalid_unsigned_int,
+      // without the fence the kernel runs asynchronously
+      const bool fence = true)
     {
       constexpr int nq_total_per_face = Utilities::pow(nq, dim - 1);
 
@@ -1785,7 +1793,8 @@ namespace BK3
                 eb += team_member.league_size();
               }
           });
-        Kokkos::fence();
+        if (fence)
+          Kokkos::fence();
       }
     }
 
