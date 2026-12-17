@@ -16,16 +16,18 @@
 # The last line is "failed: 0" if all runs finished and 1. and 2. agree.
 #
 #   SRC=$SLURM_SUBMIT_DIR    clone that has COMMIT
-#   COMMIT=origin/elasticity-periodic-lean
-#   WORK=$HOME/codes/periodic-elasticity-test   source and builds, removed first
+#   COMMIT=origin/periodic-boundary-conditions
+#   TEST_DIR=$HOME/codes/periodic-elasticity-test-$SLURM_JOB_ID   source and
+#     builds; must not exist yet, nothing is deleted. Not called WORK: the
+#     login profile on Alex sets that to the work directory.
 #   MESHES=$SRC/performance_tests/elasticity_residual/meshes
 #   RANKS="1 2 4"
 #   RUN_TIMEOUT=1200   seconds per program run
 #   ENV=$HOME/sw/env-alex-a100.sh
 
 SRC=${SRC:-$SLURM_SUBMIT_DIR}
-COMMIT=${COMMIT:-origin/elasticity-periodic-lean}
-WORK=${WORK:-$HOME/codes/periodic-elasticity-test}
+COMMIT=${COMMIT:-origin/periodic-boundary-conditions}
+TEST_DIR=${TEST_DIR:-$HOME/codes/periodic-elasticity-test-${SLURM_JOB_ID:-$$}}
 MESHES=${MESHES:-$SRC/performance_tests/elasticity_residual/meshes}
 REGEX=${REGEX:-"elasticity_operator|transfer|tangent_pmg"}
 RANKS=${RANKS:-"1 2 4"}
@@ -46,34 +48,34 @@ done
 
 commit=$(git -C "$SRC" rev-parse --verify "$COMMIT^{commit}") || exit 1
 git -C "$SRC" log -1 --format='commit %H %s' "$commit"
-rm -rf "$WORK"
-mkdir -p "$WORK/src" "$WORK/run"
-git -C "$SRC" archive "$commit" | tar -x -C "$WORK/src" || exit 1
+mkdir "$TEST_DIR" || exit 1
+mkdir "$TEST_DIR/src" "$TEST_DIR/run" || exit 1
+git -C "$SRC" archive "$commit" | tar -x -C "$TEST_DIR/src" || exit 1
 
 failed=0
 
 # the driver is one file: compile it next to the tests
-cmake -S "$WORK/src/source/newton_elasticity" -B "$WORK/newton" \
-  -DDEAL_II_DIR="$DX_DEALII" -DCMAKE_BUILD_TYPE=Release > "$WORK/newton.log" 2>&1 \
-  || { cat "$WORK/newton.log"; exit 1; }
-(time cmake --build "$WORK/newton" --target program) >> "$WORK/newton.log" 2>&1 &
+cmake -S "$TEST_DIR/src/source/newton_elasticity" -B "$TEST_DIR/newton" \
+  -DDEAL_II_DIR="$DX_DEALII" -DCMAKE_BUILD_TYPE=Release > "$TEST_DIR/newton.log" 2>&1 \
+  || { cat "$TEST_DIR/newton.log"; exit 1; }
+(time cmake --build "$TEST_DIR/newton" --target program) >> "$TEST_DIR/newton.log" 2>&1 &
 newton_build=$!
 
 echo; echo "=============== ctest -R $REGEX"
-cmake -S "$WORK/src/tests" -B "$WORK/tests" -DDEAL_II_DIR="$DX_DEALII" \
+cmake -S "$TEST_DIR/src/tests" -B "$TEST_DIR/tests" -DDEAL_II_DIR="$DX_DEALII" \
   -DNUMDIFF_DIR="$NUMDIFF_DIR" -DTEST_TIME_LIMIT=1800 -DTESTSUITE_MPIEXEC=mpiexec \
-  -DTESTSUITE_MPIEXEC_PREFLAGS="--oversubscribe;--bind-to;none" > "$WORK/tests.log" 2>&1 \
-  || { cat "$WORK/tests.log"; exit 1; }
-n_periodic=$(ctest --test-dir "$WORK/tests" -N -R "elasticity_operator_1[45]|pmg_vector_transfer_03|/tangent_pmg_01" |
+  -DTESTSUITE_MPIEXEC_PREFLAGS="--oversubscribe;--bind-to;none" > "$TEST_DIR/tests.log" 2>&1 \
+  || { cat "$TEST_DIR/tests.log"; exit 1; }
+n_periodic=$(ctest --test-dir "$TEST_DIR/tests" -N -R "elasticity_operator_1[45]|pmg_vector_transfer_03|/tangent_pmg_01" |
   grep -c "mpirun=")
 echo "periodic tests registered: $n_periodic"
 [ "$n_periodic" -ge 8 ] || { echo "expected 8"; failed=$((failed + 1)); }
-ctest --test-dir "$WORK/tests" -j $((JOBS / 2)) --output-on-failure -R "$REGEX" \
+ctest --test-dir "$TEST_DIR/tests" -j $((JOBS / 2)) --output-on-failure -R "$REGEX" \
   || failed=$((failed + 1))
 
-wait $newton_build || { cat "$WORK/newton.log"; echo "the driver does not compile"; exit 1; }
-grep real "$WORK/newton.log"
-cd "$WORK/run" || exit 1
+wait $newton_build || { cat "$TEST_DIR/newton.log"; echo "the driver does not compile"; exit 1; }
+grep real "$TEST_DIR/newton.log"
+cd "$TEST_DIR/run" || exit 1
 
 # 4^3 cells without the 2^3 in the middle, mirror symmetric in every direction
 awk 'BEGIN {
@@ -97,7 +99,7 @@ awk 'BEGIN {
 # run name ranks arguments...: output to name.log
 run() {
   local name=$1 ranks=$2; shift 2
-  timeout $RUN_TIMEOUT mpiexec --oversubscribe --bind-to none -np $ranks "$WORK/newton/program" "$@" \
+  timeout $RUN_TIMEOUT mpiexec --oversubscribe --bind-to none -np $ranks "$TEST_DIR/newton/program" "$@" \
     --material=ogden --pmg --coarse=amg --macroscopic > $name.log 2>&1
   local status=$?
   if [ $status -ne 0 ]; then
