@@ -11,7 +11,7 @@
 #SBATCH --time=02:00:00
 #SBATCH --output=hybrid-lumi-%j.out
 
-# Hybrid CPU-GPU multigrid on the 8 GPUs (MI250X dies) of a LUMI-G node, against
+# Hybrid CPU-GPU multigrid on the 8 GPUs (MI250X dies) of each LUMI-G node, against
 # the GPU-only poisson_cube_bk3 of the same commit. K ranks per GPU, on the 7
 # cores of the L3 domain next to it (the 8th core is reserved for the system).
 #   bk3       GPU-only, 1 rank per GPU
@@ -19,7 +19,8 @@
 #   k<K>      hybrid program, one pass per pair of thresholds. Threshold 0 = all
 #             levels on the GPUs: shows what K ranks per GPU cost without hybrid
 # Doubling mesh, 5 + 5 smoothing, float V-cycle. At the end a table of cg_time,
-# best of REPS repetitions.
+# best of REPS repetitions. Several nodes, with the same sizes per GPU:
+#   sbatch --partition=standard-g --nodes=2 scripts/hybrid_lumi.sbatch
 #
 #   SRC=$SLURM_SUBMIT_DIR  COMMIT=HEAD    clone and commit
 #   TEST_DIR=$DX_BUILD/hybrid-lumi-<job>    sources, builds, logs; has to be new
@@ -62,6 +63,9 @@ RUN_TIMEOUT=${RUN_TIMEOUT:-2400}
 
 export MPICH_GPU_SUPPORT_ENABLED=1
 export MPICH_GPU_IPC_CACHE_MAX_SIZE=${IPC_CACHE:-1000}
+# several nodes: each rank uses the network card at its GPU; the choice is in the logs
+export MPICH_OFI_NIC_POLICY=${NIC_POLICY:-GPU}
+export MPICH_OFI_NIC_VERBOSE=1
 export OMP_NUM_THREADS=1
 
 NODES=${SLURM_JOB_NUM_NODES:-1}
@@ -100,7 +104,7 @@ launch() {
 }
 
 echo "$(hostname)   $(date)"
-env | grep "^MPICH_GPU"
+env | grep -E "^MPICH_(GPU|OFI)"
 # without it deal.II sends device data through host buffers
 grep "DEAL_II_MPI_WITH_DEVICE_SUPPORT" "$DX_DEALII/include/deal.II/base/config.h"
 
