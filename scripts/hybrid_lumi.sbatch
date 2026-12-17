@@ -15,17 +15,26 @@
 # the GPU-only poisson_cube_bk3 of the same commit. K ranks per GPU, on the 7
 # cores of the L3 domain next to it (the 8th core is reserved for the system).
 #   bk3       GPU-only, 1 rank per GPU
+#   one<N>    the same, mesh levels of fewer than N cells on one GPU
 #   k<K>      hybrid program, one pass per pair of thresholds. Threshold 0 = all
 #             levels on the GPUs: shows what K ranks per GPU cost without hybrid
-# Doubling mesh, 5 + 5 smoothing, float V-cycle. At the end a table of cg_time.
+# Doubling mesh, 5 + 5 smoothing, float V-cycle. At the end a table of cg_time,
+# best of REPS repetitions.
 #
 #   SRC=$SLURM_SUBMIT_DIR  COMMIT=HEAD    clone and commit
 #   TEST_DIR=$DX_BUILD/hybrid-lumi-<job>    sources, builds, logs; has to be new
 #   DEGREE=4  N_SMOOTH=5
 #   MIN_PER_GPU=30000  MAX_PER_GPU=18000000    DoFs
-#   K_LIST="1 7"    8 * K has to divide the 56 cores
-#   SWITCH_DOFS="0,500,2000,8000,8000"  CPU_ONLY_DOFS="0,0,0,0,50000"
+#   REPS=2
+#   SINGLE_RANK_CELLS="40000 300000"    N of the runs one<N>; " ": none
+#   K_LIST=7    8 * K has to divide the 56 cores
+#   SWITCH_DOFS="0,8000,16000,32000"  CPU_ONLY_DOFS=0    (one for all or a list)
 #     DoFs per rank, for K > 1. K = 1 runs with 0 only.
+#     Job 24590438: K_LIST="1 7" SWITCH_DOFS="0,500,2000,8000,8000"
+#     CPU_ONLY_DOFS="0,0,0,0,50000" REPS=1 SINGLE_RANK_CELLS=" " TOP_PER_GPU=0
+#   TOP_PER_GPU=136000000    sizes above MAX_PER_GPU up to this, once, with bk3,
+#     one<N> for the last N and the hybrid with TOP_SWITCH=8000; they may run
+#     out of memory, which is not a failure of the job. 0: none
 #   SELECT_GPU=kokkos    every rank sees all GPUs, Kokkos takes the one of the
 #     block; rocr: a rank sees only that one
 #   IPC_CACHE=1000    MPICH_GPU_IPC_CACHE_MAX_SIZE; with the default of 50 the
@@ -41,9 +50,13 @@ DEGREE=${DEGREE:-4}
 N_SMOOTH=${N_SMOOTH:-5}
 MIN_PER_GPU=${MIN_PER_GPU:-30000}
 MAX_PER_GPU=${MAX_PER_GPU:-18000000}
-K_LIST=${K_LIST:-"1 7"}
-SWITCH_DOFS=${SWITCH_DOFS:-"0,500,2000,8000,8000"}
-CPU_ONLY_DOFS=${CPU_ONLY_DOFS:-"0,0,0,0,50000"}
+REPS=${REPS:-2}
+SINGLE_RANK_CELLS=${SINGLE_RANK_CELLS:-"40000 300000"}
+K_LIST=${K_LIST:-7}
+SWITCH_DOFS=${SWITCH_DOFS:-"0,8000,16000,32000"}
+CPU_ONLY_DOFS=${CPU_ONLY_DOFS:-0}
+TOP_PER_GPU=${TOP_PER_GPU:-136000000}
+TOP_SWITCH=${TOP_SWITCH:-8000}
 export SELECT_GPU=${SELECT_GPU:-kokkos}
 RUN_TIMEOUT=${RUN_TIMEOUT:-2400}
 
@@ -151,12 +164,31 @@ run() {
   fi
 }
 
-run bk3 1 "$BK3" $DEGREE $MIN $MAX $N_SMOOTH $N_SMOOTH d 0
-for k in $K_LIST; do
-  if [ $k -eq 1 ]; then thresholds="0 0"; else thresholds="$SWITCH_DOFS $CPU_ONLY_DOFS"; fi
-  run k$k $k "$HYBRID" $k $DEGREE $MIN $MAX $N_SMOOTH $N_SMOOTH d $thresholds
-  sed -n "/^Hybrid MPI layout/,/^$/p" k$k.log
+smoothing="$N_SMOOTH $N_SMOOTH d"
+for ((rep = 1; rep <= REPS; ++rep)); do
+  run bk3_r$rep 1 "$BK3" $DEGREE $MIN $MAX $smoothing 0
+  for n in $SINGLE_RANK_CELLS; do
+    run one${n}_r$rep 1 "$BK3" $DEGREE $MIN $MAX $smoothing 0 --single-rank-cells $n
+  done
+  for k in $K_LIST; do
+    if [ $k -eq 1 ]; then thresholds="0 0"; else thresholds="$SWITCH_DOFS $CPU_ONLY_DOFS"; fi
+    run k${k}_r$rep $k "$HYBRID" $k $DEGREE $MIN $MAX $smoothing $thresholds
+    [ $rep -gt 1 ] || sed -n "/^Hybrid MPI layout/,/^$/p" k${k}_r$rep.log
+  done
 done
+
+if [ $TOP_PER_GPU -gt $MAX_PER_GPU ]; then
+  before=$failed
+  top="$DEGREE $((MAX + 1)) $((TOP_PER_GPU * GPUS)) $smoothing"
+  run bk3_top 1 "$BK3" $top 0
+  n=$(echo $SINGLE_RANK_CELLS | awk '{ print $NF }')
+  [ -z "$n" ] || run one${n}_top 1 "$BK3" $top 0 --single-rank-cells $n
+  for k in $K_LIST; do
+    [ $k -eq 1 ] || run k${k}_top $k "$HYBRID" $k $top $TOP_SWITCH 0
+  done
+  [ $failed -eq $before ] || echo "largest sizes: $((failed - before)) run(s) stopped early"
+  failed=$before
+fi
 python3 "$TEST_DIR/src/scripts/parse_hybrid.py" *.log > summary.csv || failed=$((failed + 1))
 
 echo; echo "=============== cg_time in ms and bk3 / hybrid   $(date)"
@@ -164,37 +196,44 @@ echo "k<K>/<switch>/<cpu only>: thresholds in DoFs per rank; s = switch level, c
 python3 - << 'EOF' || failed=$((failed + 1))
 import csv, sys
 
+# runs[dofs][name] = repetitions
 runs, names = {}, []
 for row in csv.DictReader(open("summary.csv")):
-    name = "bk3"
+    name = row["file"].split(".")[0].rsplit("_", 1)[0]
     if row["kind"] != "bk3":
-        name = "k%s/%s/%s" % (row["k"], row["switch_dofs_per_rank"], row["cpu_only_dofs_per_rank"])
+        name += "/%s/%s" % (row["switch_dofs_per_rank"], row["cpu_only_dofs_per_rank"])
     if name not in names:
         names.append(name)
-    runs.setdefault(int(row["dofs"]), {})[name] = row
+    runs.setdefault(int(row["dofs"]), {}).setdefault(name, []).append(row)
 
-print("%11s %3s" % ("dofs", "its") + "".join("%21s" % n for n in names))
+print("%11s %3s" % ("dofs", "its") + "".join("%20s" % n for n in names))
 bad = 0
+spread = dict.fromkeys(names, 0.)
 for dofs, rows in sorted(runs.items()):
     ref = rows.get("bk3")
-    line = "%11d %3s" % (dofs, ref["its"] if ref else "-")
+    line = "%11d %3s" % (dofs, ref[0]["its"] if ref else "-")
     for name in names:
-        row = rows.get(name)
-        if row is None:
-            line += "%21s" % "-"
+        if name not in rows:
+            line += "%20s" % "-"
             continue
-        time = 1e3 * float(row["cg_min"])
+        times = [1e3 * float(row["cg_min"]) for row in rows[name]]
+        time = min(times)
+        spread[name] = max(spread[name], max(times) / time - 1)
         text = "%.1f" % time
-        if row is not ref:
+        if rows[name] is not ref:
             if ref:
-                text += " %.2fx" % (1e3 * float(ref["cg_min"]) / time)
-            text += " c" if row["kind"] == "cpu_only" else " s%s" % row["switch_level"]
-            if ref and row["its"] != ref["its"]:
-                text += " its=%s!" % row["its"]
-                bad += 1
-        line += "%21s" % text
+                text += " %.2fx" % (min(1e3 * float(row["cg_min"]) for row in ref) / time)
+            row = rows[name][0]
+            if row["kind"] != "bk3":
+                text += " c" if row["kind"] == "cpu_only" else " s%s" % row["switch_level"]
+        its = {row["its"] for row in rows[name] + (ref or [])}
+        if len(its) > 1:
+            text += " its!"
+            bad += 1
+        line += "%20s" % text
     print(line)
-print("sizes: %d, runs: %d, different iteration counts: %d" % (len(runs), len(names), bad))
+print("%15s" % "max. spread" + "".join("%19.1f%%" % (100 * spread[n]) for n in names))
+print("sizes: %d, columns: %d, different iteration counts: %d" % (len(runs), len(names), bad))
 sys.exit(bad > 0 or not runs)
 EOF
 
