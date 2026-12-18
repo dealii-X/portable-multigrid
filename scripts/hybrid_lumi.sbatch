@@ -20,12 +20,17 @@
 #             levels on the GPUs: shows what K ranks per GPU cost without hybrid
 #   bk3g<G>, k<K>g<G>    bk3 and the hybrid where a GPU owns at least G cells of
 #             a level or none (16 in the runs above)
+# SOLVER=dg: FE_DGQ level on top; bk3 is then poisson_cube_bk3_dg, without the
+# runs one<N>, and bk3g<G>o, k<K>g<G>o are bk3g<G>, k<K>g<G> with overlap of
+# exchange and computation (hybrid: on the GPU levels).
 # Doubling mesh, 5 + 5 smoothing, float V-cycle. At the end a table of cg_time,
 # best of REPS repetitions. Several nodes, with the same sizes per GPU:
 #   sbatch --partition=standard-g --nodes=2 scripts/hybrid_lumi.sbatch
 #
 #   SRC=$SLURM_SUBMIT_DIR  COMMIT=HEAD    clone and commit
 #   TEST_DIR=$DX_BUILD/hybrid-lumi-<job>    sources, builds, logs; has to be new
+#   SOLVER=q    q: FE_Q; dg: FE_DGQ, sizes are those of the FE_Q level below
+#   OVERLAP_DOFS=1000000    dg: levels with this many DoFs per rank overlap
 #   DEGREE=4  N_SMOOTH=5
 #   MIN_PER_GPU=30000  MAX_PER_GPU=18000000    DoFs
 #   REPS=2
@@ -36,7 +41,7 @@
 #     DoFs per rank, for K > 1. K = 1 runs with 0 only.
 #     Job 24590438: K_LIST="1 7" SWITCH_DOFS="0,500,2000,8000,8000"
 #     CPU_ONLY_DOFS="0,0,0,0,50000" REPS=1 SINGLE_RANK_CELLS=" " TOP_PER_GPU=0
-#   TOP_PER_GPU=136000000    sizes above MAX_PER_GPU up to this, once, with bk3,
+#   TOP_PER_GPU=136000000 (dg: 68000000)    sizes above MAX_PER_GPU up to this, once, with bk3,
 #     one<N> for the last N and the hybrid with TOP_SWITCH=8000; they may run
 #     out of memory, which is not a failure of the job. 0: none
 #   SELECT_GPU=kokkos    every rank sees all GPUs, Kokkos takes the one of the
@@ -50,6 +55,8 @@ source "${ENV:-/project/project_465002929/ivan/lumi-build/env-lumi.sh}"
 SRC=${SRC:-$SLURM_SUBMIT_DIR}
 COMMIT=${COMMIT:-HEAD}
 TEST_DIR=${TEST_DIR:-$DX_BUILD/hybrid-lumi-$SLURM_JOB_ID}
+SOLVER=${SOLVER:-q}
+OVERLAP_DOFS=${OVERLAP_DOFS:-1000000}
 DEGREE=${DEGREE:-4}
 N_SMOOTH=${N_SMOOTH:-5}
 MIN_PER_GPU=${MIN_PER_GPU:-30000}
@@ -60,7 +67,15 @@ GRANULARITY=${GRANULARITY:-16384}
 K_LIST=${K_LIST:-7}
 SWITCH_DOFS=${SWITCH_DOFS:-"0,8000,16000,32000"}
 CPU_ONLY_DOFS=${CPU_ONLY_DOFS:-0}
-TOP_PER_GPU=${TOP_PER_GPU:-136000000}
+if [ "$SOLVER" = dg ]; then
+  SINGLE_RANK_CELLS=" "
+  TOP_PER_GPU=${TOP_PER_GPU:-68000000}
+  HYBRID_OPTIONS="--dg"
+else
+  [ "$SOLVER" = q ] || { echo "SOLVER=$SOLVER: q or dg"; exit 1; }
+  TOP_PER_GPU=${TOP_PER_GPU:-136000000}
+  HYBRID_OPTIONS=""
+fi
 TOP_SWITCH=${TOP_SWITCH:-8000}
 export SELECT_GPU=${SELECT_GPU:-kokkos}
 RUN_TIMEOUT=${RUN_TIMEOUT:-2400}
@@ -139,10 +154,15 @@ build() {
      -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="$DX_GTL" "$@" &&
      cmake --build "$TEST_DIR/build-$name") > "$TEST_DIR/build-$name.log" 2>&1
 }
-build bk3 poisson_cube_multigrid -DMG_VARIANTS=poisson_cube_bk3 &
+if [ "$SOLVER" = dg ]; then
+  build bk3 poisson_cube_bk3_dg &
+  BK3=$TEST_DIR/build-bk3/program
+else
+  build bk3 poisson_cube_multigrid -DMG_VARIANTS=poisson_cube_bk3 &
+  BK3=$TEST_DIR/build-bk3/poisson_cube_bk3
+fi
 build hybrid poisson_cube_hybrid_gpu_cpu &
 wait
-BK3=$TEST_DIR/build-bk3/poisson_cube_bk3
 HYBRID=$TEST_DIR/build-hybrid/program
 for name in bk3 hybrid; do
   grep -nE "error:|undefined" "$TEST_DIR/build-$name.log" | head -n 30
@@ -175,37 +195,56 @@ run() {
 }
 
 smoothing="$N_SMOOTH $N_SMOOTH d"
+# GPU-only run: log name, "min max", granularity, overlap 0/1 (dg), options (q)
+reference() {
+  local name=$1 range=$2 g=$3 overlap=$4; shift 4
+  if [ "$SOLVER" = dg ]; then
+    run $name 1 "$BK3" $DEGREE $range $smoothing $g $overlap $OVERLAP_DOFS
+  else
+    run $name 1 "$BK3" $DEGREE $range $smoothing 0 --coarse-granularity $g "$@"
+  fi
+}
 for ((rep = 1; rep <= REPS; ++rep)); do
-  run bk3_r$rep 1 "$BK3" $DEGREE $MIN $MAX $smoothing 0
+  reference bk3_r$rep "$MIN $MAX" 16 0
   for n in $SINGLE_RANK_CELLS; do
-    run one${n}_r$rep 1 "$BK3" $DEGREE $MIN $MAX $smoothing 0 --single-rank-cells $n
+    reference one${n}_r$rep "$MIN $MAX" 16 0 --single-rank-cells $n
   done
   for g in $GRANULARITY; do
-    run bk3g${g}_r$rep 1 "$BK3" $DEGREE $MIN $MAX $smoothing 0 --coarse-granularity $g
+    reference bk3g${g}_r$rep "$MIN $MAX" $g 0
+    [ "$SOLVER" != dg ] || reference bk3g${g}o_r$rep "$MIN $MAX" $g 1
   done
   for k in $K_LIST; do
     if [ $k -eq 1 ]; then thresholds="0 0"; else thresholds="$SWITCH_DOFS $CPU_ONLY_DOFS"; fi
-    run k${k}_r$rep $k "$HYBRID" $k $DEGREE $MIN $MAX $smoothing $thresholds
+    run k${k}_r$rep $k "$HYBRID" $k $DEGREE $MIN $MAX $smoothing $thresholds $HYBRID_OPTIONS
     [ $rep -gt 1 ] || sed -n "/^Hybrid MPI layout/,/^$/p" k${k}_r$rep.log
     for g in $GRANULARITY; do
       run k${k}g${g}_r$rep $k "$HYBRID" $k $DEGREE $MIN $MAX $smoothing $thresholds \
-        --gpu-granularity $g
+        --gpu-granularity $g $HYBRID_OPTIONS
+      [ "$SOLVER" != dg ] ||
+        run k${k}g${g}o_r$rep $k "$HYBRID" $k $DEGREE $MIN $MAX $smoothing $thresholds \
+          --gpu-granularity $g $HYBRID_OPTIONS --overlap $OVERLAP_DOFS
     done
   done
 done
 
 if [ $TOP_PER_GPU -gt $MAX_PER_GPU ]; then
   before=$failed
-  top="$DEGREE $((MAX + 1)) $((TOP_PER_GPU * GPUS)) $smoothing"
-  run bk3_top 1 "$BK3" $top 0
+  range="$((MAX + 1)) $((TOP_PER_GPU * GPUS))"
+  top="$DEGREE $range $smoothing"
+  reference bk3_top "$range" 16 0
   n=$(echo $SINGLE_RANK_CELLS | awk '{ print $NF }')
-  [ -z "$n" ] || run one${n}_top 1 "$BK3" $top 0 --single-rank-cells $n
+  [ -z "$n" ] || reference one${n}_top "$range" 16 0 --single-rank-cells $n
   g=$(echo $GRANULARITY | awk '{ print $NF }')
-  [ -z "$g" ] || run bk3g${g}_top 1 "$BK3" $top 0 --coarse-granularity $g
+  [ -z "$g" ] || reference bk3g${g}_top "$range" $g 0
+  [ -z "$g" ] || [ "$SOLVER" != dg ] || reference bk3g${g}o_top "$range" $g 1
   for k in $K_LIST; do
     [ $k -eq 1 ] && continue
-    run k${k}_top $k "$HYBRID" $k $top $TOP_SWITCH 0
-    [ -z "$g" ] || run k${k}g${g}_top $k "$HYBRID" $k $top $TOP_SWITCH 0 --gpu-granularity $g
+    run k${k}_top $k "$HYBRID" $k $top $TOP_SWITCH 0 $HYBRID_OPTIONS
+    [ -z "$g" ] ||
+      run k${k}g${g}_top $k "$HYBRID" $k $top $TOP_SWITCH 0 --gpu-granularity $g $HYBRID_OPTIONS
+    [ -z "$g" ] || [ "$SOLVER" != dg ] ||
+      run k${k}g${g}o_top $k "$HYBRID" $k $top $TOP_SWITCH 0 --gpu-granularity $g \
+        $HYBRID_OPTIONS --overlap $OVERLAP_DOFS
   done
   [ $failed -eq $before ] || echo "largest sizes: $((failed - before)) run(s) stopped early"
   failed=$before
