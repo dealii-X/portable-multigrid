@@ -427,6 +427,11 @@ namespace Portable
           n_q_face,
           2 * dim,
           std::size_t(dim) * n_cells);
+        face_speed_values_at_quads = Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>(
+          Kokkos::view_alloc("face_speed_values_at_quads", Kokkos::WithoutInitializing),
+          n_q_face,
+          2 * dim,
+          std::size_t(dim) * n_cells);
         face_normal_derivatives_at_quads =
           Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>(
             Kokkos::view_alloc("face_normal_derivatives_at_quads", Kokkos::WithoutInitializing),
@@ -489,10 +494,15 @@ namespace Portable
         penalty_parameters_inner_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
           Kokkos::view_alloc("penalty_parameters_inner_face", Kokkos::WithoutInitializing),
           n_inner);
+        normal_inner_face =
+          Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("normal_inner_face", Kokkos::WithoutInitializing),
+            n_inner * dim * n_q_face);
         jacobians_times_normal_boundary_face =
           Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
             Kokkos::view_alloc("jacobians_times_normal_boundary_face", Kokkos::WithoutInitializing),
             n_boundary * dim * n_q_face);
+        
         jxw_boundary_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
           Kokkos::view_alloc("jxw_boundary_face", Kokkos::WithoutInitializing),
           n_boundary * n_q_face);
@@ -500,13 +510,19 @@ namespace Portable
           Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
             Kokkos::view_alloc("penalty_parameters_boundary_face", Kokkos::WithoutInitializing),
             n_boundary);
+        normal_boundary_face =
+          Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("normal_boundary_face", Kokkos::WithoutInitializing),
+            n_boundary * dim * n_q_face);
 
         auto jtn_inner_host = Kokkos::create_mirror_view(jacobians_times_normal_inner_face);
         auto jxw_inner_host = Kokkos::create_mirror_view(jxw_inner_face);
         auto pen_inner_host = Kokkos::create_mirror_view(penalty_parameters_inner_face);
+        auto n_inner_host   = Kokkos::create_mirror_view(normal_inner_face);
         auto jtn_bdry_host  = Kokkos::create_mirror_view(jacobians_times_normal_boundary_face);
         auto jxw_bdry_host  = Kokkos::create_mirror_view(jxw_boundary_face);
         auto pen_bdry_host  = Kokkos::create_mirror_view(penalty_parameters_boundary_face);
+        auto n_bdry_host    = Kokkos::create_mirror_view(normal_boundary_face);
 
         const unsigned int degree        = dof_handler.get_fe().degree;
         const double       degree_factor = std::max(degree, 1u) * (degree + 1.);
@@ -544,6 +560,7 @@ namespace Portable
                   {
                     jtn_inner_host((f * dim + d) * n_q_face + q, 0) = m_minus[d];
                     jtn_inner_host((f * dim + d) * n_q_face + q, 1) = m_plus[d];
+                    n_inner_host((f * dim + d) * n_q_face + q) = normal[d];
                   }
                 if (q == 0)
                   pen_inner_host(f) = (m_minus.norm() + m_plus.norm()) * degree_factor;
@@ -557,12 +574,16 @@ namespace Portable
 
             for (unsigned int q = 0; q < n_q_face; ++q)
               {
+                const Tensor<1, dim> normal = fe_face_values.normal_vector(q);
                 const Tensor<1, dim> m =
-                  inverse_jacobian_times_normal(fe_face_values, fe_face_values.normal_vector(q), q);
+                  inverse_jacobian_times_normal(fe_face_values, normal, q);
 
                 jxw_bdry_host(f * n_q_face + q) = fe_face_values.JxW(q);
                 for (unsigned int d = 0; d < dim; ++d)
+                {
                   jtn_bdry_host((f * dim + d) * n_q_face + q) = m[d];
+                  n_bdry_host((f * dim + d) * n_q_face + q) = normal[d];
+                }
                 if (q == 0)
                   pen_bdry_host(f) = 2. * m.norm() * degree_factor;
               }
@@ -571,9 +592,11 @@ namespace Portable
         Kokkos::deep_copy(jacobians_times_normal_inner_face, jtn_inner_host);
         Kokkos::deep_copy(jxw_inner_face, jxw_inner_host);
         Kokkos::deep_copy(penalty_parameters_inner_face, pen_inner_host);
+        Kokkos::deep_copy(normal_inner_face, n_inner_host);
         Kokkos::deep_copy(jacobians_times_normal_boundary_face, jtn_bdry_host);
         Kokkos::deep_copy(jxw_boundary_face, jxw_bdry_host);
         Kokkos::deep_copy(penalty_parameters_boundary_face, pen_bdry_host);
+        Kokkos::deep_copy(normal_boundary_face, n_bdry_host);
 
         cell_piola =
           DeviceVector<Number>(Kokkos::view_alloc("cell_piola", Kokkos::WithoutInitializing),
@@ -616,6 +639,11 @@ namespace Portable
           DeviceVector<Number>(Kokkos::view_alloc("geometric_tensor_stiffness",
                                                   Kokkos::WithoutInitializing),
                                n_cells * symmetric_tensor_dim * n_q_points);
+        
+        cell_inverse_jacobian_determinant =
+          DeviceVector<Number>(Kokkos::view_alloc("inverse_determinants", 
+                                                  Kokkos::WithoutInitializing),
+                               n_cells * n_q_points);
 
         cell_inverse_jacobians_transpose =
           DeviceVector<Number>(Kokkos::view_alloc("inverse_jacobian_transpose",
@@ -630,6 +658,9 @@ namespace Portable
 
         auto geometric_tensor_stiffness_host =
           Kokkos::create_mirror_view(geometric_tensor_stiffness);
+
+        auto inverse_jacobian_determinant_host =
+          Kokkos::create_mirror_view(cell_inverse_jacobian_determinant);
 
         auto inverse_jacobian_transpose_host =
           Kokkos::create_mirror_view(cell_inverse_jacobians_transpose);
@@ -712,6 +743,7 @@ namespace Portable
                               }
                           }
                       }
+                      inverse_jacobian_determinant_host(cell_counter * n_q_points + q) = 1. / determinant;
 
 
                     // for (unsigned int c = 0; c < symmetric_tensor_dim; ++c)
@@ -732,6 +764,8 @@ namespace Portable
         Kokkos::fence();
         Kokkos::deep_copy(geometric_tensor_stiffness, geometric_tensor_stiffness_host);
         Kokkos::fence();
+        Kokkos::deep_copy(cell_inverse_jacobian_determinant, inverse_jacobian_determinant_host);
+        Kokkos::fence();
 
         Kokkos::deep_copy(cell_inverse_jacobians_transpose, inverse_jacobian_transpose_host);
         Kokkos::fence();
@@ -750,10 +784,11 @@ namespace Portable
       void
       cell_operator_abstracted(VectorType       &dst,
                                const VectorType &src,
+                               const VectorType &src_speed,
                                const Number      factor_mass    = Number(1),
                                const Number      factor_laplace = Number(1)) const
       {
-        apply_abstracted(dst, src, factor_mass, factor_laplace, false);
+        apply_abstracted(dst, src, src_speed, factor_mass, factor_laplace, false);
       }
 
       // dst = operator with the SIPG face terms of the Laplacian applied to
@@ -761,19 +796,22 @@ namespace Portable
       void
       vmult_abstracted(VectorType       &dst,
                        const VectorType &src,
+                       const VectorType &src_speed,
                        const Number      factor_mass    = Number(1),
                        const Number      factor_laplace = Number(1)) const
       {
-        apply_abstracted(dst, src, factor_mass, factor_laplace, true);
+        apply_abstracted(dst, src, src_speed, factor_mass, factor_laplace, true);
       }
 
     protected:
       void
       apply_abstracted(VectorType       &dst,
                        const VectorType &src,
+                       const VectorType &src_speed,
                        const Number      factor_mass,
                        const Number      factor_laplace,
-                       const bool        with_faces) const
+                       const bool        with_faces,
+                       const Number      factor_LF=Number(1)) const
       {
         AssertThrow(quadrature->size() == shape_info[0].fe_degree + 1, ExcNotImplemented());
 
@@ -783,9 +821,10 @@ namespace Portable
 
         dst = Number(0);
         src.update_ghost_values();
+        src_speed.update_ghost_values();
         const DeviceVector<Number> src_device(src.get_values(), src.locally_owned_size());
         const DeviceVector<Number> dst_device(dst.get_values(), dst.locally_owned_size());
-
+        const DeviceVector<Number> src_speed_device(src_speed.get_values(), src_speed.locally_owned_size());
         const auto run = [&](const auto n_t_constant)
         {
           constexpr int n_t = decltype(n_t_constant)::value;
@@ -796,11 +835,14 @@ namespace Portable
                                                          shape_info[0].shape_gradients_collocation,
                                                          geometric_tensor_mass,
                                                          geometric_tensor_stiffness,
+                                                         cell_inverse_jacobian_determinant,
                                                          src_device,
+                                                         src_speed_device,
                                                          dst_device,
                                                          dof_indices_per_cell,
                                                          interpolate_quad_to_boundary,
                                                          face_values_at_quads,
+                                                         face_speed_values_at_quads,
                                                          face_normal_derivatives_at_quads,
                                                          with_faces,
                                                          n_cells,
@@ -817,13 +859,16 @@ namespace Portable
                                                         cell_piola,
                                                         jacobians_times_normal_inner_face,
                                                         jxw_inner_face,
+                                                        normal_inner_face,
                                                         penalty_parameters_inner_face,
                                                         face_values_at_quads,
+                                                        face_speed_values_at_quads,
                                                         face_normal_derivatives_at_quads,
                                                         face_info[0],
                                                         face_info_cpu[0].size(),
                                                         n_cells,
                                                         factor_laplace,
+                                                        factor_LF,
                                                         launch,
                                                         launch,
                                                         launch);
@@ -832,13 +877,16 @@ namespace Portable
                                                         cell_piola,
                                                         jacobians_times_normal_boundary_face,
                                                         jxw_boundary_face,
+                                                        normal_boundary_face,
                                                         penalty_parameters_boundary_face,
                                                         face_values_at_quads,
+                                                        face_speed_values_at_quads,
                                                         face_normal_derivatives_at_quads,
                                                         face_info[1],
                                                         face_info_cpu[1].size(),
                                                         n_cells,
                                                         factor_laplace,
+                                                        factor_LF,
                                                         launch,
                                                         launch,
                                                         launch);
@@ -876,6 +924,7 @@ namespace Portable
 
         dst.compress(VectorOperation::add);
         src.zero_out_ghost_values();
+        src_speed.zero_out_ghost_values();
       }
 
       enum class CellOperation
@@ -907,9 +956,11 @@ namespace Portable
 
       DeviceVector<Number> geometric_tensor_mass;
       DeviceVector<Number> geometric_tensor_stiffness;
+      
 
       DeviceVector<Number> cell_inverse_jacobians_transpose;
       DeviceVector<Number> cell_inverse_jacobians;
+      DeviceVector<Number> cell_inverse_jacobian_determinant;   // 1 / det J per cell (affine)
 
       // std::array<std::vector<std::array<Number, 2>>, 2> interpolate_quad_to_boundary;
 
@@ -920,6 +971,7 @@ namespace Portable
       // value and reference normal derivative of component c of cell
       // `cell` at face point m of local face f: (m, f, c * n_cells + cell)
       Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_values_at_quads;
+      Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_speed_values_at_quads;
       Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_normal_derivatives_at_quads;
 
       // [0] inner faces {cell-, cell+, face-, face+, 0},
@@ -933,9 +985,13 @@ namespace Portable
       Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> jxw_inner_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters_inner_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
+        normal_inner_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
         jacobians_times_normal_boundary_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space> jxw_boundary_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space> penalty_parameters_boundary_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
+        normal_boundary_face;
 
       // Piola matrix J / det J per cell, row-major
       DeviceVector<Number> cell_piola;

@@ -83,6 +83,94 @@ namespace BK3
     }
 
 
+    // Interpolation between the cell quadrature points and the quadrature
+    // points of all 2*dim faces, values:
+    //   transpose = false: cell values -> face values
+    //   transpose = true:  face values and normal derivatives -> cell values,
+    //                      summed over the directions (the adjoint)
+    // quad_to_boundary: 4 x nq, rows value at x=0, value at x=1, derivative at
+    // x=0, derivative at x=1. Face point m enumerates the tangential
+    // directions lexicographically. A thread per face point and the line of
+    // cell points through it along the direction. size_t cell: Kokkos
+    // computes the LayoutLeft offset in the type of the indices.
+    template <int dim, int nq, bool transpose, typename Number>
+    DEAL_II_HOST_DEVICE inline void
+    interpolate_values_to_faces(
+      const Custom::Parallel::TeamHandle                                 &team_member,
+      const Number                                                       *quad_to_boundary,
+      Number                                                             *values,
+      const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> &face_values,
+      const std::size_t                                                   first_cell,
+      const int                                                           n_cells_in_batch,
+      const int                                                           thread_id,
+      const int                                                           block_size)
+    {
+      constexpr int nq_total      = Utilities::pow(nq, dim);
+      constexpr int nq_total_face = Utilities::pow(nq, dim - 1);
+
+      if constexpr (!transpose)
+        {
+          // reads only: all directions in one pass
+          for (int tid = thread_id; tid < n_cells_in_batch * nq_total_face; tid += block_size)
+            {
+              const int e    = tid / nq_total_face;
+              const int m    = tid % nq_total_face;
+              const std::size_t cell = first_cell + e;
+
+              int stride = 1;
+              for (int d = 0; d < dim; ++d)
+                {
+                  const int offset = e * nq_total + (m / stride) * stride * nq + m % stride;
+
+                  Number face_data[2];
+                  Custom::Parallel::apply_matrix_vector_product<2, nq, false, false>(
+                    quad_to_boundary, values + offset, face_data, stride, 1);
+
+                  face_values(m, 2 * d, cell)                 = face_data[0];
+                  face_values(m, 2 * d + 1, cell)             = face_data[1];
+
+                  stride *= nq;
+                }
+            }
+
+          team_member.team_barrier();
+        }
+      else
+        {
+          // the directions add into the same cell points: one pass per
+          // direction, the first overwrites
+          int stride = 1;
+          for (int d = 0; d < dim; ++d)
+            {
+              for (int tid = thread_id; tid < n_cells_in_batch * nq_total_face; tid += block_size)
+                {
+                  const int e    = tid / nq_total_face;
+                  const int m    = tid % nq_total_face;
+                  const std::size_t cell = first_cell + e;
+
+                  const int offset = e * nq_total + (m / stride) * stride * nq + m % stride;
+
+                  const Number face_data[2] = {face_values(m, 2 * d, cell),
+                                               face_values(m, 2 * d + 1, cell)};
+
+                  if (d == 0)
+                    {
+                      Custom::Parallel::apply_matrix_vector_product<2, nq, true, false>(
+                        quad_to_boundary, face_data, values + offset, 1, stride);
+                    }
+                  else
+                    {
+                      Custom::Parallel::apply_matrix_vector_product<2, nq, true, true>(
+                        quad_to_boundary, face_data, values + offset, 1, stride);
+                    }
+                }
+
+              team_member.team_barrier();
+              stride *= nq;
+            }
+        }
+    }
+
 
     // Interpolation between the cell quadrature points and the quadrature
     // points of all 2*dim faces, values and reference normal derivatives:
