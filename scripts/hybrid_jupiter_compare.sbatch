@@ -78,17 +78,19 @@ MIN=$((MIN_PER_GPU * GPUS))
 MAX=$((MAX_PER_GPU * GPUS))
 
 # srun options for $1 ranks per GPU: block placement puts ranks j*k .. j*k+k-1
-# of a node on the cores of Grace j, each with the GPU next to it
+# of a node on the cores of Grace j
 step() {
   echo "--mpi=pspmix --nodes=$NODES --ntasks=$((GPUS * $1)) --ntasks-per-node=$((4 * $1))" \
     "--cpus-per-task=$((72 / $1)) --distribution=block:block --cpu-bind=cores" \
-    "--gpu-bind=closest --mem-bind=local"
+    "--gpu-bind=none --mem-bind=local"
 }
 
-# runs "$2 ..." with $1 ranks per GPU
+# runs "$2 ..." with $1 ranks per GPU, each on GPU j of its Grace j.
+# --gpu-bind=closest gave the GPUs in turn to the ranks (job 3237458).
 launch() {
   local k=$1; shift
   RANKS_PER_GPU=$k srun $(step $k) bash -c '
+    export CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=$((SLURM_LOCALID / RANKS_PER_GPU))
     if [ -n "$CPU_RANK_UCX_TLS" ] && [ $((SLURM_LOCALID % RANKS_PER_GPU)) -ne 0 ]; then
       export UCX_TLS=$CPU_RANK_UCX_TLS
     fi
@@ -105,18 +107,40 @@ nvidia-smi --query-gpu=index,name,memory.total,compute_mode --format=csv,noheade
 # the pinning, before the builds
 for k in $K_LIST; do
   [ $((72 % k)) -eq 0 ] || { echo "K=$k does not divide 72"; exit 1; }
-  echo "cores and GPU of the ranks of node 0, $k per GPU:"
-  launch $k bash -c '[ "$SLURM_NODEID" != 0 ] ||
-    echo "  rank $SLURM_LOCALID, GPU $CUDA_VISIBLE_DEVICES, UCX_TLS=${UCX_TLS:--}: $(taskset -cp $$)"' |
-    sort -V || exit 1
-  [ "${PIPESTATUS[0]}" -eq 0 ] || { echo "srun with K=$k failed"; exit 1; }
+  echo "node 0, $k ranks per GPU: first and last rank of every GPU, with the NUMA"
+  echo "nodes of the GPU and of the cores; every rank whose GPU is on another one:"
+  placement=$(launch $k bash -c '
+    cores=$(taskset -cp $$ | sed "s/.*: //")
+    bus=$(nvidia-smi --query-gpu=pci.bus_id --format=csv,noheader -i $CUDA_VISIBLE_DEVICES | tr A-Z a-z)
+    gpu_numa=$(cat /sys/bus/pci/devices/${bus:4}/numa_node 2> /dev/null)
+    core_numa=$(basename /sys/devices/system/cpu/cpu${cores%%[-,]*}/node* 2> /dev/null)
+    line="rank $SLURM_LOCALID, GPU $CUDA_VISIBLE_DEVICES (NUMA ${gpu_numa:-?}), cores $cores ($core_numa), UCX_TLS=${UCX_TLS:--}"
+    if [ -n "$gpu_numa" ] && [ "$gpu_numa" != -1 ] && [ "node$gpu_numa" != "$core_numa" ]; then
+      echo "  WRONG GPU: node $SLURM_NODEID $line"
+    elif [ "$SLURM_NODEID" = 0 ] && [ $(((SLURM_LOCALID + 1) % RANKS_PER_GPU)) -le 1 ]; then
+      echo "  $line"
+    fi'; echo "srun exit $?")
+  echo "$placement" | grep -v "^srun exit" | sort -V
+  wrong=$(echo "$placement" | grep -c "WRONG GPU")
+  echo "$placement" | grep -q "^srun exit 0$" || { echo "srun with K=$k failed"; exit 1; }
+  [ $wrong -eq 0 ] || { echo "$wrong ranks with a GPU on another NUMA node"; exit 1; }
 done
 
 [ ! -e "$TEST_DIR" ] || { echo "TEST_DIR=$TEST_DIR exists, choose a new one"; exit 1; }
 mkdir -p "$TEST_DIR/src" "$TEST_DIR/run" || exit 1
-git -C "$SRC" log -1 --format="commit %H %s" "$COMMIT" -- || exit 1
-git -C "$SRC" archive "$COMMIT" | tar -x -C "$TEST_DIR/src"
-[ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+# the compute nodes have no git without a module
+command -v git > /dev/null || module load git 2> /dev/null
+if command -v git > /dev/null; then
+  git -C "$SRC" log -1 --format="commit %H %s" "$COMMIT" -- || exit 1
+  git -C "$SRC" archive "$COMMIT" | tar -x -C "$TEST_DIR/src"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+else
+  [ "$COMMIT" = HEAD ] || { echo "no git: only COMMIT=HEAD"; exit 1; }
+  head=$(sed "s/^ref: //" "$SRC/.git/HEAD")
+  echo "no git: files of $SRC as they are, HEAD $head $(cat "$SRC/.git/$head" 2> /dev/null)"
+  tar -C "$SRC" --exclude=.git --exclude="*.out" -c . | tar -x -C "$TEST_DIR/src"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
+fi
 echo "sources, builds and logs: $TEST_DIR"
 
 # name, directory below performance_tests, options
