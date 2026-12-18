@@ -224,11 +224,7 @@ namespace multigrid
   TransferComparison<dim, fe_degree>::comparison_timing()
   {
     const auto initialize_vector = [&](VectorType &vec, const DoFHandler<dim> &dof_handler)
-    {
-      vec.reinit(dof_handler.locally_owned_dofs(),
-                 DoFTools::extract_locally_relevant_dofs(dof_handler),
-                 mpi_communicator);
-    };
+    { vec.reinit(Portable::make_tight_partitioner(dof_handler)); };
 
     const auto fill_random = [&](VectorType &vec, const unsigned int seed)
     {

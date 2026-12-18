@@ -230,11 +230,7 @@ namespace Portable
     const auto *parallel_triangulation =
       dynamic_cast<const parallel::TriangulationBase<dim> *>(&triangulation);
 
-    if (parallel_triangulation != nullptr)
-      partitioner = std::make_shared<Utilities::MPI::Partitioner>(
-        dof_handler->locally_owned_dofs(),
-        DoFTools::extract_locally_relevant_dofs(*dof_handler),
-        parallel_triangulation->get_mpi_communicator());
+    partitioner = make_tight_partitioner(*dof_handler);
 
     const std::size_t n_local = partitioner ? partitioner->locally_owned_size() +
                                                 partitioner->n_ghost_indices() :

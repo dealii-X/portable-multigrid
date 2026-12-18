@@ -58,10 +58,32 @@ namespace Portable
 
 
 
-  // Stand-alone implementation built from a bare DoFHandler: partitioner from
-  // the locally owned and locally relevant DoFs (the same layout
-  // deal.II's portable matrix-free class builds), one color with all locally owned active
-  // cells in iteration order, no overlap.
+  // Partitioner whose ghosts are the DoFs of the locally owned cells only
+  // (locally active), not all DoFs of the ghost cells (locally relevant): all
+  // that a loop over the owned cells touches without hanging-node or periodic
+  // constraints. Vectors are not compatible with those of deal.II's portable
+  // matrix-free class, which has the locally relevant DoFs. Null for a
+  // non-parallel triangulation.
+  template <int dim>
+  std::shared_ptr<const Utilities::MPI::Partitioner>
+  make_tight_partitioner(const DoFHandler<dim> &dof_handler)
+  {
+    const auto *parallel_triangulation =
+      dynamic_cast<const parallel::TriangulationBase<dim> *>(&dof_handler.get_triangulation());
+    if (parallel_triangulation == nullptr)
+      return nullptr;
+
+    return std::make_shared<Utilities::MPI::Partitioner>(
+      dof_handler.locally_owned_dofs(),
+      DoFTools::extract_locally_active_dofs(dof_handler),
+      parallel_triangulation->get_mpi_communicator());
+  }
+
+
+
+  // Stand-alone implementation built from a bare DoFHandler: tight partitioner
+  // (the layout of LaplaceOperatorBK3), one color with all locally owned
+  // active cells in iteration order, no overlap.
   template <int dim>
   class DoFHandlerOperatorInfo : public OperatorInfoBase<dim>
   {
@@ -123,15 +145,8 @@ namespace Portable
   template <int dim>
   DoFHandlerOperatorInfo<dim>::DoFHandlerOperatorInfo(const DoFHandler<dim> &dof_handler)
     : dof_handler(&dof_handler)
+    , partitioner(make_tight_partitioner(dof_handler))
   {
-    if (const auto *parallel_triangulation =
-          dynamic_cast<const parallel::TriangulationBase<dim> *>(
-            &dof_handler.get_triangulation()))
-      partitioner = std::make_shared<Utilities::MPI::Partitioner>(
-        dof_handler.locally_owned_dofs(),
-        DoFTools::extract_locally_relevant_dofs(dof_handler),
-        parallel_triangulation->get_mpi_communicator());
-
     colored_graph.resize(1);
     for (const auto &cell : dof_handler.active_cell_iterators())
       if (cell->is_locally_owned())
