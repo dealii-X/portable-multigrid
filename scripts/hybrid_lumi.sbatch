@@ -66,6 +66,8 @@ export MPICH_GPU_IPC_CACHE_MAX_SIZE=${IPC_CACHE:-1000}
 # several nodes: each rank uses the network card at its GPU; the choice is in the logs
 export MPICH_OFI_NIC_POLICY=${NIC_POLICY:-GPU}
 export MPICH_OFI_NIC_VERBOSE=1
+# else many early messages use up the card's match entries: abort on 4 nodes
+export FI_CXI_RX_MATCH_MODE=${RX_MATCH_MODE:-hybrid}
 export OMP_NUM_THREADS=1
 
 NODES=${SLURM_JOB_NUM_NODES:-1}
@@ -104,7 +106,7 @@ launch() {
 }
 
 echo "$(hostname)   $(date)"
-env | grep -E "^MPICH_(GPU|OFI)"
+env | grep -E "^(MPICH_(GPU|OFI)|FI_CXI)"
 # without it deal.II sends device data through host buffers
 grep "DEAL_II_MPI_WITH_DEVICE_SUPPORT" "$DX_DEALII/include/deal.II/base/config.h"
 
