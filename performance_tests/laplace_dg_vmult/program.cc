@@ -6,7 +6,9 @@
 // The mesh is a box of 2^k cubes (k = 3 refinements + 0, 1 or 2 directions
 // split once more), deformed; homogeneous Dirichlet conditions (weak) on the
 // boundary. Times are the maximum over the ranks, after warm-up;
-// |A_abstracted src - A src| / |A src| checks that the two agree.
+// |A_abstracted src - A src| / |A src| checks that the two agree, |A src|
+// compares program versions. With more than one rank also the ghost exchange
+// and the computation of vmult() alone.
 //
 // The old cell kernel computes the offset into the geometry tensor in 32-bit
 // int: past n_cells * dim(dim+1)/2 * (degree+1)^3 > INT_MAX it reads wrong
@@ -166,6 +168,11 @@ run(const double target_n_dofs, const int n_repetitions)
   else
     variants.push_back({"vmult", [&]() { op.vmult(dst, src); }});
   variants.push_back({"vmult_abstracted", [&]() { op.vmult_abstracted(dst, src); }});
+  if (!old_kernel_overflows && Utilities::MPI::n_mpi_processes(comm) > 1)
+    {
+      variants.push_back({"exchange only", [&]() { op.vmult_dummy(dst, src, true, false); }});
+      variants.push_back({"compute only", [&]() { op.vmult_dummy(dst, src, false, true); }});
+    }
 
   double reference_norm = 0.;
   for (const auto &[name, vmult] : variants)
@@ -198,8 +205,10 @@ run(const double target_n_dofs, const int n_repetitions)
         {
           dst_ref        = dst;
           reference_norm = dst_ref.l2_norm();
+          pcout << ", |A src| " << std::scientific << std::setprecision(12) << reference_norm
+                << std::defaultfloat;
         }
-      else if (reference_norm > 0.)
+      else if (name == "vmult_abstracted" && reference_norm > 0.)
         {
           dst -= dst_ref;
           pcout << ", rel. difference " << std::scientific << std::setprecision(2)
