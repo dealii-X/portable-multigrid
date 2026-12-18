@@ -21,6 +21,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <vector>
 
 #include "base/portable_laplace_operator_base.h"
@@ -205,7 +206,10 @@ namespace Portable
     using VectorType = LinearAlgebra::distributed::Vector<number, MemorySpace::Default>;
 
     // cells_per_batch: the batch of vmult_batched(), vmult_fused() and the
-    // benchmark and BK3 kernels; 0 = batched::default_batch_size() for all
+    // benchmark and BK3 kernels; 0 = batched::default_batch_size() for all.
+    // constraints: Dirichlet (no entries), hanging nodes, or on a mesh without
+    // them periodicity u_s = u_m: P^T A P, dst[s] = src[s]. With periodicity
+    // on several ranks overlap_communication_computation is ignored.
     ElasticityOperator(const DoFHandler<dim>           &dof_handler,
                        const AffineConstraints<number> &constraints,
                        const Material                  &material,
@@ -265,6 +269,11 @@ namespace Portable
     template <typename MatrixAccess>
     void
     add_linearized_matrix(const MatrixAccess &matrix) const;
+
+    // for an AffineGradientMaterial: H of all later calls. The linearization
+    // data stored with the old H stay until evaluate_residual_and_linearize().
+    void
+    set_macroscopic_gradient(const Tensor<2, dim> &H);
 
     // the integrals over the domain of P = material.stress(grad u)
     // (row-major, dim * dim numbers), of 1 and of det(F), summed over the
@@ -366,6 +375,9 @@ namespace Portable
 
     bool
     use_overlap_communication_computation() const override;
+
+    types::global_dof_index
+    get_periodic_master(const types::global_dof_index dof) const override;
 
     // cells per batch on color 0
     unsigned int
@@ -473,6 +485,13 @@ namespace Portable
     // on any rank; vmult_benchmark() and the BK3 kernels do not support them
     bool has_hanging_nodes = false;
 
+    // each slave s in the local_to_global maps of mf becomes its master, for
+    // all kernels; s stays one of constrained_dofs
+    void
+    replace_periodic_slaves(const MatrixFree<dim, number> &mf) const;
+
+    std::unordered_map<types::global_dof_index, types::global_dof_index> periodic_masters;
+
     // compute_linearized_diagonal() with MatrixFreeTools::compute_diagonal(),
     // for matrix_free != nullptr; level 0: from the data of its base material,
     // stored for this call
@@ -546,13 +565,25 @@ namespace Portable
 
     typename MatrixFree<dim, number>::AdditionalData additional_data;
     additional_data.mapping_update_flags              = update_gradients | update_JxW_values;
-    additional_data.overlap_communication_computation = overlap_communication_computation;
+
+    // MatrixFree finds the cells next to other ranks by their vertices, not
+    // those coupled through the periodicity only: no overlap then
+    periodic_masters    = make_periodic_masters(dof_handler, constraints);
+    const MPI_Comm comm = dof_handler.get_mpi_communicator();
+    additional_data.overlap_communication_computation =
+      overlap_communication_computation &&
+      !(Utilities::MPI::n_mpi_processes(comm) > 1 &&
+        Utilities::MPI::logical_or(!periodic_masters.empty(), comm));
 
     const auto mf = std::make_shared<MatrixFree<dim, number>>();
     mf->reinit(
       mapping, dof_handler, constraints, QGauss<1>(n_q_points_1d), additional_data);
     colored_graph = make_colored_graph<dim>(mf->get_colored_graph());
-    cell_data     = Copy::Portable::internal::batched::make_cell_loop_data(*mf);
+
+    // before make_cell_loop_data() copies the DoF indices
+    if (!periodic_masters.empty())
+      replace_periodic_slaves(*mf);
+    cell_data = Copy::Portable::internal::batched::make_cell_loop_data(*mf);
 
     bool use_dealii_diagonal = false;
     for (const auto &data : cell_data.colors)
@@ -571,8 +602,7 @@ namespace Portable
             has_hanging_nodes = true;
       }
     {
-      const MPI_Comm comm = dof_handler.get_mpi_communicator();
-      has_hanging_nodes   = Utilities::MPI::logical_or(has_hanging_nodes, comm);
+      has_hanging_nodes = Utilities::MPI::logical_or(has_hanging_nodes, comm);
       use_dealii_diagonal =
         Utilities::MPI::logical_or(use_dealii_diagonal || has_hanging_nodes, comm);
     }
@@ -617,6 +647,34 @@ namespace Portable
             // its own batch size; reads no geometry beyond data.n_cells
             portable_kernels.emplace_back(data.n_cells, basis, dbasis, benchmark_stress());
           }
+      }
+  }
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::replace_periodic_slaves(
+    const MatrixFree<dim, number> &mf) const
+  {
+    const auto &partitioner = mf.get_vector_partitioner();
+
+    for (unsigned int color = 0; color < colored_graph.size(); ++color)
+      {
+        // a shallow copy: writing it changes the map of mf
+        const auto local_to_global = mf.get_data(color).local_to_global;
+        const auto host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), local_to_global);
+        for (std::size_t i = 0; i < host.extent(0); ++i)
+          for (std::size_t cell = 0; cell < host.extent(1); ++cell)
+            {
+              const types::global_dof_index index = host(i, cell);
+              if (Copy::Portable::internal::is_constrained_dof_index(index))
+                continue;
+              const types::global_dof_index global =
+                partitioner ? partitioner->local_to_global(index) : index;
+              const types::global_dof_index master = get_periodic_master(global);
+              if (master != global)
+                host(i, cell) = partitioner ? partitioner->global_to_local(master) : master;
+            }
+        Kokkos::deep_copy(local_to_global, host);
       }
   }
 
@@ -726,6 +784,26 @@ namespace Portable
                                                  unused_dst,
                                                  requested_batch_size);
     Kokkos::fence();
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  void
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::set_macroscopic_gradient(
+    const Tensor<2, dim> &H)
+  {
+    static_assert(HasMacroscopicGradient<Material>::value, "needs an AffineGradientMaterial");
+    material.H = H;
+    if constexpr (has_benchmark_kernel)
+      {
+        for (auto &kernel : benchmark_kernels)
+          kernel.set_stress(benchmark_stress());
+        for (auto &kernel : bk3_kernels)
+          kernel.set_stress(benchmark_stress());
+        for (auto &kernel : portable_kernels)
+          kernel.set_stress(benchmark_stress());
+      }
   }
 
 
@@ -1575,6 +1653,17 @@ namespace Portable
     use_overlap_communication_computation() const
   {
     return cell_data.overlap_communication_computation;
+  }
+
+
+
+  template <int dim, int fe_degree, typename number, typename Material, int n_q_points_1d>
+  types::global_dof_index
+  ElasticityOperator<dim, fe_degree, number, Material, n_q_points_1d>::get_periodic_master(
+    const types::global_dof_index dof) const
+  {
+    const auto it = periodic_masters.find(dof);
+    return it == periodic_masters.end() ? dof : it->second;
   }
 
 

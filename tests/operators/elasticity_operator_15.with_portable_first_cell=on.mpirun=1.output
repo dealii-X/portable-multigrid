@@ -1,0 +1,121 @@
+
+DEAL:0::SVK, dim = 2, fe_degree = 1
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::compute_linearized_diagonal: OK
+DEAL:0::compute_linearized_diagonal, nothing stored: OK
+DEAL:0::Ogden (Mooney-Rivlin), dim = 2, fe_degree = 1
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::compute_linearized_diagonal: OK
+DEAL:0::compute_linearized_diagonal, nothing stored: OK
+DEAL:0::SVK, dim = 2, fe_degree = 2
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::compute_linearized_diagonal: OK
+DEAL:0::compute_linearized_diagonal, nothing stored: OK
+DEAL:0::Ogden (Mooney-Rivlin), dim = 2, fe_degree = 2
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::compute_linearized_diagonal: OK
+DEAL:0::compute_linearized_diagonal, nothing stored: OK
+DEAL:0::SVK, dim = 3, fe_degree = 1
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_benchmark: OK
+DEAL:0::vmult_bk3: OK
+DEAL:0::vmult_portable: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::compute_linearized_diagonal: OK
+DEAL:0::compute_linearized_diagonal, nothing stored: OK
+DEAL:0::Ogden (Mooney-Rivlin), dim = 3, fe_degree = 1
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_benchmark: OK
+DEAL:0::vmult_bk3: OK
+DEAL:0::vmult_portable: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::compute_linearized_diagonal: OK
+DEAL:0::compute_linearized_diagonal, nothing stored: OK
+DEAL:0::SVK, dim = 3, fe_degree = 2
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_benchmark: OK
+DEAL:0::vmult_bk3: OK
+DEAL:0::vmult_portable: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK
+DEAL:0::Ogden (Mooney-Rivlin), dim = 3, fe_degree = 2
+DEAL:0::evaluate_residual: OK
+DEAL:0::evaluate_residual_fused: OK
+DEAL:0::evaluate_residual_and_linearize: OK
+DEAL:0::evaluate_residual_and_linearize_fused: OK
+DEAL:0::vmult_batched: OK
+DEAL:0::vmult_fused: OK
+DEAL:0::vmult_benchmark: OK
+DEAL:0::vmult_bk3: OK
+DEAL:0::vmult_portable: OK
+DEAL:0::integrate_stress, P: OK
+DEAL:0::integrate_stress, volumes: OK
+DEAL:0::vmult_linearized: OK
+DEAL:0::vmult_linearized_fused: OK
+DEAL:0::vmult_linearized, nothing stored: OK

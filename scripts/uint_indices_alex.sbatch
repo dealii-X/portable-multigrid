@@ -12,12 +12,14 @@
 # control. Then the largest sizes of AFTER, which BEFORE cannot hold.
 #
 #   SRC=$SLURM_SUBMIT_DIR    clone that has both commits
-#   WORK=$HOME/codes/uint-indices-test   sources and builds of both
+#   TEST_DIR=$HOME/codes/uint-indices-test-$SLURM_JOB_ID   sources and builds of
+#     both; must not exist yet, nothing is deleted. Not called WORK: the login
+#     profile on Alex sets that to the work directory.
 
 BEFORE=${BEFORE:-429e049}
 AFTER=${AFTER:-origin/elasticity-uint-indices}
 SRC=${SRC:-$SLURM_SUBMIT_DIR}
-WORK=${WORK:-$HOME/codes/uint-indices-test}
+TEST_DIR=${TEST_DIR:-$HOME/codes/uint-indices-test-${SLURM_JOB_ID:-$$}}
 MATERIALS=${MATERIALS:-"linear svk ogden"}
 DEGREES=${DEGREES:-"2 3"}
 REPEATS=${REPEATS:-2}
@@ -32,17 +34,17 @@ if [ ! -x "$OMPI_CXX" ]; then
 fi
 grep "DEAL_II_WITH_64BIT_INDICES" "$DX_DEALII/include/deal.II/base/config.h"
 
+mkdir "$TEST_DIR" || exit 1
 for name in before after; do
   commit=$BEFORE; [ $name = after ] && commit=$AFTER
-  rm -rf "$WORK/$name"
-  mkdir -p "$WORK/$name"
-  git -C "$SRC" archive $commit | tar -x -C "$WORK/$name" || exit 1
+  mkdir "$TEST_DIR/$name" || exit 1
+  git -C "$SRC" archive $commit | tar -x -C "$TEST_DIR/$name" || exit 1
   echo "$name: $(git -C "$SRC" log -1 --format='%H %s' $commit)"
-  cmake -S "$WORK/$name/performance_tests/elasticity_residual" -B "$WORK/$name/build" \
+  cmake -S "$TEST_DIR/$name/performance_tests/elasticity_residual" -B "$TEST_DIR/$name/build" \
     -DDEAL_II_DIR="$DX_DEALII" -DCMAKE_BUILD_TYPE=Release \
     -DELASTICITY_RESIDUAL_MATERIALS="${MATERIALS// /;}" \
     -DELASTICITY_RESIDUAL_DEGREES="${DEGREES// /;}" || exit 1
-  cmake --build "$WORK/$name/build" --target program -j 16 || exit 1
+  cmake --build "$TEST_DIR/$name/build" --target program -j 16 || exit 1
 done
 
 failed=0
@@ -52,7 +54,7 @@ run() {
   local material=$1 degree=$2 dofs=$3 name; shift 3
   for name in "$@"; do
     echo; echo "=============== $name, $material, degree $degree, target $dofs DoFs"
-    timeout 1200 "$WORK/$name/build/program" $degree $dofs $REPS 0 $material "${EXTRA[@]}"
+    timeout 1200 "$TEST_DIR/$name/build/program" $degree $dofs $REPS 0 $material "${EXTRA[@]}"
     local status=$?
     echo "exit $status"
     [ $status -ne 0 ] && failed=1

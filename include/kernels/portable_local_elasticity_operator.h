@@ -10,6 +10,7 @@
 
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 #include "kernels/portable_symmetric_eigenbasis.h"
 
@@ -930,6 +931,96 @@ namespace Portable
 
 
 
+  // Material at grad u + H with a constant H: u = H X + w with a prescribed
+  // macroscopic gradient H and the operator acting on w (periodic w). Each
+  // function of grad u adds H; the functions of the linearization data pass
+  // through (the data hold grad u + H).
+  template <int dim, typename Number, typename Material>
+  struct AffineGradientMaterial : Material
+  {
+    Tensor<2, dim, Number> H;
+
+    AffineGradientMaterial() = default;
+
+    AffineGradientMaterial(const Material &material, const Tensor<2, dim, Number> &H)
+      : Material(material)
+      , H(H)
+    {}
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    stress(const Tensor<2, dim, Number> &grad_u) const
+    {
+      return Material::stress(grad_u + H);
+    }
+
+    template <typename Data>
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    stress_and_linearization_data(const Tensor<2, dim, Number> &grad_u, Data &data) const
+    {
+      return Material::stress_and_linearization_data(grad_u + H, data);
+    }
+
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    linearized_stress(const Tensor<2, dim, Number> &grad_u,
+                      const Tensor<2, dim, Number> &grad_du) const
+    {
+      return Material::linearized_stress(grad_u + H, grad_du);
+    }
+
+    template <typename Data,
+              typename = std::enable_if_t<!std::is_same_v<Data, Tensor<2, dim, Number>>>>
+    DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+    linearized_stress(const Data &data, const Tensor<2, dim, Number> &grad_du) const
+    {
+      return Material::linearized_stress(data, grad_du);
+    }
+
+    template <typename M = Material>
+    DEAL_II_HOST_DEVICE typename M::FoldedLinearizationData
+    folded_linearization_data(const Tensor<2, dim, Number> &grad_u) const
+    {
+      return M::folded_linearization_data(grad_u + H);
+    }
+
+    template <typename Data,
+              typename M = Material,
+              typename   = std::enable_if_t<!std::is_same_v<Data, Tensor<2, dim, Number>>>>
+    DEAL_II_HOST_DEVICE typename M::FoldedLinearizationData
+    folded_linearization_data(const Data &data) const
+    {
+      return M::folded_linearization_data(data);
+    }
+  };
+
+
+
+  // Material has the macroscopic gradient H of AffineGradientMaterial
+  template <typename Material, typename = void>
+  struct HasMacroscopicGradient : std::false_type
+  {};
+
+  template <typename Material>
+  struct HasMacroscopicGradient<Material, std::void_t<decltype(std::declval<Material &>().H)>>
+    : std::true_type
+  {};
+
+  // the gradient of the whole displacement: grad_u, + H if the material has it
+  template <int dim, typename Number, typename Material>
+  DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+  total_gradient(const Material &material, const Tensor<2, dim, Number> &grad_u)
+  {
+    if constexpr (HasMacroscopicGradient<Material>::value)
+      {
+        return grad_u + material.H;
+      }
+    else
+      {
+        return grad_u;
+      }
+  }
+
+
+
   // Material with nothing stored for its linearized operator: grad u is
   // recomputed from u at every application (storage level 0)
   template <int dim, typename Number, typename Material>
@@ -1160,7 +1251,7 @@ namespace Portable
 
           const Tensor<2, dim, Number> grad_u = fe_eval.get_gradient(q_point);
           const Tensor<2, dim, Number> P      = material.stress(grad_u);
-          Tensor<2, dim, Number>       F      = grad_u;
+          Tensor<2, dim, Number>       F      = total_gradient(material, grad_u);
           for (unsigned int d = 0; d < dim; ++d)
             F[d][d] += Number(1.);
 

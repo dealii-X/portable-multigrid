@@ -1,0 +1,127 @@
+
+DEAL:0::degrees 1, cells, cells = 64, dofs = 375
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, cells, cells = 64, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 4 2 1, cells, cells = 8, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 1, cells, cells = 1728, dofs = 6591
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, cells, cells = 1728, dofs = 46875
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 1, host, cells = 64, dofs = 375
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, host, cells = 64, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 4 2 1, host, cells = 8, dofs = 2187
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 1, host, cells = 1728, dofs = 6591
+DEAL:0::iterations OK
+DEAL:0::solution OK
+DEAL:0::degrees 2 1, host, cells = 1728, dofs = 46875
+DEAL:0::iterations OK
+DEAL:0::solution OK
+
+DEAL:1::degrees 1, cells, cells = 64, dofs = 375
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 2 1, cells, cells = 64, dofs = 2187
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 4 2 1, cells, cells = 8, dofs = 2187
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 1, cells, cells = 1728, dofs = 6591
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 2 1, cells, cells = 1728, dofs = 46875
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 1, host, cells = 64, dofs = 375
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 2 1, host, cells = 64, dofs = 2187
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 4 2 1, host, cells = 8, dofs = 2187
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 1, host, cells = 1728, dofs = 6591
+DEAL:1::iterations OK
+DEAL:1::solution OK
+DEAL:1::degrees 2 1, host, cells = 1728, dofs = 46875
+DEAL:1::iterations OK
+DEAL:1::solution OK
+
+
+DEAL:2::degrees 1, cells, cells = 64, dofs = 375
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 2 1, cells, cells = 64, dofs = 2187
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 4 2 1, cells, cells = 8, dofs = 2187
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 1, cells, cells = 1728, dofs = 6591
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 2 1, cells, cells = 1728, dofs = 46875
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 1, host, cells = 64, dofs = 375
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 2 1, host, cells = 64, dofs = 2187
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 4 2 1, host, cells = 8, dofs = 2187
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 1, host, cells = 1728, dofs = 6591
+DEAL:2::iterations OK
+DEAL:2::solution OK
+DEAL:2::degrees 2 1, host, cells = 1728, dofs = 46875
+DEAL:2::iterations OK
+DEAL:2::solution OK
+
+
+DEAL:3::degrees 1, cells, cells = 64, dofs = 375
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 2 1, cells, cells = 64, dofs = 2187
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 4 2 1, cells, cells = 8, dofs = 2187
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 1, cells, cells = 1728, dofs = 6591
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 2 1, cells, cells = 1728, dofs = 46875
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 1, host, cells = 64, dofs = 375
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 2 1, host, cells = 64, dofs = 2187
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 4 2 1, host, cells = 8, dofs = 2187
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 1, host, cells = 1728, dofs = 6591
+DEAL:3::iterations OK
+DEAL:3::solution OK
+DEAL:3::degrees 2 1, host, cells = 1728, dofs = 46875
+DEAL:3::iterations OK
+DEAL:3::solution OK
+

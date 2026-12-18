@@ -2,6 +2,7 @@
 #define portable_operator_info_base_h
 
 #include <deal.II/base/enable_observer_pointer.h>
+#include <deal.II/base/mpi.h>
 #include <deal.II/base/observer_pointer.h>
 #include <deal.II/base/partitioner.h>
 
@@ -10,7 +11,12 @@
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_tools.h>
 
+#include <deal.II/lac/affine_constraints.h>
+
+#include <algorithm>
+#include <limits>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 DEAL_II_NAMESPACE_OPEN
@@ -54,6 +60,14 @@ namespace Portable
 
     virtual bool
     use_overlap_communication_computation() const = 0;
+
+    // The DoF (global index) the operator uses in place of dof: the master of
+    // a periodic slave, see make_periodic_masters(), otherwise dof itself.
+    virtual types::global_dof_index
+    get_periodic_master(const types::global_dof_index dof) const
+    {
+      return dof;
+    }
   };
 
 
@@ -116,6 +130,69 @@ namespace Portable
     if (a == nullptr || b == nullptr)
       return false;
     return a->is_globally_compatible(*b);
+  }
+
+
+
+  // Slave -> master of the periodicity u_s = u_m in the constraints: their
+  // lines with entries on a mesh without hanging nodes, each with one entry of
+  // weight 1 and no inhomogeneity. With hanging nodes (cells of different
+  // levels) empty: such lines are left to MatrixFree, periodicity is not
+  // supported there. On several ranks the masters must be locally relevant:
+  // Triangulation::add_periodicity() makes the cells behind a periodic face
+  // ghost cells. Collective.
+  template <int dim, typename number>
+  std::unordered_map<types::global_dof_index, types::global_dof_index>
+  make_periodic_masters(const DoFHandler<dim>           &dof_handler,
+                        const AffineConstraints<number> &constraints)
+  {
+    std::unordered_map<types::global_dof_index, types::global_dof_index> masters;
+
+    const MPI_Comm comm = dof_handler.get_mpi_communicator();
+
+    bool has_entries = false;
+    for (const auto &line : constraints.get_lines())
+      has_entries = has_entries || !line.entries.empty();
+    if (!Utilities::MPI::logical_or(has_entries, comm))
+      return masters;
+
+    int min_level = std::numeric_limits<int>::max(), max_level = -1;
+    for (const auto &cell : dof_handler.active_cell_iterators())
+      if (cell->is_locally_owned())
+        {
+          min_level = std::min(min_level, cell->level());
+          max_level = std::max(max_level, cell->level());
+        }
+    if (Utilities::MPI::min(min_level, comm) != Utilities::MPI::max(max_level, comm))
+      return masters;
+
+    // without it, make_periodicity_constraints() leaves out the pairs of faces
+    // that a rank does not see
+    AssertThrow(Utilities::MPI::n_mpi_processes(comm) == 1 ||
+                  Utilities::MPI::logical_or(
+                    !dof_handler.get_triangulation().get_periodic_face_map().empty(), comm),
+                ExcMessage("Periodicity constraints on several ranks need "
+                           "Triangulation::add_periodicity()"));
+
+    // the lines of the DoFs on the locally owned cells: those of other DoFs
+    // may be incomplete and are not needed
+    const IndexSet active   = DoFTools::extract_locally_active_dofs(dof_handler);
+    const IndexSet relevant = DoFTools::extract_locally_relevant_dofs(dof_handler);
+    Assert(constraints.is_consistent_in_parallel(
+             Utilities::MPI::all_gather(comm, dof_handler.locally_owned_dofs()), active, comm),
+           ExcMessage("Periodicity constraints: the ranks have different masters"));
+    for (const auto &line : constraints.get_lines())
+      if (!line.entries.empty() && active.is_element(line.index))
+        {
+          AssertThrow(relevant.is_element(line.entries[0].first),
+                      ExcMessage("Periodicity constraints: a master is not locally relevant, "
+                                 "call Triangulation::add_periodicity()"));
+          AssertThrow(line.entries.size() == 1 && line.entries[0].second == number(1) &&
+                        line.inhomogeneity == number(0),
+                      ExcMessage("Periodicity constraints: not of the form u_s = u_m"));
+          masters[line.index] = line.entries[0].first;
+        }
+    return masters;
   }
 
 
