@@ -702,6 +702,7 @@ namespace Portable
                       }
                     const Number sigma = penalty_parameters(f);
 
+                    const Number factor_LF_ = factor_LF;
                     for (int c = 0; c < dim; ++c)
                       {
                         Number solution_jump, average_normal_derivative, 
@@ -709,7 +710,7 @@ namespace Portable
                         if constexpr (n_sides == 2)
                           {
                             solution_jump = u[0][c] - u[1][c];
-                            lambda = Number(0.5) * Kokkos::max(lambdas[0], lambdas[1]) * factor_LF;
+                            lambda = Number(0.5) * Kokkos::max(lambdas[0], lambdas[1]) * factor_LF_;
                             average_normal_derivative =
                               Number(0.5) * (normal_derivative[0][c] + normal_derivative[1][c]);
                             average_outer_product_normal =
@@ -718,7 +719,7 @@ namespace Portable
                         else
                           {
                             solution_jump = dirichlet ? Number(2) * u[0][c] : Number(0);
-                            lambda = Number(0.5) * lambdas[0] * factor_LF;
+                            lambda = Number(0.5) * lambdas[0] * factor_LF_;
                             average_normal_derivative =
                               dirichlet ? normal_derivative[0][c] : Number(0);
                             average_outer_product_normal = dirichlet ? Number(0) : uxwxn[0][c];
