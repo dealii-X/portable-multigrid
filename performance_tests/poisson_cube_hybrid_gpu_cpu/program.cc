@@ -184,13 +184,17 @@ namespace hybrid
              const unsigned int n_refine,
              const unsigned int switch_level,
              const CoarseGrid  &coarse_grid,
-             const unsigned int n_smooth)
+             const unsigned int n_smooth,
+             const unsigned int gpu_granularity)
   {
     // GPU side only on the GPU ranks; declared first so that it outlives
     // cpu_side, which points to its switch-level DoFs
     std::unique_ptr<GpuSide<dim, fe_degree>> gpu_side;
     if (layout.is_gpu_rank)
-      gpu_side = std::make_unique<GpuSide<dim, fe_degree>>(layout, coarse_grid, n_smooth);
+      gpu_side = std::make_unique<GpuSide<dim, fe_degree>>(layout,
+                                                           coarse_grid,
+                                                           n_smooth,
+                                                           gpu_granularity);
 
     // CPU side on all ranks. GPU ranks drive, CPU-only ranks follow their
     // commands.
@@ -231,7 +235,8 @@ namespace hybrid
       const unsigned int n_refine,
       const unsigned int switch_level,
       const CoarseGrid  &coarse_grid,
-      const unsigned int n_smooth)
+      const unsigned int n_smooth,
+      const unsigned int gpu_granularity)
   {
     const std::vector<unsigned int> degrees = ph_level_degrees(n_refine + 1, fe_degree);
     AssertThrow(switch_level < degrees.size(),
@@ -242,13 +247,14 @@ namespace hybrid
 
     // below Q4 the p-levels are 4 -> 2 -> 1, 3 -> 1, 2 -> 1
     if (degrees[switch_level] == 1)
-      return run_hybrid<dim, fe_degree, 1>(layout, n_refine, switch_level, coarse_grid, n_smooth);
+      return run_hybrid<dim, fe_degree, 1>(
+        layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity);
 
     if constexpr (fe_degree > 2)
       {
         AssertThrow(degrees[switch_level] == 2, ExcNotImplemented());
         return run_hybrid<dim, fe_degree, 2>(
-          layout, n_refine, switch_level, coarse_grid, n_smooth);
+          layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity);
       }
 
     AssertThrow(false, ExcInternalError());
@@ -266,7 +272,8 @@ namespace hybrid
              const unsigned int            n_smooth,
              const bool                    use_doubling_mesh,
              const types::global_dof_index switch_dofs,
-             const types::global_dof_index cpu_only_dofs)
+             const types::global_dof_index cpu_only_dofs,
+             const unsigned int            gpu_granularity)
   {
     const bool         is_root = Utilities::MPI::this_mpi_process(layout.comm_world) == 0;
     const unsigned int n_ranks = Utilities::MPI::n_mpi_processes(layout.comm_world);
@@ -347,7 +354,8 @@ namespace hybrid
           }
 
         const CycleResult result =
-          run<dim, fe_degree>(layout, n_refine, switch_level, coarse_grid, n_smooth);
+          run<dim, fe_degree>(
+            layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity);
 
         if (is_root)
           {
@@ -392,12 +400,25 @@ main(int argc, char **argv)
       const bool is_root = Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0;
 
       // all ranks return 1; only rank 0 prints
+      // --gpu-granularity <n> anywhere on the command line, the rest is
+      // positional: least number of cells a GPU owns on a level
+      unsigned int        gpu_granularity = 16;
+      std::vector<char *> args;
+      for (int i = 0; i < argc; ++i)
+        if (std::string(argv[i]) == "--gpu-granularity" && i + 1 < argc)
+          gpu_granularity = std::atoi(argv[++i]);
+        else
+          args.push_back(argv[i]);
+      argc = args.size();
+      argv = args.data();
+      AssertThrow(gpu_granularity > 0, ExcMessage("--gpu-granularity has to be positive."));
+
       if (argc < 3)
         {
           if (is_root)
             std::cout << "Usage: mpirun -n <ranks> ./program ranks_per_gpu degree [min_size] "
                          "[max_size] [n_pre_smooth] [n_post_smooth] [mesh] [switch_dofs] "
-                         "[cpu_only_dofs]"
+                         "[cpu_only_dofs] [--gpu-granularity n]"
                       << std::endl;
           return 1;
         }
@@ -496,6 +517,7 @@ main(int argc, char **argv)
                       << "Use doubling mesh:                     " << use_doubling_mesh << std::endl
                       << "Switch level, DoFs per rank:           " << switch_dofs[i] << std::endl
                       << "CPU-only cycle, DoFs per rank:         " << cpu_only_dofs[i] << std::endl
+                      << "Least cells per GPU on a level:        " << gpu_granularity << std::endl
                       << "Wait of the CPU-only ranks:            "
                       << (hybrid::idle_sleep_microseconds() == 0 ?
                             std::string("blocking (busy)") :
@@ -512,7 +534,8 @@ main(int argc, char **argv)
                                            n_pre_smooth,
                                            use_doubling_mesh,
                                            switch_dofs[i],
-                                           cpu_only_dofs[i]);
+                                           cpu_only_dofs[i],
+                                           gpu_granularity);
                 break;
               case 2:
                 hybrid::run_cycles<dim, 2>(layout,
@@ -521,7 +544,8 @@ main(int argc, char **argv)
                                            n_pre_smooth,
                                            use_doubling_mesh,
                                            switch_dofs[i],
-                                           cpu_only_dofs[i]);
+                                           cpu_only_dofs[i],
+                                           gpu_granularity);
                 break;
               case 3:
                 hybrid::run_cycles<dim, 3>(layout,
@@ -530,7 +554,8 @@ main(int argc, char **argv)
                                            n_pre_smooth,
                                            use_doubling_mesh,
                                            switch_dofs[i],
-                                           cpu_only_dofs[i]);
+                                           cpu_only_dofs[i],
+                                           gpu_granularity);
                 break;
               case 4:
                 hybrid::run_cycles<dim, 4>(layout,
@@ -539,7 +564,8 @@ main(int argc, char **argv)
                                            n_pre_smooth,
                                            use_doubling_mesh,
                                            switch_dofs[i],
-                                           cpu_only_dofs[i]);
+                                           cpu_only_dofs[i],
+                                           gpu_granularity);
                 break;
             }
         }

@@ -71,10 +71,15 @@ namespace hybrid
     using MGSolverType =
       multigrid::MultigridSolver<dim, fe_degree, vcycle_number, full_number, SmootherType>;
 
-    GpuSide(const MPILayout &layout, const CoarseGrid &coarse_grid, const unsigned int n_smooth)
+    // min_cells_per_rank: coarse levels with fewer cells per GPU go to fewer GPUs
+    GpuSide(const MPILayout   &layout,
+            const CoarseGrid  &coarse_grid,
+            const unsigned int n_smooth,
+            const unsigned int min_cells_per_rank = 16)
       : layout(layout)
       , coarse_grid(coarse_grid)
       , n_smooth(n_smooth)
+      , min_cells_per_rank(min_cells_per_rank)
     {
       Assert(layout.is_gpu_rank, ExcMessage("GpuSide lives on the GPU ranks only."));
     }
@@ -144,8 +149,11 @@ namespace hybrid
     // solver first, mesh last.
     struct Hierarchy
     {
-      Hierarchy(const MPI_Comm comm, const CoarseGrid &coarse_grid, const unsigned int n_refine)
-        : mesh(comm, coarse_grid, n_refine)
+      Hierarchy(const MPI_Comm     comm,
+                const CoarseGrid  &coarse_grid,
+                const unsigned int n_refine,
+                const unsigned int min_cells_per_rank)
+        : mesh(comm, coarse_grid, n_refine, min_cells_per_rank)
       {}
 
       MeshLevels<dim>                                 mesh;
@@ -209,6 +217,7 @@ namespace hybrid
     const MPILayout   &layout;
     const CoarseGrid coarse_grid;
     const unsigned int n_smooth;
+    const unsigned int min_cells_per_rank;
 
     double solve_time = 0.;
 
@@ -227,7 +236,7 @@ namespace hybrid
     Timer time;
 
     hierarchy.reset();
-    hierarchy = std::make_unique<Hierarchy>(layout.comm_gpu, coarse_grid, n_refine);
+    hierarchy = std::make_unique<Hierarchy>(layout.comm_gpu, coarse_grid, n_refine, min_cells_per_rank);
     Hierarchy &h = *hierarchy;
 
     print_level_partitions(h.mesh.levels, layout.comm_gpu, "GPU side, comm_gpu", std::cout);
