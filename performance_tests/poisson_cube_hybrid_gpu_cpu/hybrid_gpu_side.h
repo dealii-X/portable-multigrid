@@ -9,8 +9,10 @@
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_tools.h>
 
+#include <deal.II/fe/fe_dgq.h>
 #include <deal.II/fe/fe_q.h>
 #include <deal.II/fe/fe_values.h>
+#include <deal.II/fe/mapping_q.h>
 
 #include <deal.II/lac/affine_constraints.h>
 #include <deal.II/lac/la_parallel_vector.h>
@@ -34,9 +36,11 @@
 #include "hybrid_benchmark.h"
 #include "hybrid_mpi_layout.h"
 #include "hybrid_triangulations.h"
+#include "multigrid/portable_continuous_transfer.h"
 #include "multigrid/portable_geometric_transfer.h"
 #include "multigrid/portable_polynomial_transfer.h"
 #include "operators/portable_laplace_operator_bk3.h"
+#include "operators/portable_laplace_operator_dg.h"
 #include "portable_multigrid_solver.h"
 
 namespace hybrid
@@ -47,7 +51,14 @@ namespace hybrid
    * GPU levels of the hybrid multigrid on comm_gpu: the ph-hierarchy of
    * poisson_cube_bk3 (BK3 operators, Portable transfers, Chebyshev), copied
    * from there. Levels 0..n_refine are Q1 on the meshes refined l times, the
-   * levels above are p-levels on the fine mesh up to Q_fe_degree.
+   * levels above are p-levels on the fine mesh up to Q_fe_degree. With
+   * with_dg_level the fine level is one more level on that mesh, FE_DGQ of
+   * degree fe_degree as in poisson_cube_bk3_dg.
+   *
+   * Levels with at least overlap_min_dofs_per_rank DoFs per GPU overlap the
+   * ghost exchange with the computation, with the rules of
+   * poisson_cube_bk3_dg: the FE_Q levels on the fine mesh get three colors
+   * of cells if one of them reaches the threshold.
    *
    * setup() can cut the hierarchy at a lowest level min_level (the switch
    * level s-1 of the hybrid, h- or p-level) and use another coarse solver
@@ -71,15 +82,23 @@ namespace hybrid
     using MGSolverType =
       multigrid::MultigridSolver<dim, fe_degree, vcycle_number, full_number, SmootherType>;
 
+    template <typename Number>
+    using DGOperator = Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, Number>;
+
     // min_cells_per_rank: coarse levels with fewer cells per GPU go to fewer GPUs
     GpuSide(const MPILayout   &layout,
             const CoarseGrid  &coarse_grid,
             const unsigned int n_smooth,
-            const unsigned int min_cells_per_rank = 16)
+            const unsigned int min_cells_per_rank = 16,
+            const bool         with_dg_level      = false,
+            const types::global_dof_index overlap_min_dofs_per_rank =
+              numbers::invalid_dof_index)
       : layout(layout)
       , coarse_grid(coarse_grid)
       , n_smooth(n_smooth)
       , min_cells_per_rank(min_cells_per_rank)
+      , with_dg_level(with_dg_level)
+      , overlap_min_dofs_per_rank(overlap_min_dofs_per_rank)
     {
       Assert(layout.is_gpu_rank, ExcMessage("GpuSide lives on the GPU ranks only."));
     }
@@ -154,15 +173,18 @@ namespace hybrid
                 const unsigned int n_refine,
                 const unsigned int min_cells_per_rank)
         : mesh(comm, coarse_grid, n_refine, min_cells_per_rank)
+        , mapping(fe_degree)
       {}
 
       MeshLevels<dim>                                 mesh;
+      MappingQ<dim>                                   mapping; // of the DG level
       std::vector<unsigned int>                       degrees; // polynomial degree per level
       MGLevelObject<DoFHandler<dim>>                  dof_handlers;
       MGLevelObject<AffineConstraints<vcycle_number>> constraints;
       AffineConstraints<full_number>                  fine_constraints; // fine level, double
       MGLevelObject<std::unique_ptr<LevelMatrixType>> matrices;
       std::unique_ptr<FineMatrixType>                 fine_matrix; // fine level, double
+      const DGOperator<full_number>                  *fine_dg = nullptr; // = fine_matrix, if DG
       MGLevelObject<std::unique_ptr<TransferType>>    transfers;
       MGLevelObject<SmootherType>                     smoothers;
       VectorType                                      rhs;
@@ -174,14 +196,18 @@ namespace hybrid
     {
       const DoFHandler<dim>                  &dof_handler;
       const AffineConstraints<vcycle_number> &constraints;
+      const bool                              colored;
+      const bool                              overlap_in_vmult;
       std::unique_ptr<LevelMatrixType>       &matrix;
 
       template <unsigned int degree>
       void
       run()
       {
-        matrix = std::make_unique<Portable::LaplaceOperatorBK3<dim, degree, vcycle_number>>(
-          dof_handler, constraints, false);
+        auto op = std::make_unique<Portable::LaplaceOperatorBK3<dim, degree, vcycle_number>>(
+          dof_handler, constraints, colored);
+        op->set_overlap_in_vmult(overlap_in_vmult);
+        matrix = std::move(op);
       }
     };
 
@@ -218,6 +244,8 @@ namespace hybrid
     const CoarseGrid coarse_grid;
     const unsigned int n_smooth;
     const unsigned int min_cells_per_rank;
+    const bool         with_dg_level;
+    const types::global_dof_index overlap_min_dofs_per_rank; // invalid: no overlap
 
     double solve_time = 0.;
 
@@ -263,7 +291,8 @@ namespace hybrid
         std::cout << "GPU levels " << h.dof_handlers.min_level() << ".."
                   << h.dof_handlers.max_level() << ", degree/DoFs:";
         for (unsigned int l = h.dof_handlers.min_level(); l <= h.dof_handlers.max_level(); ++l)
-          std::cout << " Q" << h.degrees[l] << '/' << h.dof_handlers[l].n_dofs();
+          std::cout << (with_dg_level && l == h.dof_handlers.max_level() ? " DG" : " Q")
+                    << h.degrees[l] << '/' << h.dof_handlers[l].n_dofs();
         std::cout << std::endl << "GPU side setup: " << setup_time << " s" << std::endl;
       }
   }
@@ -278,6 +307,8 @@ namespace hybrid
     // the fine mesh with degrees ..., fe_degree - 2, fe_degree (as bk3)
     const unsigned int n_h_levels = h.mesh.levels.size();
     h.degrees                     = ph_level_degrees(n_h_levels, fe_degree);
+    if (with_dg_level)
+      h.degrees.push_back(fe_degree);
 
     const unsigned int max_level = h.degrees.size() - 1;
     AssertThrow(min_level <= max_level, ExcMessage("min_level is above the fine level."));
@@ -289,7 +320,11 @@ namespace hybrid
       {
         DoFHandler<dim> &dof_handler = h.dof_handlers[l];
         dof_handler.reinit(*h.mesh.levels[std::min(l, n_h_levels - 1)]);
-        dof_handler.distribute_dofs(FE_Q<dim>(h.degrees[l]));
+        const bool dg_level = with_dg_level && l == max_level;
+        if (dg_level)
+          dof_handler.distribute_dofs(FE_DGQ<dim>(h.degrees[l]));
+        else
+          dof_handler.distribute_dofs(FE_Q<dim>(h.degrees[l]));
 
         const IndexSet relevant_dofs = DoFTools::extract_locally_relevant_dofs(dof_handler);
 
@@ -300,10 +335,12 @@ namespace hybrid
 
         constraints.reinit(dof_handler.locally_owned_dofs(), relevant_dofs);
         DoFTools::make_hanging_node_constraints(dof_handler, constraints);
-        VectorTools::interpolate_boundary_values(dof_handler,
-                                                 types::boundary_id(0),
-                                                 Functions::ZeroFunction<dim, full_number>(),
-                                                 constraints);
+        // DG: boundary condition in the face integrals
+        if (!dg_level)
+          VectorTools::interpolate_boundary_values(dof_handler,
+                                                   types::boundary_id(0),
+                                                   Functions::ZeroFunction<dim, full_number>(),
+                                                   constraints);
         constraints.close();
 
         h.constraints[l].reinit(dof_handler.locally_owned_dofs(), relevant_dofs);
@@ -323,21 +360,88 @@ namespace hybrid
     const unsigned int n_h_levels = h.mesh.levels.size();
 
     // BK3 level operators in vcycle_number, the fine level also in double
+    const unsigned int max_fe_q_level = with_dg_level ? max_level - 1 : max_level;
     h.matrices.resize(min_level, max_level);
+
+    // overlap on the levels with enough DoFs; colors on the FE_Q levels of
+    // the fine mesh if one of them overlaps (the DG level needs no colors)
+    const bool                    use_overlap = overlap_min_dofs_per_rank != numbers::invalid_dof_index;
+    const types::global_dof_index min_overlap_dofs =
+      use_overlap ? overlap_min_dofs_per_rank * Utilities::MPI::n_mpi_processes(layout.comm_gpu) : 0;
+    const auto large_enough = [&](const unsigned int l) {
+      return use_overlap && h.dof_handlers[l].n_dofs() >= min_overlap_dofs;
+    };
+    const unsigned int first_fine_mesh_level = n_h_levels - 1;
+    bool               color_fine_mesh_levels = false;
+    for (unsigned int l = std::max(min_level, first_fine_mesh_level); l <= max_fe_q_level; ++l)
+      color_fine_mesh_levels = color_fine_mesh_levels || large_enough(l);
+    const auto colored = [&](const unsigned int l) {
+      return color_fine_mesh_levels && l >= first_fine_mesh_level;
+    };
+
+    std::string overlap_levels;
     for (unsigned int l = min_level; l <= max_level; ++l)
+      if (large_enough(l) && (l > max_fe_q_level || colored(l)))
+        overlap_levels += " " + std::to_string(l);
+    if (use_overlap && Utilities::MPI::this_mpi_process(layout.comm_gpu) == 0)
+      std::cout << "Overlapping vmult on GPU levels:"
+                << (overlap_levels.empty() ? std::string(" none") : overlap_levels) << std::endl;
+
+    for (unsigned int l = min_level; l <= max_fe_q_level; ++l)
       {
-        OperatorRunner runner{h.dof_handlers[l], h.constraints[l], h.matrices[l]};
+        OperatorRunner runner{h.dof_handlers[l],
+                              h.constraints[l],
+                              colored(l),
+                              colored(l) && large_enough(l),
+                              h.matrices[l]};
         const bool     success = Portable::OperatorDispatchFactory::dispatch(h.degrees[l], runner);
         AssertThrow(success, ExcMessage("No BK3 operator for this degree."));
       }
 
-    h.fine_matrix = std::make_unique<Portable::LaplaceOperatorBK3<dim, fe_degree, full_number>>(
-      h.dof_handlers[max_level], h.fine_constraints, false);
+    if (with_dg_level)
+      {
+        // box mesh: metrics from the cell extents; V-cycle operator cast
+        // from the double one
+        typename DGOperator<full_number>::AdditionalData additional_data;
+        additional_data.axis_aligned_cells = true;
+        auto fine_operator                 = std::make_unique<DGOperator<full_number>>(
+          h.mapping,
+          h.dof_handlers[max_level],
+          h.fine_constraints,
+          colored(max_level),
+          additional_data);
+        // the V-cycle operator takes the setting over in reinit()
+        fine_operator->set_overlap_in_vmult(large_enough(max_level));
+        auto vcycle_operator = std::make_unique<DGOperator<vcycle_number>>();
+        vcycle_operator->reinit(*fine_operator);
 
-    // geometric transfers between h-levels, polynomial ones between p-levels
+        h.fine_dg             = fine_operator.get();
+        h.matrices[max_level] = std::move(vcycle_operator);
+        h.fine_matrix         = std::move(fine_operator);
+      }
+    else
+      {
+        auto fine_operator =
+          std::make_unique<Portable::LaplaceOperatorBK3<dim, fe_degree, full_number>>(
+            h.dof_handlers[max_level], h.fine_constraints, colored(max_level));
+        fine_operator->set_overlap_in_vmult(colored(max_level) && large_enough(max_level));
+        h.fine_matrix = std::move(fine_operator);
+      }
+
+    // geometric transfers between h-levels, polynomial ones between p-levels,
+    // FE_Q to FE_DGQ below the DG level
     h.transfers.resize(min_level, max_level);
     for (unsigned int l = min_level + 1; l <= max_level; ++l)
-      if (l < n_h_levels)
+      if (l > max_fe_q_level)
+        {
+          h.transfers[l] =
+            std::make_unique<Portable::ContinuousTransfer<dim, fe_degree, vcycle_number>>();
+          h.transfers[l]->reinit(*h.matrices[l - 1],
+                                 *h.matrices[l],
+                                 h.constraints[l - 1],
+                                 h.constraints[l]);
+        }
+      else if (l < n_h_levels)
         {
           h.transfers[l] = std::make_unique<Portable::GeometricTransfer<dim, 1, vcycle_number>>();
           h.transfers[l]->reinit(*h.matrices[l - 1],
@@ -396,6 +500,13 @@ namespace hybrid
   void
   GpuSide<dim, fe_degree>::compute_rhs(Hierarchy &h) const
   {
+    if (with_dg_level)
+      {
+        h.fine_matrix->initialize_dof_vector(h.rhs);
+        h.fine_dg->compute_rhs(h.rhs, 1.);
+        return;
+      }
+
     const DoFHandler<dim>    &dof_handler = h.dof_handlers[h.dof_handlers.max_level()];
     const FiniteElement<dim> &fe          = dof_handler.get_fe();
 

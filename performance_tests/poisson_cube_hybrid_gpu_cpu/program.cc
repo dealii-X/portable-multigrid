@@ -185,7 +185,9 @@ namespace hybrid
              const unsigned int switch_level,
              const CoarseGrid  &coarse_grid,
              const unsigned int n_smooth,
-             const unsigned int gpu_granularity)
+             const unsigned int gpu_granularity,
+             const bool         with_dg_level,
+             const types::global_dof_index overlap_dofs)
   {
     // GPU side only on the GPU ranks; declared first so that it outlives
     // cpu_side, which points to its switch-level DoFs
@@ -194,7 +196,9 @@ namespace hybrid
       gpu_side = std::make_unique<GpuSide<dim, fe_degree>>(layout,
                                                            coarse_grid,
                                                            n_smooth,
-                                                           gpu_granularity);
+                                                           gpu_granularity,
+                                                           with_dg_level,
+                                                           overlap_dofs);
 
     // CPU side on all ranks. GPU ranks drive, CPU-only ranks follow their
     // commands.
@@ -236,25 +240,30 @@ namespace hybrid
       const unsigned int switch_level,
       const CoarseGrid  &coarse_grid,
       const unsigned int n_smooth,
-      const unsigned int gpu_granularity)
+      const unsigned int gpu_granularity,
+      const bool         with_dg_level,
+      const types::global_dof_index overlap_dofs)
   {
     const std::vector<unsigned int> degrees = ph_level_degrees(n_refine + 1, fe_degree);
     AssertThrow(switch_level < degrees.size(),
                 ExcMessage("The switch level is above the fine level."));
 
     if (switch_level + 1 == degrees.size())
-      return run_cpu_only<dim, fe_degree>(layout, n_refine, switch_level, coarse_grid, n_smooth);
+      {
+        AssertThrow(!with_dg_level, ExcMessage("No DG level on the CPUs."));
+        return run_cpu_only<dim, fe_degree>(layout, n_refine, switch_level, coarse_grid, n_smooth);
+      }
 
     // below Q4 the p-levels are 4 -> 2 -> 1, 3 -> 1, 2 -> 1
     if (degrees[switch_level] == 1)
       return run_hybrid<dim, fe_degree, 1>(
-        layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity);
+        layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity, with_dg_level, overlap_dofs);
 
     if constexpr (fe_degree > 2)
       {
         AssertThrow(degrees[switch_level] == 2, ExcNotImplemented());
         return run_hybrid<dim, fe_degree, 2>(
-          layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity);
+          layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity, with_dg_level, overlap_dofs);
       }
 
     AssertThrow(false, ExcInternalError());
@@ -273,7 +282,9 @@ namespace hybrid
              const bool                    use_doubling_mesh,
              const types::global_dof_index switch_dofs,
              const types::global_dof_index cpu_only_dofs,
-             const unsigned int            gpu_granularity)
+             const unsigned int            gpu_granularity,
+             const bool                    with_dg_level,
+             const types::global_dof_index overlap_dofs)
   {
     const bool         is_root = Utilities::MPI::this_mpi_process(layout.comm_world) == 0;
     const unsigned int n_ranks = Utilities::MPI::n_mpi_processes(layout.comm_world);
@@ -285,7 +296,8 @@ namespace hybrid
     };
 
     if (is_root)
-      std::cout << "Testing FE_Q<" << dim << ">(" << fe_degree << ")" << std::endl;
+      std::cout << "Testing " << (with_dg_level ? "FE_DGQ<" : "FE_Q<") << dim << ">(" << fe_degree
+                << ")" << std::endl;
 
     const unsigned int sizes[] = {1,   2,   3,   4,   5,   6,   7,   8,   10,  12,   14,   16,  20,
                                   24,  28,  32,  40,  48,  56,  64,  80,  96,  112,  128,  160, 192,
@@ -318,7 +330,8 @@ namespace hybrid
             coarse_grid = CoarseGrid{n_subdivisions, -1};
           }
 
-        const std::vector<types::global_dof_index> n_dofs =
+        // sizes: DoFs of the finest FE_Q level, also with a DG level
+        std::vector<types::global_dof_index> n_dofs =
           ph_level_n_dofs<dim>(coarse_grid, n_refine, fe_degree);
 
         if (n_dofs.back() < min_size)
@@ -333,12 +346,25 @@ namespace hybrid
             break;
           }
 
-        // CPU-only if the fine level is small enough; else switch below it
+        // CPU-only if the fine level is small enough; else switch below it.
+        // With a DG level the CPUs get neither it nor the FE_Q level below.
+        if (with_dg_level)
+          {
+            if (n_dofs.size() < 2)
+              continue;
+            types::global_dof_index n_dg_dofs = 1;
+            for (unsigned int d = 0; d < dim; ++d)
+              n_dg_dofs *= (types::global_dof_index(n_coarse_cells(coarse_grid, d)) << n_refine) *
+                           (fe_degree + 1);
+            n_dofs.push_back(n_dg_dofs);
+          }
         const unsigned int fine_level = n_dofs.size() - 1;
-        const bool cpu_only = fine_level == 0 || n_dofs.back() <= global_limit(cpu_only_dofs);
+        const bool         cpu_only =
+          !with_dg_level && (fine_level == 0 || n_dofs.back() <= global_limit(cpu_only_dofs));
         const unsigned int switch_level =
           cpu_only ? fine_level :
-                     std::min(find_switch_level(n_dofs, global_limit(switch_dofs)), fine_level - 1);
+                     std::min(find_switch_level(n_dofs, global_limit(switch_dofs)),
+                              fine_level - (with_dg_level ? 2 : 1));
 
         if (is_root)
           {
@@ -355,7 +381,7 @@ namespace hybrid
 
         const CycleResult result =
           run<dim, fe_degree>(
-            layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity);
+            layout, n_refine, switch_level, coarse_grid, n_smooth, gpu_granularity, with_dg_level, overlap_dofs);
 
         if (is_root)
           {
@@ -400,13 +426,21 @@ main(int argc, char **argv)
       const bool is_root = Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0;
 
       // all ranks return 1; only rank 0 prints
-      // --gpu-granularity <n> anywhere on the command line, the rest is
-      // positional: least number of cells a GPU owns on a level
+      // --gpu-granularity <n>, --dg and --overlap <n> anywhere on the command
+      // line, the rest is positional: least number of cells a GPU owns on a
+      // level; FE_DGQ level on top as in poisson_cube_bk3_dg; GPU levels with
+      // at least n DoFs per GPU overlap ghost exchange and computation
       unsigned int        gpu_granularity = 16;
+      bool                with_dg_level   = false;
+      types::global_dof_index overlap_dofs = numbers::invalid_dof_index;
       std::vector<char *> args;
       for (int i = 0; i < argc; ++i)
         if (std::string(argv[i]) == "--gpu-granularity" && i + 1 < argc)
           gpu_granularity = std::atoi(argv[++i]);
+        else if (std::string(argv[i]) == "--dg")
+          with_dg_level = true;
+        else if (std::string(argv[i]) == "--overlap" && i + 1 < argc)
+          overlap_dofs = std::atoll(argv[++i]);
         else
           args.push_back(argv[i]);
       argc = args.size();
@@ -418,7 +452,7 @@ main(int argc, char **argv)
           if (is_root)
             std::cout << "Usage: mpirun -n <ranks> ./program ranks_per_gpu degree [min_size] "
                          "[max_size] [n_pre_smooth] [n_post_smooth] [mesh] [switch_dofs] "
-                         "[cpu_only_dofs] [--gpu-granularity n]"
+                         "[cpu_only_dofs] [--gpu-granularity n] [--dg] [--overlap n]"
                       << std::endl;
           return 1;
         }
@@ -518,6 +552,11 @@ main(int argc, char **argv)
                       << "Switch level, DoFs per rank:           " << switch_dofs[i] << std::endl
                       << "CPU-only cycle, DoFs per rank:         " << cpu_only_dofs[i] << std::endl
                       << "Least cells per GPU on a level:        " << gpu_granularity << std::endl
+                      << "DG level on top:                       " << with_dg_level << std::endl
+                      << "Overlap from DoFs per GPU:             "
+                      << (overlap_dofs == numbers::invalid_dof_index ? std::string("no overlap") :
+                                                                       std::to_string(overlap_dofs))
+                      << std::endl
                       << "Wait of the CPU-only ranks:            "
                       << (hybrid::idle_sleep_microseconds() == 0 ?
                             std::string("blocking (busy)") :
@@ -535,7 +574,9 @@ main(int argc, char **argv)
                                            use_doubling_mesh,
                                            switch_dofs[i],
                                            cpu_only_dofs[i],
-                                           gpu_granularity);
+                                           gpu_granularity,
+                                           with_dg_level,
+                                           overlap_dofs);
                 break;
               case 2:
                 hybrid::run_cycles<dim, 2>(layout,
@@ -545,7 +586,9 @@ main(int argc, char **argv)
                                            use_doubling_mesh,
                                            switch_dofs[i],
                                            cpu_only_dofs[i],
-                                           gpu_granularity);
+                                           gpu_granularity,
+                                           with_dg_level,
+                                           overlap_dofs);
                 break;
               case 3:
                 hybrid::run_cycles<dim, 3>(layout,
@@ -555,7 +598,9 @@ main(int argc, char **argv)
                                            use_doubling_mesh,
                                            switch_dofs[i],
                                            cpu_only_dofs[i],
-                                           gpu_granularity);
+                                           gpu_granularity,
+                                           with_dg_level,
+                                           overlap_dofs);
                 break;
               case 4:
                 hybrid::run_cycles<dim, 4>(layout,
@@ -565,7 +610,9 @@ main(int argc, char **argv)
                                            use_doubling_mesh,
                                            switch_dofs[i],
                                            cpu_only_dofs[i],
-                                           gpu_granularity);
+                                           gpu_granularity,
+                                           with_dg_level,
+                                           overlap_dofs);
                 break;
             }
         }
