@@ -18,6 +18,8 @@
 #   one<N>    the same, mesh levels of fewer than N cells on one GPU
 #   k<K>      hybrid program, one pass per pair of thresholds. Threshold 0 = all
 #             levels on the GPUs: shows what K ranks per GPU cost without hybrid
+#   bk3g<G>, k<K>g<G>    bk3 and the hybrid where a GPU owns at least G cells of
+#             a level or none (16 in the runs above)
 # Doubling mesh, 5 + 5 smoothing, float V-cycle. At the end a table of cg_time,
 # best of REPS repetitions. Several nodes, with the same sizes per GPU:
 #   sbatch --partition=standard-g --nodes=2 scripts/hybrid_lumi.sbatch
@@ -28,6 +30,7 @@
 #   MIN_PER_GPU=30000  MAX_PER_GPU=18000000    DoFs
 #   REPS=2
 #   SINGLE_RANK_CELLS="40000 300000"    N of the runs one<N>; " ": none
+#   GRANULARITY=16384    G of the runs bk3g<G> and k<K>g<G>; " ": none
 #   K_LIST=7    8 * K has to divide the 56 cores
 #   SWITCH_DOFS="0,8000,16000,32000"  CPU_ONLY_DOFS=0    (one for all or a list)
 #     DoFs per rank, for K > 1. K = 1 runs with 0 only.
@@ -53,6 +56,7 @@ MIN_PER_GPU=${MIN_PER_GPU:-30000}
 MAX_PER_GPU=${MAX_PER_GPU:-18000000}
 REPS=${REPS:-2}
 SINGLE_RANK_CELLS=${SINGLE_RANK_CELLS:-"40000 300000"}
+GRANULARITY=${GRANULARITY:-16384}
 K_LIST=${K_LIST:-7}
 SWITCH_DOFS=${SWITCH_DOFS:-"0,8000,16000,32000"}
 CPU_ONLY_DOFS=${CPU_ONLY_DOFS:-0}
@@ -176,10 +180,17 @@ for ((rep = 1; rep <= REPS; ++rep)); do
   for n in $SINGLE_RANK_CELLS; do
     run one${n}_r$rep 1 "$BK3" $DEGREE $MIN $MAX $smoothing 0 --single-rank-cells $n
   done
+  for g in $GRANULARITY; do
+    run bk3g${g}_r$rep 1 "$BK3" $DEGREE $MIN $MAX $smoothing 0 --coarse-granularity $g
+  done
   for k in $K_LIST; do
     if [ $k -eq 1 ]; then thresholds="0 0"; else thresholds="$SWITCH_DOFS $CPU_ONLY_DOFS"; fi
     run k${k}_r$rep $k "$HYBRID" $k $DEGREE $MIN $MAX $smoothing $thresholds
     [ $rep -gt 1 ] || sed -n "/^Hybrid MPI layout/,/^$/p" k${k}_r$rep.log
+    for g in $GRANULARITY; do
+      run k${k}g${g}_r$rep $k "$HYBRID" $k $DEGREE $MIN $MAX $smoothing $thresholds \
+        --gpu-granularity $g
+    done
   done
 done
 
@@ -189,8 +200,12 @@ if [ $TOP_PER_GPU -gt $MAX_PER_GPU ]; then
   run bk3_top 1 "$BK3" $top 0
   n=$(echo $SINGLE_RANK_CELLS | awk '{ print $NF }')
   [ -z "$n" ] || run one${n}_top 1 "$BK3" $top 0 --single-rank-cells $n
+  g=$(echo $GRANULARITY | awk '{ print $NF }')
+  [ -z "$g" ] || run bk3g${g}_top 1 "$BK3" $top 0 --coarse-granularity $g
   for k in $K_LIST; do
-    [ $k -eq 1 ] || run k${k}_top $k "$HYBRID" $k $top $TOP_SWITCH 0
+    [ $k -eq 1 ] && continue
+    run k${k}_top $k "$HYBRID" $k $top $TOP_SWITCH 0
+    [ -z "$g" ] || run k${k}g${g}_top $k "$HYBRID" $k $top $TOP_SWITCH 0 --gpu-granularity $g
   done
   [ $failed -eq $before ] || echo "largest sizes: $((failed - before)) run(s) stopped early"
   failed=$before
@@ -212,7 +227,8 @@ for row in csv.DictReader(open("summary.csv")):
         names.append(name)
     runs.setdefault(int(row["dofs"]), {}).setdefault(name, []).append(row)
 
-print("%11s %3s" % ("dofs", "its") + "".join("%20s" % n for n in names))
+names.sort(key=lambda n: n != "bk3")  # reference first
+print("%11s %3s" % ("dofs", "its") + "".join("%22s" % n for n in names))
 bad = 0
 spread = dict.fromkeys(names, 0.)
 for dofs, rows in sorted(runs.items()):
@@ -220,7 +236,7 @@ for dofs, rows in sorted(runs.items()):
     line = "%11d %3s" % (dofs, ref[0]["its"] if ref else "-")
     for name in names:
         if name not in rows:
-            line += "%20s" % "-"
+            line += "%22s" % "-"
             continue
         times = [1e3 * float(row["cg_min"]) for row in rows[name]]
         time = min(times)
@@ -236,9 +252,9 @@ for dofs, rows in sorted(runs.items()):
         if len(its) > 1:
             text += " its!"
             bad += 1
-        line += "%20s" % text
+        line += "%22s" % text
     print(line)
-print("%15s" % "max. spread" + "".join("%19.1f%%" % (100 * spread[n]) for n in names))
+print("%15s" % "max. spread" + "".join("%21.1f%%" % (100 * spread[n]) for n in names))
 print("sizes: %d, columns: %d, different iteration counts: %d" % (len(runs), len(names), bad))
 sys.exit(bad > 0 or not runs)
 EOF
