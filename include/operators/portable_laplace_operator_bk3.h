@@ -108,6 +108,18 @@ namespace Portable
     bool
     use_overlap_communication_computation() const override;
 
+    // With overlap_communication_computation, the cells have the three colors
+    // that the transfers to the neighboring levels require, and vmult()
+    // overlaps the ghost exchange with the computation. Setting this to false
+    // keeps the coloring but lets vmult() exchange first and then launch all
+    // colors back to back: on small levels, the computation is too short to
+    // hide the exchange and the overlap only adds latency. Default true.
+    void
+    set_overlap_in_vmult(const bool overlap);
+
+    bool
+    get_overlap_in_vmult() const;
+
     // G tensors computed on the device from the cell vertices (only flat
     // manifolds), else with FEValues on the host
     bool
@@ -159,6 +171,7 @@ namespace Portable
     std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
     unsigned int                                       n_mpi_local_dofs = 0;
     bool                                               overlap_communication_computation;
+    bool                                               overlap_in_vmult = true;
 
     ColoredGraph colored_graph;
 
@@ -728,7 +741,7 @@ namespace Portable
         return;
       }
 
-    if (overlap_communication_computation)
+    if (overlap_communication_computation && overlap_in_vmult)
       {
         src.update_ghost_values_start(0);
 
@@ -901,7 +914,7 @@ namespace Portable
 
     const unsigned int n_colors = colored_graph.size();
 
-    if (overlap_communication_computation)
+    if (overlap_communication_computation && overlap_in_vmult)
       {
         if (ghost_exchange_on)
           src.update_ghost_values_start(0);
@@ -1150,6 +1163,21 @@ namespace Portable
     const
   {
     return overlap_communication_computation;
+  }
+
+  template <int dim, int fe_degree, typename number, int n_q_points_1d>
+  void
+  LaplaceOperatorBK3<dim, fe_degree, number, n_q_points_1d>::set_overlap_in_vmult(
+    const bool overlap)
+  {
+    overlap_in_vmult = overlap;
+  }
+
+  template <int dim, int fe_degree, typename number, int n_q_points_1d>
+  bool
+  LaplaceOperatorBK3<dim, fe_degree, number, n_q_points_1d>::get_overlap_in_vmult() const
+  {
+    return overlap_communication_computation && overlap_in_vmult;
   }
 
 } // namespace Portable

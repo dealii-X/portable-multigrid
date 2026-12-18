@@ -135,6 +135,17 @@ namespace Portable
     void
     exchange_face_traces() const;
 
+    // The two halves of exchange_face_traces(): start() packs the traces of
+    // the owned cells and posts the MPI messages, finish() waits for them and
+    // unpacks the neighbors' traces. In between, the faces that need no data
+    // of another rank can be computed, see set_overlap_in_vmult(). Public
+    // because nvcc rejects a KOKKOS_LAMBDA inside a private member function
+    void
+    exchange_face_traces_start() const;
+
+    void
+    exchange_face_traces_finish() const;
+
     // rhs_i = value * integral of phi_i over the owned cells, 0 on the
     // constrained DoFs; requires AdditionalData::axis_aligned_cells
     void
@@ -152,6 +163,17 @@ namespace Portable
 
     bool
     use_overlap_communication_computation() const override;
+
+    // Overlap the exchange of the face traces with the computation in vmult():
+    // cells, start of the exchange, faces between owned cells and boundary
+    // faces, end of the exchange, faces to the ghost cells. Independent of
+    // overlap_communication_computation, which only selects the coloring that
+    // the transfers need. Default false (blocking exchange).
+    void
+    set_overlap_in_vmult(const bool overlap);
+
+    bool
+    get_overlap_in_vmult() const;
 
 
   private:
@@ -224,8 +246,16 @@ namespace Portable
     Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_normal_derivatives_at_quads;
     Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> interpolate_quad_to_boundary;
 
-    // face data: 0 - inner faces, 1 - boundary faces
+    // face data: 0 - inner faces, 1 - boundary faces. The inner faces
+    // between two owned cells come first, the n_inner_faces - n_owned_inner_faces
+    // faces to a ghost cell last (see compute_face_info()).
     std::array<std::vector<std::array<unsigned int, 5>>, 2> face_info_cpu;
+    unsigned int                                            n_owned_inner_faces = 0;
+
+    bool overlap_in_vmult = false;
+
+    // the MPI requests between exchange_face_traces_start() and _finish()
+    mutable std::vector<MPI_Request> trace_requests;
     Kokkos::Array<Kokkos::View<unsigned int *[5], MemorySpace::Default::kokkos_space>, 2> face_info;
     Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> jacobians_times_normal_inner_face;
     Kokkos::View<Number *, MemorySpace::Default::kokkos_space> jacobians_times_normal_boundary_face;
@@ -391,6 +421,8 @@ namespace Portable
     cell_level_index_map   = other.cell_level_index_map;
     n_owned_cells          = other.n_owned_cells;
     face_info_cpu          = other.face_info_cpu;
+    n_owned_inner_faces    = other.n_owned_inner_faces;
+    overlap_in_vmult       = other.overlap_in_vmult;
     face_info              = other.face_info;
     trace_partitioner      = other.trace_partitioner;
     send_faces             = other.send_faces;
@@ -585,7 +617,14 @@ namespace Portable
           }
       }
 
-    if (ghost_exchange_on)
+    // Overlap (set_overlap_in_vmult()): the faces between owned cells and the
+    // boundary faces run asynchronously while the traces of the ghost cells
+    // are in flight, the faces to the ghost cells after they arrived. Same
+    // kernels on the same faces as without overlap, so the result is the same.
+    const bool overlap_faces = overlap_in_vmult && ghost_exchange_on && computation_on &&
+                               !abstracted_kernels && n_cells > 0;
+
+    if (ghost_exchange_on && !overlap_faces)
       exchange_face_traces();
 
     if (computation_on && n_cells > 0)
@@ -619,6 +658,62 @@ namespace Portable
                 n_cells_per_batch,
                 n_blocks,
                 threads_per_block);
+          }
+        else if (overlap_faces)
+          {
+            exchange_face_traces_start();
+
+            if (n_owned_inner_faces > 0)
+              BK3::DG::compute_inner_faces<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_gradients_collocation,
+                jacobians_times_normal_inner_face,
+                jxw_inner_face,
+                penalty_parameters_inner_face,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                face_info[0],
+                n_owned_inner_faces,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block,
+                /*first_face*/ 0,
+                /*fence*/ false);
+
+            if (n_boundary_faces > 0)
+              BK3::DG::compute_boundary_faces<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_gradients_collocation,
+                jacobians_times_normal_boundary_face,
+                jxw_boundary_face,
+                penalty_parameters_boundary_face,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                face_info[1],
+                n_boundary_faces,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block,
+                /*fence*/ false);
+
+            // MPI_Waitall while the kernels above run, then the unpack kernel
+            // in the same execution space instance, i.e., after them
+            exchange_face_traces_finish();
+
+            if (n_inner_faces > n_owned_inner_faces)
+              BK3::DG::compute_inner_faces<dim, fe_degree + 1, n_q_points_1d, Number>(
+                shape_data.shape_gradients_collocation,
+                jacobians_times_normal_inner_face,
+                jxw_inner_face,
+                penalty_parameters_inner_face,
+                face_values_at_quads,
+                face_normal_derivatives_at_quads,
+                face_info[0],
+                n_inner_faces - n_owned_inner_faces,
+                n_cells_per_batch,
+                n_blocks,
+                threads_per_block,
+                /*first_face*/ n_owned_inner_faces);
+            else
+              Kokkos::fence();
           }
         else
           {
@@ -701,6 +796,14 @@ namespace Portable
   void
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::exchange_face_traces() const
   {
+    exchange_face_traces_start();
+    exchange_face_traces_finish();
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::exchange_face_traces_start() const
+  {
     const std::size_t n_faces = send_faces.extent(0);
     AssertDimension(receive_faces.extent(0), n_faces);
     if (n_faces == 0)
@@ -748,7 +851,8 @@ namespace Portable
     const auto        &ghost_targets  = trace_partitioner->ghost_targets();
     const auto        &import_targets = trace_partitioner->import_targets();
 
-    std::vector<MPI_Request> requests;
+    Assert(trace_requests.empty(), ExcMessage("exchange_face_traces_finish() was not called."));
+    std::vector<MPI_Request> &requests = trace_requests;
     requests.reserve(ghost_targets.size() + import_targets.size());
     for (const auto &[rank, n_entries] : ghost_targets)
       {
@@ -764,8 +868,26 @@ namespace Portable
         AssertThrowMPI(ierr);
         send_ptr += n_entries;
       }
-    const int ierr = MPI_Waitall(requests.size(), requests.data(), MPI_STATUSES_IGNORE);
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::exchange_face_traces_finish() const
+  {
+    const std::size_t n_faces = receive_faces.extent(0);
+    if (n_faces == 0)
+      return;
+
+    using ExecSpace = MemorySpace::Default::kokkos_space::execution_space;
+    const ExecSpace exec;
+
+    const auto            values             = face_values_at_quads;
+    const auto            normal_derivatives = face_normal_derivatives_at_quads;
+    constexpr std::size_t n_q                = n_q_points_face;
+
+    const int ierr = MPI_Waitall(trace_requests.size(), trace_requests.data(), MPI_STATUSES_IGNORE);
     AssertThrowMPI(ierr);
+    trace_requests.clear();
 
 #ifndef DEAL_II_MPI_WITH_DEVICE_SUPPORT
     Kokkos::deep_copy(trace_receive_buffer, trace_receive_buffer_host);
@@ -1247,6 +1369,18 @@ namespace Portable
             }
         }
 
+      // faces between two owned cells first, the faces to a ghost cell
+      // (info[1] >= n_owned_cells, the owned cell is always info[0]) last, so
+      // that vmult() can compute the former while the traces of the ghost
+      // cells are in flight; each face writes only its own entries of the
+      // face arrays, so the order does not change the result
+      const auto first_ghost_face =
+        std::stable_partition(face_info_cpu[0].begin(),
+                              face_info_cpu[0].end(),
+                              [&](const std::array<unsigned int, 5> &info)
+                              { return info[1] < n_owned_cells; });
+      n_owned_inner_faces = first_ghost_face - face_info_cpu[0].begin();
+
       std::string name_handle[] = {"inner_faces_info", "boundary_faces_info"};
 
       for (unsigned int i = 0; i < 2; ++i)
@@ -1455,6 +1589,13 @@ namespace Portable
     const MPI_Comm                comm     = partitioner->get_mpi_communicator();
     const types::global_dof_index n_owned  = faces.size();
     const auto [first_block, n_blocks_all] = Utilities::MPI::partial_and_total_sum(n_owned, comm);
+
+    // no face between two ranks anywhere (e.g. all cells on one rank): nothing
+    // to exchange; the empty send_faces/receive_faces make the exchange a
+    // no-op, and a partitioner of an empty index space divides by zero in
+    // Utilities::MPI::compute_index_owner_and_requesters()
+    if (n_blocks_all == 0)
+      return;
 
     // global block numbers of the traces, by cell and face number
     using FaceBlocks = std::array<types::global_dof_index, 2 * dim>;
@@ -1786,6 +1927,21 @@ namespace Portable
     const
   {
     return overlap_communication_computation;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::set_overlap_in_vmult(
+    const bool overlap)
+  {
+    overlap_in_vmult = overlap;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  bool
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_overlap_in_vmult() const
+  {
+    return overlap_in_vmult;
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>

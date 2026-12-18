@@ -8,6 +8,8 @@
 // constrained ones. Optionally the operator is built from a double one by
 // reinit(other), which is destroyed before the operator is applied. With
 // axis_aligned_cells also compute_rhs() against an FEValues assembly.
+// Optionally vmult() overlaps the face trace exchange with the faces between
+// locally owned cells (set_overlap_in_vmult()).
 
 #include <deal.II/dofs/dof_tools.h>
 
@@ -219,7 +221,8 @@ test(const bool overlap,
      const bool deformed,
      const bool axis_aligned_cells,
      const bool constrained,
-     const bool from_double)
+     const bool from_double,
+     const bool overlap_in_vmult)
 {
   using VectorType = DeviceVectorType<Number>;
   using Operator   = Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, Number>;
@@ -296,6 +299,7 @@ test(const bool overlap,
     }
   else
     op.reinit(mapping, dof_handler, constraints, overlap, additional_data);
+  op.set_overlap_in_vmult(overlap_in_vmult);
 
   VectorType src, src_unconstrained, dst, dst_ref, diag_full_ref;
   op.initialize_dof_vector(src);
@@ -389,12 +393,19 @@ test_all(const bool overlap,
          const bool deformed,
          const bool axis_aligned_cells = false,
          const bool constrained        = false,
-         const bool from_double        = false)
+         const bool from_double        = false,
+         const bool overlap_in_vmult   = false)
 {
-  test<2, 1, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
-  test<2, 2, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
-  test<2, 3, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
-  test<3, 1, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
-  test<3, 2, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
-  test<3, 3, Number>(overlap, deformed, axis_aligned_cells, constrained, from_double);
+  test<2, 1, Number>(
+    overlap, deformed, axis_aligned_cells, constrained, from_double, overlap_in_vmult);
+  test<2, 2, Number>(
+    overlap, deformed, axis_aligned_cells, constrained, from_double, overlap_in_vmult);
+  test<2, 3, Number>(
+    overlap, deformed, axis_aligned_cells, constrained, from_double, overlap_in_vmult);
+  test<3, 1, Number>(
+    overlap, deformed, axis_aligned_cells, constrained, from_double, overlap_in_vmult);
+  test<3, 2, Number>(
+    overlap, deformed, axis_aligned_cells, constrained, from_double, overlap_in_vmult);
+  test<3, 3, Number>(
+    overlap, deformed, axis_aligned_cells, constrained, from_double, overlap_in_vmult);
 }
