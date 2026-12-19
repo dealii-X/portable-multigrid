@@ -695,6 +695,23 @@ namespace Portable
            const AffineConstraints<number> &constraints_coarse,
            const AffineConstraints<number> &constraints_fine) override;
 
+    // the 1D prolongation matrix, (i * (p_fine + 1) + j): fine node j of the
+    // coarse function i, for the fused residual restriction of the fine
+    // operator (LaplaceOperatorBK3::setup_residual_restriction())
+    const Kokkos::View<number *, MemorySpace::Default::kokkos_space> &
+    get_prolongation_matrix_1d() const
+    {
+      return prolongation_matrix_1d;
+    }
+
+    // the coarse DoF indices per color, the cells in the order of the colored
+    // graph of the fine operator; invalid for constrained coarse DoFs
+    const std::vector<Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space>> &
+    get_dof_indices_coarse() const
+    {
+      return dof_indices_coarse;
+    }
+
   private:
     void
     prolongate_and_add_internal(

@@ -39,6 +39,18 @@
 //   0          cell-centric outer (optional): 1 also uses the cell-centric
 //                                   kernel for the outer operator in full_number
 //                                   (see cell_centric_outer)
+//   1          fused Chebyshev (optional): 1 fuses the Chebyshev vector updates
+//                                   into the cell-centric DG kernel (see
+//                                   chebyshev_fused)
+//   0          block Jacobi (optional): 1 uses the element-wise block Jacobi
+//                                   (fast diagonalization) as the inner
+//                                   preconditioner of the Chebyshev smoother on
+//                                   the DG level (see block_jacobi)
+//   0          DG smoother degree (optional): Chebyshev degree on the DG level
+//                                   only, 0 uses n_pre_smooth
+//   0          fused restriction (optional): residual and DG->CG restriction
+//                                   in one kernel, 1 colored, 2 atomics (see
+//                                   fused_restriction)
 
 #include <deal.II/base/conditional_ostream.h>
 #include <deal.II/base/convergence_table.h>
@@ -77,6 +89,7 @@
 #include <iostream>
 #include <memory>
 
+#include "multigrid/portable_chebyshev_fused.h"
 #include "multigrid/portable_continuous_transfer.h"
 #include "multigrid/portable_geometric_transfer.h"
 #include "multigrid/portable_polynomial_transfer.h"
@@ -171,6 +184,29 @@ namespace multigrid
   // V-cycle operator in vcycle_number uses it.
   bool cell_centric_outer = false;
 
+  // Fuse the Chebyshev vector updates into the cell-centric DG kernel
+  // (Portable::PreconditionChebyshevFused), the fifteenth command line
+  // argument (0 or 1). Default 1; only has an effect with cell_centric_batch
+  // > 0.
+  bool chebyshev_fused = true;
+
+  // Inner preconditioner of the Chebyshev smoother on the DG level, the
+  // sixteenth command line argument: 0 point Jacobi (default), 1 element-wise
+  // block Jacobi by fast diagonalization (LaplaceOperatorDG::
+  // setup_block_jacobi(), axis-aligned cells only)
+  bool block_jacobi = false;
+
+  // Degree of the Chebyshev smoother on the DG level only, the seventeenth
+  // command line argument; 0 (default) uses n_pre_smooth as on all levels
+  unsigned int dg_smoother_degree = 0;
+
+  // Residual and restriction in one pass of the level operator's cell kernel
+  // (vmult_residual_and_restrict()), the eighteenth command line argument: 0
+  // off (default); on the DG level (needs cell_centric_batch > 0) 1 with the
+  // cells in colors without atomics, 2 in one launch with atomics; on the
+  // p-levels of LaplaceOperatorBK3 for both 1 and 2.
+  unsigned int fused_restriction = 0;
+
   // Relative l2 difference between the cell-centric and the default vmult
   // of a DG operator, for a random vector
   template <typename Operator, typename Number>
@@ -218,7 +254,8 @@ namespace multigrid
     using VectorTypeMG = LinearAlgebra::distributed::Vector<vcycle_number, MemorySpace::Default>;
 
     using SmootherType =
-      PreconditionChebyshev<Portable::LaplaceOperatorBase<dim, VectorTypeMG>, VectorTypeMG>;
+      Portable::PreconditionChebyshevFused<Portable::LaplaceOperatorBase<dim, VectorTypeMG>,
+                                           VectorTypeMG>;
 
   private:
     void
@@ -238,6 +275,12 @@ namespace multigrid
 
     void
     setup_smoothers(const unsigned int n_pre_smooth, const unsigned int n_post_smooth);
+
+    // relative difference of the fused residual restriction of level to the
+    // separate residual and restriction with transfer, on random vectors
+    void
+    check_residual_restriction(const unsigned int                                level,
+                               const Portable::MGTransferBase<dim, vcycle_number> &transfer);
 
     void
     compute_rhs();
@@ -350,13 +393,23 @@ namespace multigrid
       void
       run()
       {
-        parent_problem.mg_transfers[level] = std::make_unique<
+        auto transfer = std::make_unique<
           Portable::PolynomialTransfer<dim, degree_coarse, degree_fine, vcycle_number>>();
+        transfer->reinit(op_coarse, op_fine, constraints_coarse, constraints_fine);
 
-        parent_problem.mg_transfers[level]->reinit(op_coarse,
-                                                   op_fine,
-                                                   constraints_coarse,
-                                                   constraints_fine);
+        // residual and restriction in the cell kernel of the fine operator
+        if constexpr (dim == 3 && degree_coarse >= 1 && degree_coarse < degree_fine)
+          if (fused_restriction > 0)
+            if (auto *bk3 =
+                  dynamic_cast<Portable::LaplaceOperatorBK3<dim, degree_fine, vcycle_number> *>(
+                    parent_problem.level_matrices[level].get()))
+              {
+                bk3->template setup_residual_restriction<degree_coarse>(
+                  transfer->get_prolongation_matrix_1d(), transfer->get_dof_indices_coarse());
+                parent_problem.check_residual_restriction(level, *transfer);
+              }
+
+        parent_problem.mg_transfers[level] = std::move(transfer);
       }
     };
   };
@@ -612,6 +665,14 @@ namespace multigrid
                           << (std::is_same_v<vcycle_number, double> ? "double" : "float")
                           << ") = " << diff << std::endl;
                   }
+                if (block_jacobi)
+                  {
+                    vcycle_operator->setup_block_jacobi();
+                    pcout << "Block Jacobi on the DG level: "
+                          << vcycle_operator->n_block_jacobi_problems()
+                          << " distinct 1D problems, relative error of the block inverse = "
+                          << vcycle_operator->check_block_jacobi() << std::endl;
+                  }
                 if (cell_centric_batch > 0 && !cell_centric_outer)
                   fine_operator->set_cell_centric(false);
                 if (cell_centric_batch > 0)
@@ -693,6 +754,18 @@ namespace multigrid
                                         *level_matrices[level],
                                         level_constraints[level - 1],
                                         level_constraints[level]);
+
+            auto *dg = dynamic_cast<
+              Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, vcycle_number> *>(
+              level_matrices[level].get());
+            if (fused_restriction > 0 && dg != nullptr && dg->get_cell_centric())
+              {
+                dg->setup_residual_restriction(*level_matrices[level - 1],
+                                               level_constraints[level - 1],
+                                               fused_restriction == 1);
+
+                check_residual_restriction(level, *mg_transfers[level]);
+              }
           }
       }
     Kokkos::fence();
@@ -724,8 +797,11 @@ namespace multigrid
         typename SmootherType::AdditionalData smoother_data;
         if (level > 0)
           {
-            smoother_data.smoothing_range     = 15.;
-            smoother_data.degree              = n_pre_smooth;
+            smoother_data.smoothing_range = 15.;
+            smoother_data.degree =
+              (level == level_matrices.max_level() && dg_smoother_degree > 0) ?
+                dg_smoother_degree :
+                n_pre_smooth;
             smoother_data.eig_cg_n_iterations = 10;
           }
         else
@@ -738,8 +814,58 @@ namespace multigrid
         level_matrices[level]->compute_diagonal();
         smoother_data.preconditioner = level_matrices[level]->get_matrix_diagonal_inverse();
 
-        mg_smoothers[level].initialize(*level_matrices[level], smoother_data);
+        mg_smoothers[level].initialize(*level_matrices[level],
+                                       smoother_data,
+                                       chebyshev_fused,
+                                       block_jacobi && level == level_matrices.max_level());
       }
+
+    // the fused smoother of the DG level against deal.II's, vmult() and then
+    // step() on a random vector
+    {
+      const unsigned int level = level_matrices.max_level();
+      if (mg_smoothers[level].is_fused())
+        {
+          typename SmootherType::AdditionalData smoother_data;
+          smoother_data.smoothing_range     = 15.;
+          smoother_data.degree              = dg_smoother_degree > 0 ? dg_smoother_degree : n_pre_smooth;
+          smoother_data.eig_cg_n_iterations = 10;
+          smoother_data.preconditioner      = level_matrices[level]->get_matrix_diagonal_inverse();
+          SmootherType reference;
+          reference.initialize(*level_matrices[level],
+                               smoother_data,
+                               false,
+                               mg_smoothers[level].uses_block_jacobi());
+
+          VectorTypeMG rhs, x, x_ref;
+          level_matrices[level]->initialize_dof_vector(rhs);
+          x.reinit(rhs);
+          x_ref.reinit(rhs);
+          LinearAlgebra::ReadWriteVector<vcycle_number> rw(rhs.locally_owned_elements());
+          std::mt19937                                  gen(7);
+          std::uniform_real_distribution<double>        dist(-1., 1.);
+          for (const auto i : rhs.locally_owned_elements())
+            rw[i] = dist(gen);
+          rhs.import_elements(rw, VectorOperation::insert);
+
+          mg_smoothers[level].vmult(x, rhs);
+          reference.vmult(x_ref, rhs);
+          const double norm_vmult = x_ref.l2_norm();
+          VectorTypeMG diff(x);
+          diff -= x_ref;
+          const double diff_vmult = diff.l2_norm() / norm_vmult;
+
+          mg_smoothers[level].step(x, rhs);
+          reference.step(x_ref, rhs);
+          diff = x;
+          diff -= x_ref;
+          const double diff_step = diff.l2_norm() / x_ref.l2_norm();
+
+          pcout << "Fused Chebyshev smoother on level " << level
+                << ": relative difference to deal.II's, vmult = " << diff_vmult
+                << ", step = " << diff_step << std::endl;
+        }
+    }
 
     if (mg_cycle == "mj" || mg_cycle == "ms")
       {
@@ -760,7 +886,9 @@ namespace multigrid
             smoother_data.eig_cg_n_iterations = 10;
             smoother_data.preconditioner =
               level_matrices[level]->get_matrix_diagonal_inverse();
-            transfer_smoothers[level].initialize(*level_matrices[level], smoother_data);
+            transfer_smoothers[level].initialize(*level_matrices[level],
+                                                 smoother_data,
+                                                 chebyshev_fused);
           }
       }
 
@@ -769,6 +897,41 @@ namespace multigrid
 
     time_details << "Setup smoothers   (CPU/wall) " << time.cpu_time() << "s/" << time.wall_time()
                  << 's' << std::endl;
+  }
+
+  template <int dim, int fe_degree>
+  void
+  LaplaceProblem<dim, fe_degree>::check_residual_restriction(
+    const unsigned int                                level,
+    const Portable::MGTransferBase<dim, vcycle_number> &transfer)
+  {
+    const auto  &op = *level_matrices[level];
+    VectorTypeMG x, d, t, coarse_separate, coarse_fused;
+    op.initialize_dof_vector(x);
+    d.reinit(x);
+    t.reinit(x);
+    level_matrices[level - 1]->initialize_dof_vector(coarse_separate);
+    coarse_fused.reinit(coarse_separate);
+    for (VectorTypeMG *v : {&x, &d})
+      {
+        LinearAlgebra::ReadWriteVector<vcycle_number> rw(v->locally_owned_elements());
+        std::mt19937                                  gen(v == &x ? 3 : 5);
+        std::uniform_real_distribution<double>        dist(-1., 1.);
+        for (const auto i : v->locally_owned_elements())
+          rw[i] = dist(gen);
+        v->import_elements(rw, VectorOperation::insert);
+      }
+    op.vmult(t, x);
+    t.sadd(-1.0, 1.0, d);
+    coarse_separate = 0;
+    transfer.restrict_and_add(coarse_separate, t);
+    coarse_fused = 0;
+    op.vmult_residual_and_restrict(coarse_fused, d, x);
+    const double norm = coarse_separate.l2_norm();
+    coarse_fused -= coarse_separate;
+    pcout << "Fused residual restriction on level " << level << " (" << op.m()
+          << " DoFs): relative difference to the separate one = "
+          << (norm > 0. ? coarse_fused.l2_norm() / norm : coarse_fused.l2_norm()) << std::endl;
   }
 
   template <int dim, int fe_degree>
@@ -1277,6 +1440,14 @@ main(int argc, char *argv[])
         cell_centric_threads = std::atoi(argv[13]);
       if (argc > 14)
         cell_centric_outer = std::atoi(argv[14]) == 1;
+      if (argc > 15)
+        chebyshev_fused = std::atoi(argv[15]) == 1;
+      if (argc > 16)
+        block_jacobi = std::atoi(argv[16]) == 1;
+      if (argc > 17)
+        dg_smoother_degree = std::atoi(argv[17]);
+      if (argc > 18)
+        fused_restriction = std::atoi(argv[18]);
 
       AssertThrow(coarse_granularity > 0, ExcMessage("coarse_granularity must be positive."));
       AssertThrow(mg_cycle == "v" || mg_cycle == "mx" || mg_cycle == "mj" || mg_cycle == "ms" ||
@@ -1302,6 +1473,11 @@ main(int argc, char *argv[])
                   << "Cell-centric DG (cells/team):   " << cell_centric_batch << std::endl
                   << "Cell-centric threads per cell:  " << cell_centric_threads << std::endl
                   << "Cell-centric outer operator:    " << cell_centric_outer << std::endl
+                  << "Fused Chebyshev updates:        " << chebyshev_fused << std::endl
+                  << "Block Jacobi on the DG level:   " << block_jacobi << std::endl
+                  << "Fused DG residual restriction:  " << fused_restriction << std::endl
+                  << "Chebyshev degree on DG level:   "
+                  << (dg_smoother_degree > 0 ? dg_smoother_degree : n_pre_smooth) << std::endl
                   << std::endl;
 
       LaplaceRunTime<dimension, minimal_degree, maximal_degree> run(
