@@ -626,7 +626,8 @@ main(int argc, char **argv)
                 << exc.what() << std::endl
                 << "Aborting!" << std::endl
                 << "----------------------------------------------------" << std::endl;
-      return 1;
+      // the other ranks wait for this one: end them too
+      MPI_Abort(MPI_COMM_WORLD, 1);
     }
   catch (...)
     {
@@ -636,7 +637,7 @@ main(int argc, char **argv)
       std::cerr << "Unknown exception!" << std::endl
                 << "Aborting!" << std::endl
                 << "----------------------------------------------------" << std::endl;
-      return 1;
+      MPI_Abort(MPI_COMM_WORLD, 1);
     }
 
   return 0;
