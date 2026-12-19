@@ -46,6 +46,136 @@ namespace BK3
     using CellFaceView = Kokkos::View<unsigned int ***, MemorySpace::Default::kokkos_space>;
 
     // Scratch entries of one cell, see compute_cell_centric()
+    // Element-wise block-Jacobi preconditioner by fast diagonalization: the
+    // block of a cell is A_K = M_2 x M_1 x L_0 + M_2 x L_1 x M_0 + L_2 x M_1 x
+    // M_0 with the 1D mass matrices M_d and the 1D interior-penalty matrices
+    // L_d (stiffness plus the face terms of the cell's two faces in direction
+    // d); with the generalized eigenvectors L_d S_d = M_d S_d Lambda_d,
+    // S_d^T M_d S_d = I:
+    //   A_K^{-1} = (S_2 x S_1 x S_0) (Lambda_0 + Lambda_1 + Lambda_2)^{-1}
+    //              (S_2 x S_1 x S_0)^T.
+    // The distinct 1D problems are stored once: eigenvectors(u * nm^2 + i *
+    // nm + a) = S(i, a) (row i: shape function), eigenvalues(u * nm + a), and
+    // the cell's problem in direction d is u = index(d, cell).
+    template <typename Number>
+    struct BlockJacobiData
+    {
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>        eigenvectors;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>        eigenvalues;
+      Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space> index;
+    };
+
+    // values(e) <- A_K^{-1} values(e) for the c_n cells cell_of(e) of the
+    // team, values(e) holding nm^3 entries in lexicographic order (x
+    // fastest). Contains team barriers: call with the whole team.
+    template <int nm, typename Number, typename Member, typename ValuesOf, typename CellOf>
+    KOKKOS_INLINE_FUNCTION void
+    apply_fast_diagonalization(const Member                  &team_member,
+                               const BlockJacobiData<Number> &data,
+                               const int                      c_n,
+                               const ValuesOf                &values,
+                               const CellOf                  &cell_of)
+    {
+      constexpr int nm2 = nm * nm;
+      constexpr int nm3 = nm2 * nm;
+
+      const int threadIdx = team_member.team_rank();
+      const int blockSize = team_member.team_size();
+
+      // one sweep along direction d, with S^T (forward) or S (backward); each
+      // thread transforms one line in place
+      const auto sweep = [&](const int d, const bool forward)
+      {
+        for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
+          {
+            const int e      = tid / nm2;
+            const int l      = tid % nm2;
+            const int stride = d == 0 ? 1 : d == 1 ? nm : nm2;
+            const int start  = d == 0 ? l * nm : d == 1 ? (l / nm) * nm2 + l % nm : l;
+
+            const Number *S =
+              data.eigenvectors.data() + std::size_t(data.index(d, cell_of(e))) * nm2;
+            Number *v = values(e) + start;
+
+            Number in[nm];
+            for (int i = 0; i < nm; ++i)
+              in[i] = v[i * stride];
+            for (int a = 0; a < nm; ++a)
+              {
+                Number sum = 0;
+                if (forward)
+                  for (int i = 0; i < nm; ++i)
+                    sum += S[i * nm + a] * in[i];
+                else
+                  for (int i = 0; i < nm; ++i)
+                    sum += S[a * nm + i] * in[i];
+                v[a * stride] = sum;
+              }
+          }
+        team_member.team_barrier();
+      };
+
+      for (int d = 0; d < 3; ++d)
+        sweep(d, true);
+
+      for (int tid = threadIdx; tid < c_n * nm3; tid += blockSize)
+        {
+          const int    e    = tid / nm3;
+          const int    idx  = tid % nm3;
+          const int    cell = cell_of(e);
+          const Number lambda =
+            data.eigenvalues[std::size_t(data.index(0, cell)) * nm + idx % nm] +
+            data.eigenvalues[std::size_t(data.index(1, cell)) * nm + (idx / nm) % nm] +
+            data.eigenvalues[std::size_t(data.index(2, cell)) * nm + idx / nm2];
+          values(e)[idx] /= lambda;
+        }
+      team_member.team_barrier();
+
+      for (int d = 0; d < 3; ++d)
+        sweep(d, false);
+    }
+
+    // Chebyshev update fused into the store of the cell-centric kernel: with
+    // rhs != nullptr, the kernel computes for each DoF i of a cell, with
+    // x = vector_in and (A x)_i from the cell and face integrals,
+    //   vector_out[i] = factor2 * diagonal_inverse[i] * (rhs[i] - (A x)_i)
+    //                   + (1 + factor1) * x[i] - factor1 * vector_out[i],
+    // the last term only with use_old (vector_out holds x_old on entry and
+    // receives x_new). All DoFs of a DG cell belong to that cell only, so (A
+    // x)_i is complete at the end of the cell and no other team reads or
+    // writes vector_out[i]. With rhs == nullptr: vector_out[i] = (A x)_i.
+    // With use_block_jacobi, diagonal_inverse[i] * (rhs[i] - (A x)_i) is
+    // replaced by the block-Jacobi preconditioner applied to the cell's
+    // residual, see BlockJacobiData.
+    template <typename Number>
+    struct ChebyshevUpdate
+    {
+      const Number           *rhs              = nullptr;
+      const Number           *diagonal_inverse = nullptr;
+      Number                  factor1          = 0;
+      Number                  factor2          = 0;
+      bool                    use_old          = false;
+      bool                    use_block_jacobi = false;
+      BlockJacobiData<Number> block_jacobi;
+    };
+
+    // Residual and restriction fused into the store of the cell-centric
+    // kernel (as ExaDG's vmult_residual_and_restrict_to_fe()): for each DoF i
+    // of a cell, r_i = rhs[i] - (A x)_i is complete at the end of the cell
+    // (all DoFs of a DG cell belong to that cell), and the restriction to the
+    // continuous space of the same degree adds it to the coarse DoF at the
+    // same position, coarse[coarse_dofs(i, cell)] += r_i (invalid index:
+    // constrained coarse DoF, skipped). With atomic == false the caller
+    // guarantees that the cells of one launch share no coarse DoF.
+    template <typename Number>
+    struct ResidualRestriction
+    {
+      const Number                                                     *rhs    = nullptr;
+      Number                                                           *coarse = nullptr;
+      Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space> coarse_dofs;
+      bool                                                              atomic = true;
+    };
+
     template <int nm, int nq>
     constexpr int
     cell_centric_scratch_per_cell()
@@ -62,7 +192,12 @@ namespace BK3
       return nm * nq + nq * nq + 4 * nq + 4 * nm;
     }
 
-    template <int dim, int nm, int nq, typename Number>
+    template <int  dim,
+              int  nm,
+              int  nq,
+              typename Number,
+              bool use_block_jacobi     = false,
+              bool residual_restriction = false>
     void
     compute_cell_centric(
       const DeviceView<Number> shape_values,
@@ -93,10 +228,19 @@ namespace BK3
       // constrained DoFs: one index load per cell instead of one per DoF
       const bool contiguous_dofs = false,
       // without the fence the kernel runs asynchronously
-      const bool fence = true)
+      const bool fence = true,
+      // fused Chebyshev update instead of the plain store, see
+      // ChebyshevUpdate
+      const ChebyshevUpdate<Number> cheby = {},
+      // residual and restriction instead of the store, see
+      // ResidualRestriction; only with the template argument
+      // residual_restriction
+      const ResidualRestriction<Number> restriction = {})
     {
       if (n_cells == 0)
         return;
+      Assert(use_block_jacobi == (cheby.rhs != nullptr && cheby.use_block_jacobi),
+             ExcMessage("Template argument use_block_jacobi does not match cheby"));
 
       static_assert(dim == 3, "The cell-centric kernel is only implemented for dim == 3");
       static_assert(nm <= nq, "The cell-centric kernel needs nm <= nq");
@@ -725,27 +869,87 @@ namespace BK3
                 }
               team_member.team_barrier();
 
-              // step 12: write the cell's entries of the destination vector
+              // step 12 with block Jacobi: preconditioned residual in values
+              // block Jacobi is a template parameter: its code costs registers
+              // in the other variants
+              if constexpr (use_block_jacobi)
+                {
+                  for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
+                    {
+                      const int e    = tid / nm2;
+                      const int j    = (tid % nm2) / nm;
+                      const int i    = tid % nm;
+                      const int cell = cell_list(list_offset + first_cell + e);
+                      for (int k = 0; k < nm; ++k)
+                        {
+                          const int          local_idx = k * nm2 + j * nm + i;
+                          const unsigned int dof_index = contiguous_dofs ?
+                                                           dof_indices(0, cell) + local_idx :
+                                                           dof_indices(local_idx, cell);
+                          values(e)[local_idx] =
+                            dof_index == numbers::invalid_unsigned_int ?
+                              Number(0) :
+                              cheby.rhs[dof_index] - values(e)[local_idx];
+                        }
+                    }
+                  team_member.team_barrier();
+                  apply_fast_diagonalization<nm>(team_member,
+                                                 cheby.block_jacobi,
+                                                 c_n,
+                                                 values,
+                                                 [&](const int e) {
+                                                   return cell_list(list_offset + first_cell +
+                                                                    e);
+                                                 });
+                }
+
+              // step 12: write the cell's entries of the destination vector,
+              // or apply the Chebyshev update to them
               for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
                 {
                   const int e    = tid / nm2;
                   const int j    = (tid % nm2) / nm;
                   const int i    = tid % nm;
                   const int cell = cell_list(list_offset + first_cell + e);
-                  if (contiguous_dofs)
+                  for (int k = 0; k < nm; ++k)
                     {
-                      Number *out = vector_out.data() + dof_indices(0, cell);
-                      for (int k = 0; k < nm; ++k)
-                        out[k * nm2 + j * nm + i] = values(e)[k * nm2 + j * nm + i];
+                      const int          local_idx = k * nm2 + j * nm + i;
+                      const unsigned int dof_index = contiguous_dofs ?
+                                                       dof_indices(0, cell) + local_idx :
+                                                       dof_indices(local_idx, cell);
+                      if (dof_index == numbers::invalid_unsigned_int)
+                        continue;
+                      const Number ax = values(e)[local_idx];
+                      if constexpr (residual_restriction)
+                        {
+                          const Number       r = restriction.rhs[dof_index] - ax;
+                          const unsigned int c = restriction.coarse_dofs(local_idx, cell);
+                          if (c != numbers::invalid_unsigned_int)
+                            {
+                              if (restriction.atomic)
+                                Kokkos::atomic_add(&restriction.coarse[c], r);
+                              else
+                                restriction.coarse[c] += r;
+                            }
+                        }
+                      else if (cheby.rhs == nullptr)
+                        vector_out[dof_index] = ax;
+                      else
+                        {
+                          // same order of operations as deal.II's
+                          // PreconditionChebyshev for device vectors
+                          Number x_new;
+                          if constexpr (use_block_jacobi)
+                            x_new = cheby.factor2 * ax; // values hold P^{-1} r
+                          else
+                            x_new = cheby.factor2 * cheby.diagonal_inverse[dof_index] *
+                                    (cheby.rhs[dof_index] - ax);
+                          if (cheby.use_old)
+                            x_new -= cheby.factor1 * vector_out[dof_index];
+                          x_new += (Number(1) + cheby.factor1) * vector_in[dof_index];
+                          vector_out[dof_index] = x_new;
+                        }
                     }
-                  else
-                    for (int k = 0; k < nm; ++k)
-                      {
-                        const int          local_idx = k * nm2 + j * nm + i;
-                        const unsigned int dof_index = dof_indices(local_idx, cell);
-                        if (dof_index != numbers::invalid_unsigned_int)
-                          vector_out[dof_index] = values(e)[local_idx];
-                      }
                 }
               team_member.team_barrier();
             }
@@ -890,6 +1094,72 @@ namespace BK3
               buffer(std::size_t(i_face) * 2 * nf + nf + q * nq + p) = d;
             }
         });
+    }
+
+
+
+    // dst = P^{-1} src with the block-Jacobi preconditioner of
+    // BlockJacobiData, on the n_cells owned cells, n_cells_per_batch cells
+    // per team. Synchronous.
+    template <int nm, typename Number>
+    void
+    apply_block_jacobi(const DeviceView<Number>       src,
+                       DeviceView<Number>             dst,
+                       const DoFIndicesView           dof_indices,
+                       const bool                     contiguous_dofs,
+                       const BlockJacobiData<Number> &data,
+                       const unsigned int             n_cells,
+                       const unsigned int             n_cells_per_batch = 4)
+    {
+      constexpr int nm2 = nm * nm;
+      constexpr int nm3 = nm2 * nm;
+      if (n_cells == 0)
+        return;
+
+      const int batch     = std::max(1u, std::min(n_cells_per_batch, n_cells));
+      const int n_batches = (n_cells + batch - 1) / batch;
+      const int shmem     = batch * nm3 * sizeof(Number);
+
+      using member_type = Kokkos::TeamPolicy<>::member_type;
+      Kokkos::TeamPolicy<> policy(n_batches, batch * nm2);
+      policy.set_scratch_size(0, Kokkos::PerTeam(shmem));
+
+      Kokkos::parallel_for(
+        "BK3::DG::apply_block_jacobi",
+        policy,
+        KOKKOS_LAMBDA(member_type team_member) {
+          Number   *scratch    = (Number *)team_member.team_shmem().get_shmem(shmem);
+          const int first_cell = team_member.league_rank() * batch;
+          const int c_n        = Kokkos::min<int>(batch, int(n_cells) - first_cell);
+          const int threadIdx  = team_member.team_rank();
+          const int blockSize  = team_member.team_size();
+
+          const auto values  = [&](const int e) { return scratch + e * nm3; };
+          const auto cell_of = [&](const int e) { return first_cell + e; };
+          const auto dof_of  = [&](const int cell, const int local_idx) -> unsigned int
+          {
+            return contiguous_dofs ? dof_indices(0, cell) + local_idx :
+                                     dof_indices(local_idx, cell);
+          };
+
+          for (int tid = threadIdx; tid < c_n * nm3; tid += blockSize)
+            {
+              const unsigned int dof = dof_of(cell_of(tid / nm3), tid % nm3);
+              values(tid / nm3)[tid % nm3] =
+                dof == numbers::invalid_unsigned_int ? Number(0) : src[dof];
+            }
+          team_member.team_barrier();
+
+          apply_fast_diagonalization<nm>(team_member, data, c_n, values, cell_of);
+
+          for (int tid = threadIdx; tid < c_n * nm3; tid += blockSize)
+            {
+              const unsigned int dof = dof_of(cell_of(tid / nm3), tid % nm3);
+              if (dof != numbers::invalid_unsigned_int)
+                dst[dof] = values(tid / nm3)[tid % nm3];
+            }
+        });
+      Kokkos::fence();
     }
   } // namespace DG
 } // namespace BK3
