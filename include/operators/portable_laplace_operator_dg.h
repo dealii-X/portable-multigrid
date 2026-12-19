@@ -15,12 +15,20 @@
 
 #include <deal.II/grid/grid_tools.h>
 
+#include <deal.II/base/polynomial.h>
+
+#include <deal.II/lac/tensor_product_matrix.h>
+
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <random>
+#include <tuple>
 
 #include "base/portable_laplace_operator_base.h"
+#include "kernels/laplace_dg_cell_centric_kernel.h"
 #include "kernels/laplace_dg_diagonal_kernel.h"
 #include "kernels/laplace_dg_kokkos_kernels.h"
 #include "kernels/laplace_dg_kokkos_kernels_abstracted.h"
@@ -144,7 +152,13 @@ namespace Portable
     exchange_face_traces_start() const;
 
     void
-    exchange_face_traces_finish() const;
+    exchange_face_traces_finish(const bool unpack = true) const;
+
+    // the second half of exchange_face_traces_start(): post the MPI messages
+    // of the packed send buffer. Public because nvcc rejects a KOKKOS_LAMBDA
+    // inside a private member function (in start())
+    void
+    post_face_trace_messages() const;
 
     // rhs_i = value * integral of phi_i over the owned cells, 0 on the
     // constrained DoFs; requires AdditionalData::axis_aligned_cells
@@ -174,6 +188,97 @@ namespace Portable
 
     bool
     get_overlap_in_vmult() const;
+
+    // Evaluate vmult() in a single cell-centric kernel (each cell computes
+    // its cell and face integrals, reading the DoFs of its neighbors, see
+    // BK3::DG::compute_cell_centric()) instead of the cell, face and
+    // distribute kernels. n_cells_per_batch cells per team, 0 selects a
+    // default. With neighbors on other MPI ranks, the traces of the faces to
+    // them are computed from the DoFs (BK3::DG::compute_face_traces()) and
+    // exchanged; with set_overlap_in_vmult(), the cells without such faces
+    // are computed while the traces are in flight. Only for dim == 3.
+    // Default false.
+    void
+    set_cell_centric(const bool         cell_centric,
+                     const unsigned int n_cells_per_batch = 0,
+                     const unsigned int threads_per_cell  = 0);
+
+    bool
+    get_cell_centric() const;
+
+    // true with the cell-centric kernel (set_cell_centric()) and without
+    // constrained DoFs
+    bool
+    supports_vmult_chebyshev_update() const override;
+
+    // see LaplaceOperatorBase::vmult_chebyshev_update(); the update is done
+    // in the store of the cell-centric kernel, see BK3::DG::ChebyshevUpdate
+    void
+    vmult_chebyshev_update(
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &x_old,
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &x,
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &rhs,
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> *diagonal_inverse,
+      const Number                                                            factor1,
+      const Number                                                            factor2,
+      const bool use_old) const override;
+
+    // Set up the element-wise block-Jacobi preconditioner by fast
+    // diagonalization (see BK3::DG::BlockJacobiData), as in ExaDG's
+    // LaplaceOperatorDG: the 1D mass and interior-penalty matrices of each
+    // cell, the latter with the penalty and consistency terms of the cell's
+    // faces with the exterior value zero (Dirichlet boundaries, boundary id
+    // 0, with the mirror value -u: twice the penalty and the full
+    // consistency term; other boundaries: no face terms, as in the
+    // operator). Exact for the axis-aligned cells it requires
+    // (AdditionalData::axis_aligned_cells). dim == 3 only.
+    void
+    setup_block_jacobi();
+
+    bool
+    supports_block_jacobi() const override;
+
+    void
+    apply_block_jacobi(
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const override;
+
+    // Test of the block inverse: z = P^{-1} r for a random r on a set of
+    // cells without common faces (others zero), then the relative l2
+    // difference of A z and r on these cells, where A z = A_K z_K; zero up to
+    // rounding for an exact block inverse
+    double
+    check_block_jacobi() const;
+
+    // Set up vmult_residual_and_restrict() for the restriction to the
+    // continuous space of the same degree of op_coarse on the same mesh (as
+    // Portable::ContinuousTransfer), with the cell-centric kernel (call
+    // set_cell_centric() first). colored: the cells are split into colors
+    // without common vertices and added without atomics, one launch per
+    // color; otherwise one launch with atomics.
+    void
+    setup_residual_restriction(const OperatorInfoBase<dim>     &op_coarse,
+                               const AffineConstraints<Number> &constraints_coarse,
+                               const bool                       colored = true);
+
+    bool
+    supports_residual_restriction() const override;
+
+    // coarse += R (rhs - A solution) in the cell-centric kernel, see
+    // BK3::DG::ResidualRestriction
+    void
+    vmult_residual_and_restrict(
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &coarse,
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &rhs,
+      const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &solution)
+      const override;
+
+    unsigned int
+    n_restriction_colors() const;
+
+    // number of distinct 1D eigenproblems of the block Jacobi
+    unsigned int
+    n_block_jacobi_problems() const;
 
 
   private:
@@ -254,6 +359,34 @@ namespace Portable
 
     bool overlap_in_vmult = false;
 
+    // see set_cell_centric()
+    bool                  cell_centric                   = false;
+    unsigned int          cell_centric_n_cells_per_batch = 0;
+    unsigned int          cell_centric_threads_per_cell  = 0;
+    BK3::DG::CellFaceView cell_faces;
+    // the DoFs of each owned cell are contiguous and unconstrained
+    bool cell_dofs_contiguous = false;
+
+    // see setup_residual_restriction()
+    Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space> restriction_coarse_dofs;
+    Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space>  restriction_cell_list;
+    std::vector<unsigned int>                                         restriction_color_offsets;
+    bool                                                              restriction_colored = true;
+    bool                                                              restriction_ready   = false;
+
+    // see setup_block_jacobi()
+    BK3::DG::BlockJacobiData<Number> block_jacobi_data;
+    bool                             block_jacobi_ready = false;
+
+    // cells of the cell-centric kernel: those without a face to a cell of
+    // another rank first, the n_owned_cells - n_interior_cells others last
+    Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space> cell_list;
+    unsigned int                                                     n_interior_cells = 0;
+
+    // fill cell_faces from face_info_cpu and receive_faces, and cell_list
+    void
+    setup_cell_faces();
+
     // the MPI requests between exchange_face_traces_start() and _finish()
     mutable std::vector<MPI_Request> trace_requests;
     Kokkos::Array<Kokkos::View<unsigned int *[5], MemorySpace::Default::kokkos_space>, 2> face_info;
@@ -285,7 +418,9 @@ namespace Portable
     vmult_impl(LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
                const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src,
                const bool ghost_exchange_on = true,
-               const bool computation_on    = true) const;
+               const bool computation_on    = true,
+               // only with the cell-centric kernel
+               const BK3::DG::ChebyshevUpdate<Number> &cheby = {}) const;
 
 
     void
@@ -423,6 +558,13 @@ namespace Portable
     face_info_cpu          = other.face_info_cpu;
     n_owned_inner_faces    = other.n_owned_inner_faces;
     overlap_in_vmult       = other.overlap_in_vmult;
+    cell_centric           = other.cell_centric;
+    cell_centric_n_cells_per_batch = other.cell_centric_n_cells_per_batch;
+    cell_centric_threads_per_cell  = other.cell_centric_threads_per_cell;
+    cell_faces             = other.cell_faces;
+    cell_list              = other.cell_list;
+    n_interior_cells       = other.n_interior_cells;
+    cell_dofs_contiguous   = other.cell_dofs_contiguous;
     face_info              = other.face_info;
     trace_partitioner      = other.trace_partitioner;
     send_faces             = other.send_faces;
@@ -555,8 +697,12 @@ namespace Portable
     LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
     const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src,
     const bool                                                              ghost_exchange_on,
-    const bool                                                              computation_on) const
+    const bool                                                              computation_on,
+    const BK3::DG::ChebyshevUpdate<Number>                                 &cheby) const
   {
+    Assert(cheby.rhs == nullptr || cell_centric,
+           ExcMessage("The fused Chebyshev update needs the cell-centric kernel."));
+
     DeviceVector<Number> src_device(src.get_values(), mpi_local_size(src)),
       dst_device(dst.get_values(), mpi_local_size(dst));
 
@@ -578,6 +724,128 @@ namespace Portable
     const unsigned int n_cells          = n_owned_cells;
     const unsigned int n_inner_faces    = face_info_cpu[0].size();
     const unsigned int n_boundary_faces = face_info_cpu[1].size();
+
+    // single cell-centric kernel, see set_cell_centric()
+    if constexpr (!abstracted_kernels && dim == 3 && fe_degree + 1 <= n_q_points_1d)
+      if (cell_centric)
+        {
+          constexpr int nm = fe_degree + 1;
+
+          // the faces to cells of other ranks: compute the own traces from
+          // the DoFs and post the messages
+          const bool exchange = ghost_exchange_on && send_faces.extent(0) > 0;
+          if (exchange)
+            {
+              BK3::DG::compute_face_traces<dim, nm, n_q_points_1d, Number>(
+                shape_data.shape_values,
+                interpolate_quad_to_boundary,
+                src_device,
+                dof_indices,
+                send_faces,
+                trace_send_buffer,
+                cell_dofs_contiguous);
+              post_face_trace_messages();
+            }
+
+          // with overlap, the cells without faces to other ranks while the
+          // traces are in flight, the others after they arrived
+          const bool overlap_cells = exchange && overlap_in_vmult && computation_on;
+
+          if (computation_on && n_cells > 0)
+            {
+              constexpr int nm = fe_degree + 1;
+              constexpr int bytes_per_cell =
+                BK3::DG::cell_centric_scratch_per_cell<nm, n_q_points_1d>() * sizeof(Number);
+              constexpr int bytes_shared =
+                BK3::DG::cell_centric_scratch_shared<nm, n_q_points_1d>() * sizeof(Number);
+              const unsigned int batch =
+                cell_centric_n_cells_per_batch > 0 ?
+                  cell_centric_n_cells_per_batch :
+                  std::max(1, (32768 - bytes_shared) / bytes_per_cell);
+
+              const unsigned int threads = cell_centric_threads_per_cell > 0 ?
+                                             cell_centric_threads_per_cell :
+                                             n_q_points_1d * n_q_points_1d;
+
+              const auto run = [&](const unsigned int first,
+                                   const unsigned int count,
+                                   const bool         fence)
+              {
+                if (cheby.use_block_jacobi)
+                  BK3::DG::compute_cell_centric<dim, nm, n_q_points_1d, Number, true>(
+                  shape_data.shape_values,
+                  shape_data.shape_gradients_collocation,
+                  geometric_transformation_symmetric_cell,
+                  src_device,
+                  dst_device,
+                  interpolate_quad_to_boundary,
+                  dof_indices,
+                  cell_faces,
+                  jacobians_times_normal_inner_face,
+                  jxw_inner_face,
+                  penalty_parameters_inner_face,
+                  jacobians_times_normal_boundary_face,
+                  jxw_boundary_face,
+                  penalty_parameters_boundary_face,
+                  trace_receive_buffer,
+                  cell_list,
+                  first,
+                  count,
+                  batch,
+                  threads,
+                  cell_dofs_contiguous,
+                  fence,
+                  cheby);
+                else
+                  BK3::DG::compute_cell_centric<dim, nm, n_q_points_1d, Number>(
+                  shape_data.shape_values,
+                  shape_data.shape_gradients_collocation,
+                  geometric_transformation_symmetric_cell,
+                  src_device,
+                  dst_device,
+                  interpolate_quad_to_boundary,
+                  dof_indices,
+                  cell_faces,
+                  jacobians_times_normal_inner_face,
+                  jxw_inner_face,
+                  penalty_parameters_inner_face,
+                  jacobians_times_normal_boundary_face,
+                  jxw_boundary_face,
+                  penalty_parameters_boundary_face,
+                  trace_receive_buffer,
+                  cell_list,
+                  first,
+                  count,
+                  batch,
+                  threads,
+                  cell_dofs_contiguous,
+                  fence,
+                  cheby);
+              };
+
+              if (overlap_cells)
+                {
+                  // MPI_Waitall while the interior cells run, the copy of the
+                  // receive buffer (without device-aware MPI) and the
+                  // remaining cells in the same execution space instance
+                  run(0, n_interior_cells, /*fence*/ false);
+                  exchange_face_traces_finish(/*unpack*/ false);
+                  run(n_interior_cells, n_cells - n_interior_cells, /*fence*/ true);
+                }
+              else
+                {
+                  if (exchange)
+                    exchange_face_traces_finish(/*unpack*/ false);
+                  run(0, n_cells, /*fence*/ true);
+                }
+            }
+          else if (exchange)
+            exchange_face_traces_finish(/*unpack*/ false);
+
+          if (ghost_exchange_on)
+            copy_constrained_values(src, dst);
+          return;
+        }
 
     if (computation_on && n_cells > 0)
       {
@@ -832,9 +1100,19 @@ namespace Portable
         });
     }
 
-    // the send buffer is complete and the last unpack has read the receive
-    // buffer, before MPI uses them
-    exec.fence();
+    post_face_trace_messages();
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::post_face_trace_messages() const
+  {
+    if (send_faces.extent(0) == 0)
+      return;
+
+    // the send buffer is complete and the last kernel reading the receive
+    // buffer (unpack or cell-centric kernel) has finished, before MPI uses them
+    Kokkos::fence();
 
 #ifdef DEAL_II_MPI_WITH_DEVICE_SUPPORT
     const Number *send_ptr    = trace_send_buffer.data();
@@ -872,7 +1150,8 @@ namespace Portable
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
   void
-  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::exchange_face_traces_finish() const
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::exchange_face_traces_finish(
+    const bool unpack) const
   {
     const std::size_t n_faces = receive_faces.extent(0);
     if (n_faces == 0)
@@ -890,9 +1169,11 @@ namespace Portable
     trace_requests.clear();
 
 #ifndef DEAL_II_MPI_WITH_DEVICE_SUPPORT
-    Kokkos::deep_copy(trace_receive_buffer, trace_receive_buffer_host);
+    Kokkos::deep_copy(exec, trace_receive_buffer, trace_receive_buffer_host);
 #endif
 
+    // the cell-centric kernel reads the receive buffer directly
+    if (unpack)
     {
       const auto faces  = receive_faces;
       const auto buffer = trace_receive_buffer;
@@ -1942,6 +2223,687 @@ namespace Portable
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_overlap_in_vmult() const
   {
     return overlap_in_vmult;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::set_cell_centric(
+    const bool         cell_centric,
+    const unsigned int n_cells_per_batch,
+    const unsigned int threads_per_cell)
+  {
+    if (cell_centric)
+      {
+        AssertThrow(dim == 3 && fe_degree + 1 <= n_q_points_1d,
+                    ExcMessage("The cell-centric vmult needs dim == 3 and "
+                               "n_q_points_1d >= fe_degree + 1."));
+        for (const auto &faces : face_info_cpu)
+          for (const auto &info : faces)
+            AssertThrow(info[4] == 0,
+                        ExcMessage("The cell-centric vmult needs faces in standard "
+                                   "orientation."));
+        setup_cell_faces();
+      }
+    this->cell_centric                   = cell_centric;
+    this->cell_centric_n_cells_per_batch = n_cells_per_batch;
+    this->cell_centric_threads_per_cell  = threads_per_cell;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  bool
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_cell_centric() const
+  {
+    return cell_centric;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::setup_block_jacobi()
+  {
+    AssertThrow(dim == 3, ExcMessage("The block Jacobi is only implemented for dim == 3"));
+    AssertThrow(axis_aligned_cells,
+                ExcMessage("The block Jacobi needs AdditionalData::axis_aligned_cells"));
+
+    constexpr unsigned int nm = fe_degree + 1;
+    constexpr unsigned int nq = n_q_points_1d;
+
+    // 1D shape functions at the quadrature points, values and derivatives
+    // on the unit interval, as in the kernels
+    const dealii::internal::MatrixFreeFunctions::ShapeInfo<double> shape_info(
+      *quadrature_1d, dof_handler->get_fe());
+    const auto &shape = shape_info.get_shape_data();
+
+    // traces on the left (0) and right (1) end: value and derivative, via
+    // the Lagrange basis in the quadrature points as interpolate_quad_to_boundary
+    std::array<std::array<double, nm>, 2> trace_value, trace_derivative;
+    {
+      const std::vector<Polynomials::Polynomial<double>> basis =
+        Polynomials::generate_complete_Lagrange_basis(quadrature_1d->get_points());
+      std::vector<double> val_and_der(2);
+      for (unsigned int side = 0; side < 2; ++side)
+        for (unsigned int i = 0; i < nm; ++i)
+          {
+            double value = 0, derivative = 0;
+            for (unsigned int q = 0; q < nq; ++q)
+              {
+                basis[q].value(double(side), val_and_der);
+                value += shape.shape_values[i * nq + q] * val_and_der[0];
+                derivative += shape.shape_values[i * nq + q] * val_and_der[1];
+              }
+            trace_value[side][i]      = value;
+            trace_derivative[side][i] = derivative;
+          }
+    }
+
+    // 1D mass and stiffness matrices on the unit interval
+    std::array<double, nm * nm> mass_ref, stiffness_ref;
+    for (unsigned int i = 0; i < nm; ++i)
+      for (unsigned int j = 0; j < nm; ++j)
+        {
+          double m = 0, k = 0;
+          for (unsigned int q = 0; q < nq; ++q)
+            {
+              const double w = quadrature_1d->weight(q);
+              m += w * shape.shape_values[i * nq + q] * shape.shape_values[j * nq + q];
+              k += w * shape.shape_gradients[i * nq + q] * shape.shape_gradients[j * nq + q];
+            }
+          mass_ref[i * nm + j]      = m;
+          stiffness_ref[i * nm + j] = k;
+        }
+
+    // penalty parameters of the operator, and the faces of each cell: kind 0
+    // without face terms, 1 interior face (also to other ranks), 2 Dirichlet
+    const auto penalty_inner =
+      Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), penalty_parameters_inner_face);
+    const auto penalty_boundary =
+      Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), penalty_parameters_boundary_face);
+    std::vector<std::array<std::pair<int, double>, 2 * dim>> faces(n_owned_cells);
+    for (auto &cell_faces_of : faces)
+      cell_faces_of.fill({-1, 0.});
+    for (unsigned int i = 0; i < face_info_cpu[0].size(); ++i)
+      {
+        const auto &info = face_info_cpu[0][i];
+        faces[info[0]][info[2]] = {1, penalty_inner(i)};
+        if (info[1] < n_owned_cells)
+          faces[info[1]][info[3]] = {1, penalty_inner(i)};
+      }
+    for (unsigned int i = 0; i < face_info_cpu[1].size(); ++i)
+      {
+        const auto &info        = face_info_cpu[1][i];
+        faces[info[0]][info[2]] = {info[3] == 0 ? 2 : 0, penalty_boundary(i)};
+      }
+
+    // the distinct 1D problems (h, kind and penalty on both sides)
+    using Key = std::tuple<double, int, double, int, double>;
+    std::map<Key, unsigned int> problems;
+    std::vector<double>         eigenvectors_all, eigenvalues_all;
+
+    block_jacobi_data.index = Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space>(
+      Kokkos::view_alloc("block_jacobi_index", Kokkos::WithoutInitializing), dim, n_owned_cells);
+    auto index_host = Kokkos::create_mirror_view(block_jacobi_data.index);
+
+    const auto &triangulation = dof_handler->get_triangulation();
+    for (unsigned int c = 0; c < n_owned_cells; ++c)
+      {
+        const Tensor<1, dim> h =
+          reference_extents(typename Triangulation<dim>::cell_iterator(&triangulation,
+                                                                       cell_local_info[c].first,
+                                                                       cell_local_info[c].second));
+        for (unsigned int d = 0; d < dim; ++d)
+          {
+            const auto &[kind_0, sigma_0] = faces[c][2 * d];
+            const auto &[kind_1, sigma_1] = faces[c][2 * d + 1];
+            AssertThrow(kind_0 >= 0 && kind_1 >= 0, ExcInternalError());
+            const Key key{h[d],
+                          kind_0,
+                          kind_0 > 0 ? sigma_0 : 0.,
+                          kind_1,
+                          kind_1 > 0 ? sigma_1 : 0.};
+
+            const auto [it, inserted] = problems.try_emplace(key, problems.size());
+            index_host(d, c)          = it->second;
+            if (!inserted)
+              continue;
+
+            std::array<double, nm * nm> mass, laplace;
+            for (unsigned int i = 0; i < nm * nm; ++i)
+              {
+                mass[i]    = h[d] * mass_ref[i];
+                laplace[i] = stiffness_ref[i] / h[d];
+              }
+            for (unsigned int side = 0; side < 2; ++side)
+              {
+                const auto &[kind, sigma] = faces[c][2 * d + side];
+                if (kind == 0)
+                  continue;
+                // interior: sigma u v - 1/2 (du/dn v + u dv/dn), Dirichlet
+                // with the mirror value -u: 2 sigma u v - (du/dn v + u dv/dn)
+                const double factor    = kind == 2 ? 2. : 1.;
+                const double normal    = (side == 1 ? 1. : -1.) / h[d];
+                const double avg_scale = 0.5 * factor * normal;
+                for (unsigned int i = 0; i < nm; ++i)
+                  for (unsigned int j = 0; j < nm; ++j)
+                    laplace[i * nm + j] +=
+                      factor * sigma * trace_value[side][i] * trace_value[side][j] -
+                      avg_scale * (trace_derivative[side][i] * trace_value[side][j] +
+                                   trace_value[side][i] * trace_derivative[side][j]);
+              }
+
+            std::array<double, nm * nm> vectors;
+            std::array<double, nm>      values;
+            dealii::internal::TensorProductMatrixSymmetricSum::spectral_assembly<double>(
+              mass.data(), laplace.data(), nm, nm, values.data(), vectors.data());
+
+            // S^T M S = I and S^T L S = Lambda with S(i, a) = vectors[i * nm + a]
+            for (unsigned int a = 0; a < nm; ++a)
+              for (unsigned int b = 0; b < nm; ++b)
+                {
+                  double sms = 0, sls = 0;
+                  for (unsigned int i = 0; i < nm; ++i)
+                    for (unsigned int j = 0; j < nm; ++j)
+                      {
+                        sms += vectors[i * nm + a] * mass[i * nm + j] * vectors[j * nm + b];
+                        sls += vectors[i * nm + a] * laplace[i * nm + j] * vectors[j * nm + b];
+                      }
+                  AssertThrow(std::abs(sms - (a == b ? 1. : 0.)) < 1e-8 &&
+                                std::abs(sls - (a == b ? values[a] : 0.)) <
+                                  1e-8 * std::abs(values[nm - 1]),
+                              ExcMessage("Unexpected layout of the generalized eigenvectors"));
+                }
+
+            eigenvectors_all.insert(eigenvectors_all.end(), vectors.begin(), vectors.end());
+            eigenvalues_all.insert(eigenvalues_all.end(), values.begin(), values.end());
+          }
+      }
+
+    const auto to_device = [](const std::vector<double> &data, const std::string &name)
+    {
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space> view(
+        Kokkos::view_alloc(name, Kokkos::WithoutInitializing), data.size());
+      auto host = Kokkos::create_mirror_view(view);
+      for (std::size_t i = 0; i < data.size(); ++i)
+        host(i) = data[i];
+      Kokkos::deep_copy(view, host);
+      return view;
+    };
+    block_jacobi_data.eigenvectors = to_device(eigenvectors_all, "block_jacobi_eigenvectors");
+    block_jacobi_data.eigenvalues  = to_device(eigenvalues_all, "block_jacobi_eigenvalues");
+    Kokkos::deep_copy(block_jacobi_data.index, index_host);
+    Kokkos::fence();
+
+    block_jacobi_ready = true;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  bool
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::supports_block_jacobi() const
+  {
+    return block_jacobi_ready;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  unsigned int
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::n_block_jacobi_problems() const
+  {
+    return block_jacobi_data.eigenvalues.extent(0) / (fe_degree + 1);
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::apply_block_jacobi(
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &dst,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &src) const
+  {
+    AssertThrow(block_jacobi_ready, ExcMessage("Call setup_block_jacobi() first"));
+    if constexpr (dim == 3)
+      {
+        DeviceVector<Number> src_device(src.get_values(), mpi_local_size(src)),
+          dst_device(dst.get_values(), mpi_local_size(dst));
+        BK3::DG::apply_block_jacobi<fe_degree + 1, Number>(src_device,
+                                                           dst_device,
+                                                           dof_indices,
+                                                           cell_dofs_contiguous,
+                                                           block_jacobi_data,
+                                                           n_owned_cells);
+      }
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  double
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::check_block_jacobi() const
+  {
+    using VectorType = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
+
+    // cells without common faces and without faces to other ranks
+    std::vector<char> selected(n_owned_cells, 1);
+    {
+      std::vector<std::vector<unsigned int>> neighbors(n_owned_cells);
+      for (const auto &info : face_info_cpu[0])
+        if (info[1] < n_owned_cells)
+          {
+            neighbors[info[0]].push_back(info[1]);
+            neighbors[info[1]].push_back(info[0]);
+          }
+        else
+          selected[info[0]] = 0;
+      std::vector<char> blocked(n_owned_cells, 0);
+      for (unsigned int c = 0; c < n_owned_cells; ++c)
+        {
+          if (!selected[c] || blocked[c])
+            {
+              selected[c] = 0;
+              continue;
+            }
+          for (const unsigned int n : neighbors[c])
+            blocked[n] = 1;
+        }
+    }
+
+    VectorType r, z, y, mask;
+    initialize_dof_vector(r);
+    z.reinit(r);
+    y.reinit(r);
+    mask.reinit(r);
+
+    // mask and random right-hand side on the owned DoFs, by the DoFs of
+    // the cells (mpi-local indices)
+    {
+      const auto dofs = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), dof_indices);
+      const std::size_t n_local = r.locally_owned_size();
+      Kokkos::View<Number *, Kokkos::HostSpace> mask_host("mask", n_local), r_host("r", n_local);
+      std::mt19937                           gen(13);
+      std::uniform_real_distribution<double> dist(-1., 1.);
+      for (std::size_t i = 0; i < n_local; ++i)
+        r_host(i) = dist(gen);
+      constexpr unsigned int dofs_per_cell = Utilities::pow(fe_degree + 1, dim);
+      for (unsigned int c = 0; c < n_owned_cells; ++c)
+        if (selected[c])
+          for (unsigned int i = 0; i < dofs_per_cell; ++i)
+            {
+              const unsigned int dof =
+                cell_dofs_contiguous ? dofs(0, c) + i : dofs(i, c);
+              if (dof < n_local)
+                mask_host(dof) = 1;
+            }
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space, Kokkos::MemoryUnmanaged>
+        mask_device(mask.get_values(), n_local), r_device(r.get_values(), n_local);
+      Kokkos::deep_copy(mask_device, mask_host);
+      Kokkos::deep_copy(r_device, r_host);
+      Kokkos::fence();
+    }
+
+    apply_block_jacobi(z, r);
+    z.scale(mask);
+    vmult(y, z);
+    y -= r;
+    y.scale(mask);
+    r.scale(mask);
+    // no cell selected (e.g. all cells with faces to other ranks): no test
+    const double norm = r.l2_norm();
+    return norm > 0. ? y.l2_norm() / norm : 0.;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::setup_residual_restriction(
+    const OperatorInfoBase<dim>     &op_coarse,
+    const AffineConstraints<Number> &constraints_coarse,
+    const bool                       colored)
+  {
+    AssertThrow(cell_centric,
+                ExcMessage("The fused residual restriction needs set_cell_centric() first"));
+
+    const DoFHandler<dim> &dof_handler_coarse = op_coarse.get_dof_handler();
+    const auto            &fe_coarse          = dof_handler_coarse.get_fe();
+    constexpr unsigned int dofs_per_cell      = Utilities::pow(fe_degree + 1, dim);
+    AssertThrow(fe_coarse.n_dofs_per_cell() == dofs_per_cell && fe_coarse.degree == fe_degree,
+                ExcMessage("The fused restriction needs a continuous space of the same degree"));
+    AssertThrow(&dof_handler_coarse.get_triangulation() == &dof_handler->get_triangulation(),
+                ExcMessage("The coarse space must live on the same triangulation"));
+
+    std::vector<unsigned int> lexicographic;
+    {
+      const Quadrature<1> dummy_quadrature(std::vector<Point<1>>(1, Point<1>()));
+      dealii::internal::MatrixFreeFunctions::ShapeInfo<double> shape_info;
+      shape_info.reinit(dummy_quadrature, fe_coarse, 0);
+      lexicographic = shape_info.lexicographic_numbering;
+    }
+
+    const auto &partitioner_coarse = op_coarse.get_vector_partitioner();
+
+    restriction_coarse_dofs = Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space>(
+      Kokkos::view_alloc("restriction_coarse_dofs", Kokkos::WithoutInitializing),
+      dofs_per_cell,
+      n_owned_cells);
+    auto coarse_host = Kokkos::create_mirror_view(restriction_coarse_dofs);
+
+    // vertex DoFs of the cells, for the coloring
+    std::vector<std::array<types::global_dof_index, 1 << dim>> corners(n_owned_cells);
+
+    std::vector<types::global_dof_index> indices(dofs_per_cell);
+    const auto &triangulation = dof_handler->get_triangulation();
+    for (unsigned int c = 0; c < n_owned_cells; ++c)
+      {
+        const typename DoFHandler<dim>::cell_iterator cell(&triangulation,
+                                                           cell_local_info[c].first,
+                                                           cell_local_info[c].second,
+                                                           &dof_handler_coarse);
+        cell->get_dof_indices(indices);
+        for (unsigned int i = 0; i < dofs_per_cell; ++i)
+          {
+            const types::global_dof_index index = indices[lexicographic[i]];
+            coarse_host(i, c) =
+              constraints_coarse.is_constrained(index) ?
+                numbers::invalid_unsigned_int :
+                (partitioner_coarse ? partitioner_coarse->global_to_local(index) : index);
+          }
+        for (unsigned int v = 0; v < (1u << dim); ++v)
+          {
+            unsigned int i = 0, stride = 1;
+            for (unsigned int d = 0; d < dim; ++d, stride *= fe_degree + 1)
+              if (v & (1u << d))
+                i += fe_degree * stride;
+            corners[c][v] = indices[lexicographic[i]];
+          }
+      }
+    Kokkos::deep_copy(restriction_coarse_dofs, coarse_host);
+
+    // cells sharing no vertex get the same color (greedy, at most 64 colors),
+    // the cells of a color are added without atomics; one color with atomics
+    std::vector<unsigned int> color(n_owned_cells, 0);
+    unsigned int              n_colors = 1;
+    if (colored)
+      {
+        std::map<types::global_dof_index, std::uint64_t> used;
+        for (unsigned int c = 0; c < n_owned_cells; ++c)
+          {
+            std::uint64_t mask = 0;
+            for (const auto v : corners[c])
+              mask |= used[v];
+            unsigned int col = 0;
+            while (col < 64 && (mask & (std::uint64_t(1) << col)))
+              ++col;
+            AssertThrow(col < 64, ExcMessage("Too many colors"));
+            color[c] = col;
+            n_colors = std::max(n_colors, col + 1);
+            for (const auto v : corners[c])
+              used[v] |= std::uint64_t(1) << col;
+          }
+      }
+
+    restriction_color_offsets.assign(n_colors + 1, 0);
+    for (unsigned int c = 0; c < n_owned_cells; ++c)
+      ++restriction_color_offsets[color[c] + 1];
+    for (unsigned int k = 0; k < n_colors; ++k)
+      restriction_color_offsets[k + 1] += restriction_color_offsets[k];
+
+    // within a color, the order of cell_list (cells without faces to other
+    // ranks first)
+    const auto cell_list_host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), cell_list);
+    std::vector<unsigned int> position(restriction_color_offsets.begin(),
+                                       restriction_color_offsets.end() - 1);
+    restriction_cell_list = Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space>(
+      Kokkos::view_alloc("restriction_cell_list", Kokkos::WithoutInitializing), n_owned_cells);
+    auto list_host = Kokkos::create_mirror_view(restriction_cell_list);
+    for (unsigned int i = 0; i < n_owned_cells; ++i)
+      {
+        const unsigned int c                = cell_list_host(i);
+        list_host(position[color[c]]++) = c;
+      }
+    Kokkos::deep_copy(restriction_cell_list, list_host);
+    Kokkos::fence();
+
+    restriction_colored = colored;
+    restriction_ready   = true;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  bool
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::supports_residual_restriction() const
+  {
+    return restriction_ready && cell_centric;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  unsigned int
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::n_restriction_colors() const
+  {
+    return restriction_color_offsets.empty() ? 0 : restriction_color_offsets.size() - 1;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::vmult_residual_and_restrict(
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &coarse,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &rhs,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &solution) const
+  {
+    AssertThrow(supports_residual_restriction(),
+                ExcMessage("Call setup_residual_restriction() first"));
+
+    if constexpr (dim == 3 && fe_degree + 1 <= n_q_points_1d)
+      {
+        constexpr int nm = fe_degree + 1;
+
+        DeviceVector<Number> src_device(solution.get_values(), mpi_local_size(solution));
+
+        // traces of the faces to other ranks, as in vmult_impl()
+        const bool exchange = send_faces.extent(0) > 0;
+        if (exchange)
+          {
+            BK3::DG::compute_face_traces<dim, nm, n_q_points_1d, Number>(
+              shape_data.shape_values,
+              interpolate_quad_to_boundary,
+              src_device,
+              dof_indices,
+              send_faces,
+              trace_send_buffer,
+              cell_dofs_contiguous);
+            post_face_trace_messages();
+            exchange_face_traces_finish(/*unpack*/ false);
+          }
+
+        constexpr int bytes_per_cell =
+          BK3::DG::cell_centric_scratch_per_cell<nm, n_q_points_1d>() * sizeof(Number);
+        constexpr int bytes_shared =
+          BK3::DG::cell_centric_scratch_shared<nm, n_q_points_1d>() * sizeof(Number);
+        const unsigned int batch   = cell_centric_n_cells_per_batch > 0 ?
+                                       cell_centric_n_cells_per_batch :
+                                       std::max(1, (32768 - bytes_shared) / bytes_per_cell);
+        const unsigned int threads = cell_centric_threads_per_cell > 0 ?
+                                       cell_centric_threads_per_cell :
+                                       n_q_points_1d * n_q_points_1d;
+
+        BK3::DG::ResidualRestriction<Number> restriction;
+        restriction.rhs         = rhs.get_values();
+        restriction.coarse      = coarse.get_values();
+        restriction.coarse_dofs = restriction_coarse_dofs;
+        restriction.atomic      = !restriction_colored;
+
+        // the colors one after the other (same execution space instance)
+        const unsigned int n_colors = n_restriction_colors();
+        for (unsigned int k = 0; k < n_colors; ++k)
+          BK3::DG::compute_cell_centric<dim, nm, n_q_points_1d, Number, false, true>(
+            shape_data.shape_values,
+            shape_data.shape_gradients_collocation,
+            geometric_transformation_symmetric_cell,
+            src_device,
+            src_device, // not written
+            interpolate_quad_to_boundary,
+            dof_indices,
+            cell_faces,
+            jacobians_times_normal_inner_face,
+            jxw_inner_face,
+            penalty_parameters_inner_face,
+            jacobians_times_normal_boundary_face,
+            jxw_boundary_face,
+            penalty_parameters_boundary_face,
+            trace_receive_buffer,
+            restriction_cell_list,
+            restriction_color_offsets[k],
+            restriction_color_offsets[k + 1] - restriction_color_offsets[k],
+            batch,
+            threads,
+            cell_dofs_contiguous,
+            /*fence*/ k + 1 == n_colors,
+            {},
+            restriction);
+        if (n_colors == 0)
+          Kokkos::fence();
+      }
+
+    coarse.compress(VectorOperation::add);
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  bool
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::supports_vmult_chebyshev_update() const
+  {
+    if constexpr (dim == 3 && fe_degree + 1 <= n_q_points_1d)
+      return cell_centric && owned_constrained_dofs.extent(0) == 0;
+    else
+      return false;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::vmult_chebyshev_update(
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>       &x_old,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &x,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> &rhs,
+    const LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> *diagonal_inverse,
+    const Number                                                            factor1,
+    const Number                                                            factor2,
+    const bool                                                              use_old) const
+  {
+    AssertThrow(supports_vmult_chebyshev_update(), ExcNotImplemented());
+    AssertThrow(diagonal_inverse != nullptr || block_jacobi_ready,
+                ExcMessage("Block Jacobi requested but not set up"));
+    Assert(&x_old != &x, ExcMessage("x_old and x must be different vectors"));
+
+    BK3::DG::ChebyshevUpdate<Number> cheby;
+    cheby.rhs = rhs.get_values();
+    if (diagonal_inverse != nullptr)
+      cheby.diagonal_inverse = diagonal_inverse->get_values();
+    else
+      {
+        cheby.use_block_jacobi = true;
+        cheby.block_jacobi     = block_jacobi_data;
+      }
+    cheby.factor1          = factor1;
+    cheby.factor2          = factor2;
+    cheby.use_old          = use_old;
+    vmult_impl<false>(x_old, x, true, true, cheby);
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::setup_cell_faces()
+  {
+    constexpr unsigned int invalid = numbers::invalid_unsigned_int;
+
+    cell_faces = BK3::DG::CellFaceView(Kokkos::view_alloc("cell_faces",
+                                                          Kokkos::WithoutInitializing),
+                                       3,
+                                       2 * dim,
+                                       n_owned_cells);
+    auto cell_faces_host = Kokkos::create_mirror_view(cell_faces);
+    for (unsigned int c = 0; c < n_owned_cells; ++c)
+      for (unsigned int f = 0; f < 2 * dim; ++f)
+        for (unsigned int k = 0; k < 3; ++k)
+          cell_faces_host(k, f, c) = invalid;
+
+    const auto set = [&](const unsigned int cell,
+                         const unsigned int face_no,
+                         const unsigned int entry_0,
+                         const unsigned int entry_1)
+    {
+      AssertThrow(cell < n_owned_cells && face_no < 2 * dim, ExcInternalError());
+      AssertThrow(cell_faces_host(0, face_no, cell) == invalid,
+                  ExcMessage("Face of a cell found twice"));
+      cell_faces_host(0, face_no, cell) = entry_0;
+      cell_faces_host(1, face_no, cell) = entry_1;
+    };
+
+    // inner faces: (face << 2) | side, neighbor (cell << 3) | face number
+    for (unsigned int i = 0; i < face_info_cpu[0].size(); ++i)
+      {
+        const auto &info = face_info_cpu[0][i];
+        AssertThrow(i < (1u << 29) && info[0] < (1u << 28) && info[1] < (1u << 28),
+                    ExcMessage("Too many cells or faces for the cell-centric face table"));
+        set(info[0], info[2], (i << 2) | 0u, (info[1] << 3) | info[3]);
+        if (info[1] < n_owned_cells)
+          set(info[1], info[3], (i << 2) | 1u, (info[0] << 3) | info[2]);
+      }
+    // boundary faces: (face << 2) | 2, boundary id
+    for (unsigned int i = 0; i < face_info_cpu[1].size(); ++i)
+      {
+        const auto &info = face_info_cpu[1][i];
+        set(info[0], info[2], (i << 2) | 2u, info[3]);
+      }
+
+    for (unsigned int c = 0; c < n_owned_cells; ++c)
+      for (unsigned int f = 0; f < 2 * dim; ++f)
+        AssertThrow(cell_faces_host(0, f, c) != invalid,
+                    ExcMessage("Face of a cell without inner or boundary face entry"));
+
+    // faces to ghost cells: block of the ghost's trace in the receive buffer,
+    // receive_faces(block) = (ghost cell, ghost face)
+    {
+      std::map<std::pair<unsigned int, unsigned int>, std::pair<unsigned int, unsigned int>>
+        owned_side;
+      for (const auto &info : face_info_cpu[0])
+        if (info[1] >= n_owned_cells)
+          owned_side[{info[1], info[3]}] = {info[0], info[2]};
+
+      const auto receive_faces_host =
+        Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), receive_faces);
+      AssertThrow(receive_faces_host.extent(0) == owned_side.size(), ExcInternalError());
+      for (unsigned int b = 0; b < receive_faces_host.extent(0); ++b)
+        {
+          const auto it = owned_side.find({receive_faces_host(b, 0), receive_faces_host(b, 1)});
+          AssertThrow(it != owned_side.end(), ExcInternalError());
+          AssertThrow(cell_faces_host(2, it->second.second, it->second.first) == invalid,
+                      ExcInternalError());
+          cell_faces_host(2, it->second.second, it->second.first) = b;
+        }
+    }
+
+    // interior cells first
+    {
+      std::vector<unsigned int> interior, at_rank_boundary;
+      for (unsigned int c = 0; c < n_owned_cells; ++c)
+        {
+          bool remote = false;
+          for (unsigned int f = 0; f < 2 * dim; ++f)
+            remote |= cell_faces_host(2, f, c) != invalid;
+          (remote ? at_rank_boundary : interior).push_back(c);
+        }
+      n_interior_cells = interior.size();
+      interior.insert(interior.end(), at_rank_boundary.begin(), at_rank_boundary.end());
+
+      cell_list = Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space>(
+        Kokkos::view_alloc("cell_list", Kokkos::WithoutInitializing), n_owned_cells);
+      const auto cell_list_host = Kokkos::create_mirror_view(cell_list);
+      for (unsigned int i = 0; i < n_owned_cells; ++i)
+        cell_list_host(i) = interior[i];
+      Kokkos::deep_copy(cell_list, cell_list_host);
+    }
+
+    Kokkos::deep_copy(cell_faces, cell_faces_host);
+    Kokkos::fence();
+
+    const auto dof_indices_host =
+      Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), dof_indices);
+    cell_dofs_contiguous = true;
+    for (unsigned int c = 0; c < n_owned_cells && cell_dofs_contiguous; ++c)
+      for (unsigned int i = 0; i < n_local_dofs; ++i)
+        if (dof_indices_host(0, c) == numbers::invalid_unsigned_int ||
+            dof_indices_host(i, c) != dof_indices_host(0, c) + i)
+          {
+            cell_dofs_contiguous = false;
+            break;
+          }
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
