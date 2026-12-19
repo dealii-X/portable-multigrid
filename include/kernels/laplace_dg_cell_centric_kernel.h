@@ -182,7 +182,9 @@ namespace BK3
     {
       constexpr int nq3 = nq * nq * nq;
       constexpr int nf  = nq * nq;
-      return nq3 + 3 * nq3 + 4 * 6 * nf;
+      // values, 3 gradient arrays, uS, ndS, uO, ndO and the face flux
+      // terms fv, fn, ft0, ft1 (6 faces each)
+      return nq3 + 3 * nq3 + 8 * 6 * nf;
     }
 
     template <int nm, int nq>
@@ -340,83 +342,220 @@ namespace BK3
               const int first_cell = eb * nelmtPerBatch;
               const int c_n        = Kokkos::min(nelmtPerBatch, nelmt - first_cell);
 
-              // step 1: gather the DoF values of the cell
+              // Phases of the batch, separated by one team barrier each (8
+              // without block Jacobi); the independent steps of the cell and
+              // of the neighbors' face values share a phase, and consecutive
+              // sum-factorization steps with the same thread to line
+              // assignment pass their data in registers.
+              //   A: gather + interpolate in z (cell); neighbors' face values
+              //      contracted in normal direction (6a)
+              //   B: interpolate in y (cell); first tangent (6b)
+              //   C: interpolate in x (cell); second tangent / traces (6c)
+              //   D: own face values (3), gradients times geometry (4)
+              //   E: cell integration (5); face gradients and flux (7, 8)
+              //   F: face integration along the tangents (9)
+              //   G: lifting (10) + integrate in x
+              //   H: integrate in y
+              //   I: integrate in z + store / Chebyshev update / restriction
+              const Number *S = s_shape_values;
+              const auto fv  = [&](const int e) { return uS(e) + 24 * nf; };
+              const auto fn  = [&](const int e) { return fv(e) + 6 * nf; };
+              const auto ft0 = [&](const int e) { return fv(e) + 12 * nf; };
+              const auto ft1 = [&](const int e) { return fv(e) + 18 * nf; };
+              const auto cell_of = [&](const int e) {
+                return cell_list(list_offset + first_cell + e);
+              };
+              const auto skip_neighbor = [&](const int f, const int cell) {
+                return (cell_faces(0, f, cell) & 2u) != 0 ||
+                       cell_faces(2, f, cell) != numbers::invalid_unsigned_int;
+              };
+
+              // phase A, cell: thread (j, i) reads the z line of its DoFs
+              // and interpolates it: grads[r nm^2 + j nm + i]
               for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
                 {
                   const int e    = tid / nm2;
-                  const int j    = (tid % nm2) / nm;
-                  const int i    = tid % nm;
-                  const int cell = cell_list(list_offset + first_cell + e);
-                  Number   *v    = values(e);
+                  const int ji   = tid % nm2;
+                  const int cell = cell_of(e);
                   if (contiguous_dofs)
                     {
-                      const Number *in = vector_in.data() + dof_indices(0, cell);
+                      const Number *in = vector_in.data() + dof_indices(0, cell) + ji;
                       for (int k = 0; k < nm; ++k)
-                        v[k * nm2 + j * nm + i] = in[k * nm2 + j * nm + i];
+                        r_p[k] = in[k * nm2];
                     }
                   else
                     for (int k = 0; k < nm; ++k)
                       {
-                        const int          local_idx = k * nm2 + j * nm + i;
-                        const unsigned int dof_index = dof_indices(local_idx, cell);
-                        v[local_idx] = (dof_index == numbers::invalid_unsigned_int) ?
-                                         Number(0) :
-                                         vector_in[dof_index];
+                        const unsigned int dof_index = dof_indices(k * nm2 + ji, cell);
+                        r_p[k] = (dof_index == numbers::invalid_unsigned_int) ?
+                                   Number(0) :
+                                   vector_in[dof_index];
                       }
-                }
-              team_member.team_barrier();
-
-              // step 2: interpolate DoF values to the quadrature points
-              for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
-                {
-                  const int e = tid / nm2;
-                  const int k = (tid % nm2) / nm;
-                  const int j = tid % nm;
-                  for (int i = 0; i < nm; ++i)
-                    r_p[i] = values(e)[k * nm2 + j * nm + i];
-                  for (int p = 0; p < nq; ++p)
-                    {
-                      Number tmp = 0;
-                      for (int i = 0; i < nm; ++i)
-                        tmp += s_shape_values[i * nq + p] * r_p[i];
-                      grads(e)[k * nq * nm + j * nq + p] = tmp;
-                    }
-                }
-              team_member.team_barrier();
-              for (int tid = threadIdx; tid < c_n * nq * nm; tid += blockSize)
-                {
-                  const int e = tid / (nq * nm);
-                  const int k = (tid % (nq * nm)) / nq;
-                  const int p = tid % nq;
-                  for (int j = 0; j < nm; ++j)
-                    r_q[j] = grads(e)[k * nq * nm + j * nq + p];
-                  for (int q = 0; q < nq; ++q)
-                    {
-                      Number tmp = 0;
-                      for (int j = 0; j < nm; ++j)
-                        tmp += s_shape_values[j * nq + q] * r_q[j];
-                      grads(e)[nq3 + k * nq * nq + q * nq + p] = tmp;
-                    }
-                }
-              team_member.team_barrier();
-              for (int tid = threadIdx; tid < c_n * nf; tid += blockSize)
-                {
-                  const int e = tid / nf;
-                  const int q = (tid % nf) / nq;
-                  const int p = tid % nq;
-                  for (int k = 0; k < nm; ++k)
-                    r_r[k] = grads(e)[nq3 + k * nq * nq + q * nq + p];
                   for (int r = 0; r < nq; ++r)
                     {
                       Number tmp = 0;
                       for (int k = 0; k < nm; ++k)
-                        tmp += s_shape_values[k * nq + r] * r_r[k];
-                      values(e)[r * nq * nq + q * nq + p] = tmp;
+                        tmp += S[k * nq + r] * r_p[k];
+                      grads(e)[r * nm2 + ji] = tmp;
+                    }
+                }
+              // phase A, faces: values and reference normal derivatives of
+              // the neighbors at the face DoF positions (b, a), a along the
+              // first tangent, into uO / ndO at f nf + b nq + a
+              for (int tid = threadIdx; tid < c_n * 6 * nm2; tid += blockSize)
+                {
+                  const int e    = tid / (6 * nm2);
+                  const int f    = (tid % (6 * nm2)) / nm2;
+                  const int b    = (tid % nm2) / nm;
+                  const int a    = tid % nm;
+                  const int cell = cell_of(e);
+                  if (skip_neighbor(f, cell))
+                    continue;
+                  const unsigned int nb_info = cell_faces(1, f, cell);
+                  const unsigned int nb      = nb_info >> 3;
+                  const int          nb_face = nb_info & 7u;
+                  const int          dir     = nb_face / 2;
+                  const Number      *db_v    = (nb_face % 2) ? s_db_v1 : s_db_v0;
+                  const Number      *db_d    = (nb_face % 2) ? s_db_d1 : s_db_d0;
+
+                  Number    v      = 0, d = 0;
+                  const int stride = dir == 0 ? 1 : dir == 1 ? nm : nm2;
+                  const int start  = dir == 0 ? (b * nm2 + a * nm) :
+                                     dir == 1 ? (b * nm2 + a) :
+                                                (b * nm + a);
+                  if (contiguous_dofs)
+                    {
+                      const Number *in = vector_in.data() + dof_indices(0, nb) + start;
+                      for (int k = 0; k < nm; ++k)
+                        {
+                          const Number u = in[k * stride];
+                          v += db_v[k] * u;
+                          d += db_d[k] * u;
+                        }
+                    }
+                  else
+                    for (int k = 0; k < nm; ++k)
+                      {
+                        const unsigned int dof_index = dof_indices(start + k * stride, nb);
+                        const Number       u         = (dof_index == numbers::invalid_unsigned_int) ?
+                                                         Number(0) :
+                                                         vector_in[dof_index];
+                        v += db_v[k] * u;
+                        d += db_d[k] * u;
+                      }
+                  uO(e)[f * nf + b * nq + a]  = v;
+                  ndO(e)[f * nf + b * nq + a] = d;
+                }
+              team_member.team_barrier();
+
+              // phase B, cell: thread (r, i) interpolates in y:
+              // grads[nq3 + r nq nm + q nm + i]
+              for (int tid = threadIdx; tid < c_n * nq * nm; tid += blockSize)
+                {
+                  const int e = tid / (nq * nm);
+                  const int r = (tid % (nq * nm)) / nm;
+                  const int i = tid % nm;
+                  for (int j = 0; j < nm; ++j)
+                    r_q[j] = grads(e)[r * nm2 + j * nm + i];
+                  for (int q = 0; q < nq; ++q)
+                    {
+                      Number tmp = 0;
+                      for (int j = 0; j < nm; ++j)
+                        tmp += S[j * nq + q] * r_q[j];
+                      grads(e)[nq3 + r * nq * nm + q * nm + i] = tmp;
+                    }
+                }
+              // phase B, faces: interpolate along the first tangent, in place
+              // (thread (f, b) owns row b)
+              for (int tid = threadIdx; tid < c_n * 6 * nm; tid += blockSize)
+                {
+                  const int e    = tid / (6 * nm);
+                  const int f    = (tid % (6 * nm)) / nm;
+                  const int b    = tid % nm;
+                  const int cell = cell_of(e);
+                  if (skip_neighbor(f, cell))
+                    continue;
+                  Number *uo  = uO(e) + f * nf + b * nq;
+                  Number *ndo = ndO(e) + f * nf + b * nq;
+                  for (int a = 0; a < nm; ++a)
+                    {
+                      r_p[a] = uo[a];
+                      r_q[a] = ndo[a];
+                    }
+                  for (int p = 0; p < nq; ++p)
+                    {
+                      Number v = 0, d = 0;
+                      for (int a = 0; a < nm; ++a)
+                        {
+                          v += S[a * nq + p] * r_p[a];
+                          d += S[a * nq + p] * r_q[a];
+                        }
+                      uo[p]  = v;
+                      ndo[p] = d;
                     }
                 }
               team_member.team_barrier();
 
-              // step 3: values and reference normal derivatives of the cell on
+              // phase C, cell: thread (r, q) interpolates in x: values
+              for (int tid = threadIdx; tid < c_n * nf; tid += blockSize)
+                {
+                  const int e = tid / nf;
+                  const int r = (tid % nf) / nq;
+                  const int q = tid % nq;
+                  for (int i = 0; i < nm; ++i)
+                    r_r[i] = grads(e)[nq3 + r * nq * nm + q * nm + i];
+                  for (int p = 0; p < nq; ++p)
+                    {
+                      Number tmp = 0;
+                      for (int i = 0; i < nm; ++i)
+                        tmp += S[i * nq + p] * r_r[i];
+                      values(e)[r * nq * nq + q * nq + p] = tmp;
+                    }
+                }
+              // phase C, faces: second tangent, in place (thread (f, p) owns
+              // column p), or the received trace
+              for (int tid = threadIdx; tid < c_n * 6 * nq; tid += blockSize)
+                {
+                  const int e    = tid / (6 * nq);
+                  const int f    = (tid % (6 * nq)) / nq;
+                  const int p    = tid % nq;
+                  const int cell = cell_of(e);
+                  if ((cell_faces(0, f, cell) & 2u) != 0)
+                    continue;
+                  Number *uo  = uO(e) + f * nf;
+                  Number *ndo = ndO(e) + f * nf;
+
+                  const unsigned int block = cell_faces(2, f, cell);
+                  if (block != numbers::invalid_unsigned_int)
+                    {
+                      const Number *trace = received_traces.data() + std::size_t(block) * 2 * nf;
+                      for (int q = 0; q < nq; ++q)
+                        {
+                          uo[q * nq + p]  = trace[q * nq + p];
+                          ndo[q * nq + p] = trace[nf + q * nq + p];
+                        }
+                      continue;
+                    }
+                  for (int b = 0; b < nm; ++b)
+                    {
+                      r_p[b] = uo[b * nq + p];
+                      r_q[b] = ndo[b * nq + p];
+                    }
+                  for (int q = 0; q < nq; ++q)
+                    {
+                      Number v = 0, d = 0;
+                      for (int b = 0; b < nm; ++b)
+                        {
+                          v += S[b * nq + q] * r_p[b];
+                          d += S[b * nq + q] * r_q[b];
+                        }
+                      uo[q * nq + p]  = v;
+                      ndo[q * nq + p] = d;
+                    }
+                }
+              team_member.team_barrier();
+
+              // phase D (step 3): values and reference normal derivatives of the cell on
               // its six faces, face point m2 * nq + m1 as in compute_cell()
               for (int tid = threadIdx; tid < c_n * nf; tid += blockSize)
                 {
@@ -455,13 +594,13 @@ namespace BK3
                 }
               // no barrier: step 4 reads values(e) and writes grads(e) only
 
-              // step 4: gradients at the quadrature points times the geometry
+              // phase D (step 4): gradients at the quadrature points times the geometry
               for (int tid = threadIdx; tid < c_n * nf; tid += blockSize)
                 {
                   const int e    = tid / nf;
                   const int r    = (tid % nf) / nq;
                   const int q    = tid % nq;
-                  const int cell = cell_list(list_offset + first_cell + e);
+                  const int cell = cell_of(e);
 
                   const std::size_t tensor_offset = std::size_t(cell) * 6 * nq3;
 
@@ -498,7 +637,8 @@ namespace BK3
                 }
               team_member.team_barrier();
 
-              // step 5: integrate with the gradients of the test functions
+
+              // phase E, cell (step 5): integrate with the gradients of the test functions
               for (int tid = threadIdx; tid < c_n * nf; tid += blockSize)
                 {
                   const int     e  = tid / nf;
@@ -525,135 +665,12 @@ namespace BK3
                       values(e)[r * nq * nq + q * nq + p] = tmp;
                     }
                 }
-              team_member.team_barrier();
 
-              // step 6a: values and reference normal derivatives of the
-              // neighbors on the shared faces, contracted in normal direction
-              // from the neighbor's DoFs, at the face DoF positions (b, a)
-              // with a along the first tangent; stored in grads(e)
-              for (int tid = threadIdx; tid < c_n * 6 * nm2; tid += blockSize)
-                {
-                  const int e    = tid / (6 * nm2);
-                  const int f    = (tid % (6 * nm2)) / nm2;
-                  const int b    = (tid % nm2) / nm;
-                  const int a    = tid % nm;
-                  const int cell = cell_list(list_offset + first_cell + e);
-
-                  const unsigned int info = cell_faces(0, f, cell);
-                  if ((info & 2u) != 0 || cell_faces(2, f, cell) != numbers::invalid_unsigned_int)
-                    continue;
-                  const unsigned int nb_info = cell_faces(1, f, cell);
-                  const unsigned int nb      = nb_info >> 3;
-                  const int          nb_face = nb_info & 7u;
-                  const int          dir     = nb_face / 2;
-                  const Number      *db_v    = (nb_face % 2) ? s_db_v1 : s_db_v0;
-                  const Number      *db_d    = (nb_face % 2) ? s_db_d1 : s_db_d0;
-
-                  Number    v      = 0, d = 0;
-                  const int stride = dir == 0 ? 1 : dir == 1 ? nm : nm2;
-                  const int start  = dir == 0 ? (b * nm2 + a * nm) :
-                                     dir == 1 ? (b * nm2 + a) :
-                                                (b * nm + a);
-                  if (contiguous_dofs)
-                    {
-                      const Number *in = vector_in.data() + dof_indices(0, nb) + start;
-                      for (int k = 0; k < nm; ++k)
-                        {
-                          const Number u = in[k * stride];
-                          v += db_v[k] * u;
-                          d += db_d[k] * u;
-                        }
-                    }
-                  else
-                    for (int k = 0; k < nm; ++k)
-                      {
-                        const unsigned int dof_index = dof_indices(start + k * stride, nb);
-                        const Number       u         = (dof_index == numbers::invalid_unsigned_int) ?
-                                                         Number(0) :
-                                                         vector_in[dof_index];
-                        v += db_v[k] * u;
-                        d += db_d[k] * u;
-                      }
-                  grads(e)[f * nm2 + b * nm + a]           = v;
-                  grads(e)[6 * nm2 + f * nm2 + b * nm + a] = d;
-                }
-              team_member.team_barrier();
-
-              // step 6b: interpolate along the first tangent
-              for (int tid = threadIdx; tid < c_n * 6 * nm; tid += blockSize)
-                {
-                  const int e = tid / (6 * nm);
-                  const int f = (tid % (6 * nm)) / nm;
-                  const int b = tid % nm;
-                  const int cell = cell_list(list_offset + first_cell + e);
-                  if ((cell_faces(0, f, cell) & 2u) != 0 ||
-                      cell_faces(2, f, cell) != numbers::invalid_unsigned_int)
-                    continue;
-                  for (int a = 0; a < nm; ++a)
-                    {
-                      r_p[a] = grads(e)[f * nm2 + b * nm + a];
-                      r_q[a] = grads(e)[6 * nm2 + f * nm2 + b * nm + a];
-                    }
-                  for (int p = 0; p < nq; ++p)
-                    {
-                      Number v = 0, d = 0;
-                      for (int a = 0; a < nm; ++a)
-                        {
-                          v += s_shape_values[a * nq + p] * r_p[a];
-                          d += s_shape_values[a * nq + p] * r_q[a];
-                        }
-                      uO(e)[f * nf + b * nq + p]  = v;
-                      ndO(e)[f * nf + b * nq + p] = d;
-                    }
-                }
-              team_member.team_barrier();
-
-              // step 6c: interpolate along the second tangent, in place
-              for (int tid = threadIdx; tid < c_n * 6 * nq; tid += blockSize)
-                {
-                  const int e = tid / (6 * nq);
-                  const int f = (tid % (6 * nq)) / nq;
-                  const int p = tid % nq;
-                  const int cell = cell_list(list_offset + first_cell + e);
-                  if ((cell_faces(0, f, cell) & 2u) != 0)
-                    continue;
-                  Number *uo  = uO(e) + f * nf;
-                  Number *ndo = ndO(e) + f * nf;
-
-                  // neighbor on another MPI rank: its trace was received
-                  const unsigned int block = cell_faces(2, f, cell);
-                  if (block != numbers::invalid_unsigned_int)
-                    {
-                      const Number *trace = received_traces.data() + std::size_t(block) * 2 * nf;
-                      for (int q = 0; q < nq; ++q)
-                        {
-                          uo[q * nq + p]  = trace[q * nq + p];
-                          ndo[q * nq + p] = trace[nf + q * nq + p];
-                        }
-                      continue;
-                    }
-                  for (int b = 0; b < nm; ++b)
-                    {
-                      r_p[b] = uo[b * nq + p];
-                      r_q[b] = ndo[b * nq + p];
-                    }
-                  for (int q = 0; q < nq; ++q)
-                    {
-                      Number v = 0, d = 0;
-                      for (int b = 0; b < nm; ++b)
-                        {
-                          v += s_shape_values[b * nq + q] * r_p[b];
-                          d += s_shape_values[b * nq + q] * r_q[b];
-                        }
-                      uo[q * nq + p]  = v;
-                      ndo[q * nq + p] = d;
-                    }
-                }
-              team_member.team_barrier();
-
-              // step 7: physical normal derivatives on both sides, with the
-              // tangential derivatives, into G = grads(e): own side at
-              // [f * nf], other side at [6 nf + f * nf]
+              // phase E, faces (steps 7 and 8 of one face point in one
+              // thread): physical normal derivatives on both sides and the
+              // flux; the results go to fv, fn, ft0, ft1, so that uS / uO,
+              // read at other points of the face, are not overwritten, and
+              // the cell integration (step 5 above) runs in the same phase
               for (int tid = threadIdx; tid < c_n * 6 * nf; tid += blockSize)
                 {
                   const int e    = tid / (6 * nf);
@@ -661,7 +678,7 @@ namespace BK3
                   const int q    = (tid % nf) / nq;
                   const int p    = tid % nq;
                   const int idx  = q * nq + p;
-                  const int cell = cell_list(list_offset + first_cell + e);
+                  const int cell = cell_of(e);
 
                   const unsigned int info     = cell_faces(0, f, cell);
                   const bool         boundary = (info & 2u) != 0;
@@ -670,80 +687,32 @@ namespace BK3
                   const int          normal   = f / 2;
                   const int          t0       = lookup_tangents_3d[normal][0];
                   const int          t1       = lookup_tangents_3d[normal][1];
+                  const std::size_t  base     = face * 3 * nf;
 
                   const Number *us = uS(e) + f * nf;
                   const Number *uo = uO(e) + f * nf;
 
-                  // derivatives along p (first tangent) and q (second tangent)
-                  Number ds_p = 0, ds_q = 0, do_p = 0, do_q = 0;
+                  Number ds_p = 0, ds_q = 0;
                   for (int n = 0; n < nq; ++n)
                     {
                       ds_p += us[q * nq + n] * s_co_grad[n * nq + p];
                       ds_q += s_co_grad[n * nq + q] * us[n * nq + p];
                     }
-                  if (!boundary)
-                    for (int n = 0; n < nq; ++n)
-                      {
-                        do_p += uo[q * nq + n] * s_co_grad[n * nq + p];
-                        do_q += s_co_grad[n * nq + q] * uo[n * nq + p];
-                      }
-
-                  Number *G = grads(e);
-                  if (boundary)
-                    {
-                      const std::size_t base = face * 3 * nf;
-                      G[f * nf + idx] = ndS(e)[f * nf + idx] * jxn_boundary(base + normal * nf + idx) +
-                                        ds_p * jxn_boundary(base + t0 * nf + idx) +
-                                        ds_q * jxn_boundary(base + t1 * nf + idx);
-                    }
-                  else
-                    {
-                      const std::size_t base  = face * 3 * nf;
-                      const int         other = 1 - side;
-                      G[f * nf + idx] = ndS(e)[f * nf + idx] * jxn_inner(base + normal * nf + idx, side) +
-                                        ds_p * jxn_inner(base + t0 * nf + idx, side) +
-                                        ds_q * jxn_inner(base + t1 * nf + idx, side);
-                      G[6 * nf + f * nf + idx] =
-                        ndO(e)[f * nf + idx] * jxn_inner(base + normal * nf + idx, other) +
-                        do_p * jxn_inner(base + t0 * nf + idx, other) +
-                        do_q * jxn_inner(base + t1 * nf + idx, other);
-                    }
-                }
-              team_member.team_barrier();
-
-              // step 8: numerical flux and test function terms of the own
-              // side: value term into uS, gradient terms into ndS (normal
-              // direction), uO (first tangent), ndO (second tangent)
-              for (int tid = threadIdx; tid < c_n * 6 * nf; tid += blockSize)
-                {
-                  const int e    = tid / (6 * nf);
-                  const int f    = (tid % (6 * nf)) / nf;
-                  const int idx  = tid % nf;
-                  const int cell = cell_list(list_offset + first_cell + e);
-
-                  const unsigned int info     = cell_faces(0, f, cell);
-                  const bool         boundary = (info & 2u) != 0;
-                  const int          side     = info & 1u;
-                  const std::size_t  face     = info >> 2;
-                  const int          normal   = f / 2;
-                  const int          t0       = lookup_tangents_3d[normal][0];
-                  const int          t1       = lookup_tangents_3d[normal][1];
-
-                  const Number *G  = grads(e);
-                  const Number  us = uS(e)[f * nf + idx];
-                  const Number  gs = G[f * nf + idx];
 
                   Number val, gn, gt0, gt1;
                   if (boundary)
                     {
+                      const Number gs = ndS(e)[f * nf + idx] * jxn_boundary(base + normal * nf + idx) +
+                                        ds_p * jxn_boundary(base + t0 * nf + idx) +
+                                        ds_q * jxn_boundary(base + t1 * nf + idx);
+                      const Number       u_s         = us[idx];
                       const unsigned int boundary_id = cell_faces(1, f, cell);
-                      const Number       u_outer     = boundary_id == 0 ? -us : us;
+                      const Number       u_outer     = boundary_id == 0 ? -u_s : u_s;
                       const Number       g_outer     = boundary_id == 0 ? gs : -gs;
-                      const Number       jump        = us - u_outer;
+                      const Number       jump        = u_s - u_outer;
                       const Number       average     = Number(0.5) * (gs + g_outer);
                       const Number       rp          = jump * penalty_boundary(face) - average;
                       const Number       rq          = Number(-0.5) * jump;
-                      const std::size_t  base        = face * 3 * nf;
                       const Number       jxw         = jxw_boundary(face * nf + idx);
                       val = rp * jxw;
                       gn  = rq * jxn_boundary(base + normal * nf + idx) * jxw;
@@ -752,28 +721,42 @@ namespace BK3
                     }
                   else
                     {
-                      const Number uo      = uO(e)[f * nf + idx];
-                      const Number go      = G[6 * nf + f * nf + idx];
-                      const Number jump    = side == 0 ? us - uo : uo - us;
+                      Number do_p = 0, do_q = 0;
+                      for (int n = 0; n < nq; ++n)
+                        {
+                          do_p += uo[q * nq + n] * s_co_grad[n * nq + p];
+                          do_q += s_co_grad[n * nq + q] * uo[n * nq + p];
+                        }
+                      const int    other = 1 - side;
+                      const Number gs =
+                        ndS(e)[f * nf + idx] * jxn_inner(base + normal * nf + idx, side) +
+                        ds_p * jxn_inner(base + t0 * nf + idx, side) +
+                        ds_q * jxn_inner(base + t1 * nf + idx, side);
+                      const Number go =
+                        ndO(e)[f * nf + idx] * jxn_inner(base + normal * nf + idx, other) +
+                        do_p * jxn_inner(base + t0 * nf + idx, other) +
+                        do_q * jxn_inner(base + t1 * nf + idx, other);
+                      const Number u_s     = us[idx];
+                      const Number u_o     = uo[idx];
+                      const Number jump    = side == 0 ? u_s - u_o : u_o - u_s;
                       const Number average = Number(0.5) * (gs + go);
                       const Number rp      = jump * penalty_inner(face) - average;
                       const Number rq      = Number(-0.5) * jump;
-                      const std::size_t base = face * 3 * nf;
-                      const Number jxw = jxw_inner(face * nf + idx, side);
+                      const Number jxw     = jxw_inner(face * nf + idx, side);
                       val = (side == 0 ? rp : -rp) * jxw;
                       gn  = rq * jxn_inner(base + normal * nf + idx, side) * jxw;
                       gt0 = rq * jxn_inner(base + t0 * nf + idx, side) * jxw;
                       gt1 = rq * jxn_inner(base + t1 * nf + idx, side) * jxw;
                     }
-                  uS(e)[f * nf + idx]  = val;
-                  ndS(e)[f * nf + idx] = gn;
-                  uO(e)[f * nf + idx]  = gt0;
-                  ndO(e)[f * nf + idx] = gt1;
+                  fv(e)[f * nf + idx]  = val;
+                  fn(e)[f * nf + idx]  = gn;
+                  ft0(e)[f * nf + idx] = gt0;
+                  ft1(e)[f * nf + idx] = gt1;
                 }
               team_member.team_barrier();
 
-              // step 9: integrate the tangential gradient terms, face value
-              // term into G[f * nf], normal derivative term stays in ndS
+              // phase F (step 9): integrate the tangential gradient terms,
+              // face value term into grads[f nf]; fn stays
               for (int tid = threadIdx; tid < c_n * 6 * nf; tid += blockSize)
                 {
                   const int e = tid / (6 * nf);
@@ -781,9 +764,9 @@ namespace BK3
                   const int q = (tid % nf) / nq;
                   const int p = tid % nq;
 
-                  const Number *gt0 = uO(e) + f * nf;
-                  const Number *gt1 = ndO(e) + f * nf;
-                  Number        tmp = uS(e)[f * nf + q * nq + p];
+                  const Number *gt0 = ft0(e) + f * nf;
+                  const Number *gt1 = ft1(e) + f * nf;
+                  Number        tmp = fv(e)[f * nf + q * nq + p];
                   for (int n = 0; n < nq; ++n)
                     tmp += s_co_grad[p * nq + n] * gt0[q * nq + n];
                   for (int n = 0; n < nq; ++n)
@@ -792,137 +775,196 @@ namespace BK3
                 }
               team_member.team_barrier();
 
-              // step 10: lift the face terms to the cell quadrature points and
-              // add them to the cell term
-              for (int tid = threadIdx; tid < c_n * nq3; tid += blockSize)
-                {
-                  const int e  = tid / nq3;
-                  const int qc = tid % nq3;
-                  const int r  = qc / (nq * nq);
-                  const int q  = (qc % (nq * nq)) / nq;
-                  const int p  = qc % nq;
-
-                  const Number *ov = grads(e);
-                  const Number *od = ndS(e);
-
-                  Number sum = 0;
-                  for (int d = 0; d < 3; ++d)
-                    {
-                      const int q_idx_face = d == 0 ? r * nq + q : d == 1 ? r * nq + p : q * nq + p;
-                      const int n_idx      = d == 0 ? p : d == 1 ? q : r;
-                      sum += s_qb_v0[n_idx] * ov[(2 * d) * nf + q_idx_face] +
-                             s_qb_v1[n_idx] * ov[(2 * d + 1) * nf + q_idx_face] +
-                             s_qb_d0[n_idx] * od[(2 * d) * nf + q_idx_face] +
-                             s_qb_d1[n_idx] * od[(2 * d + 1) * nf + q_idx_face];
-                    }
-                  values(e)[qc] += sum;
-                }
-              team_member.team_barrier();
-
-              // step 11: quadrature points -> DoFs
+              // phase G (step 10 + first integration step): thread (r, q)
+              // lifts the face terms to its x line of quadrature points, adds
+              // the cell term and integrates in x: gx[r nq nm + q nm + i], in
+              // ft0 / ft1 (read in phase F only)
+              static_assert(nm <= 12, "Scratch layout: nq^2 nm <= 12 nf");
+              const auto gx = [&](const int e) { return ft0(e); };
               for (int tid = threadIdx; tid < c_n * nf; tid += blockSize)
                 {
-                  const int e = tid / nf;
-                  const int q = (tid % nf) / nq;
-                  const int p = tid % nq;
-                  for (int r = 0; r < nq; ++r)
-                    r_r[r] = values(e)[r * nq * nq + q * nq + p];
-                  for (int k = 0; k < nm; ++k)
-                    {
-                      Number tmp = 0;
-                      for (int r = 0; r < nq; ++r)
-                        tmp += s_shape_values[k * nq + r] * r_r[r];
-                      grads(e)[k * nq * nq + q * nq + p] = tmp;
-                    }
-                }
-              team_member.team_barrier();
-              for (int tid = threadIdx; tid < c_n * nq * nm; tid += blockSize)
-                {
-                  const int e = tid / (nq * nm);
-                  const int k = (tid % (nq * nm)) / nq;
-                  const int p = tid % nq;
-                  for (int q = 0; q < nq; ++q)
-                    r_q[q] = grads(e)[k * nq * nq + q * nq + p];
-                  for (int j = 0; j < nm; ++j)
-                    {
-                      Number tmp = 0;
-                      for (int q = 0; q < nq; ++q)
-                        tmp += s_shape_values[j * nq + q] * r_q[q];
-                      grads(e)[nq3 + k * nq * nm + j * nq + p] = tmp;
-                    }
-                }
-              team_member.team_barrier();
-              for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
-                {
-                  const int e = tid / nm2;
-                  const int k = (tid % nm2) / nm;
-                  const int j = tid % nm;
+                  const int     e  = tid / nf;
+                  const int     r  = (tid % nf) / nq;
+                  const int     q  = tid % nq;
+                  const Number *ov = grads(e);
+                  const Number *od = fn(e);
                   for (int p = 0; p < nq; ++p)
-                    r_p[p] = grads(e)[nq3 + k * nq * nm + j * nq + p];
+                    {
+                      Number sum = values(e)[r * nq * nq + q * nq + p];
+                      for (int d = 0; d < 3; ++d)
+                        {
+                          const int q_idx_face = d == 0 ? r * nq + q : d == 1 ? r * nq + p : q * nq + p;
+                          const int n_idx      = d == 0 ? p : d == 1 ? q : r;
+                          sum += s_qb_v0[n_idx] * ov[(2 * d) * nf + q_idx_face] +
+                                 s_qb_v1[n_idx] * ov[(2 * d + 1) * nf + q_idx_face] +
+                                 s_qb_d0[n_idx] * od[(2 * d) * nf + q_idx_face] +
+                                 s_qb_d1[n_idx] * od[(2 * d + 1) * nf + q_idx_face];
+                        }
+                      r_p[p] = sum;
+                    }
                   for (int i = 0; i < nm; ++i)
                     {
                       Number tmp = 0;
                       for (int p = 0; p < nq; ++p)
-                        tmp += s_shape_values[i * nq + p] * r_p[p];
-                      values(e)[k * nm2 + j * nm + i] = tmp;
+                        tmp += S[i * nq + p] * r_p[p];
+                      gx(e)[r * nq * nm + q * nm + i] = tmp;
                     }
                 }
               team_member.team_barrier();
 
-              // step 12 with block Jacobi: preconditioned residual in values
-              // block Jacobi is a template parameter: its code costs registers
-              // in the other variants
+              // phase H: thread (r, i) integrates in y: values[r nm^2 + j nm
+              // + i]
+              for (int tid = threadIdx; tid < c_n * nq * nm; tid += blockSize)
+                {
+                  const int e = tid / (nq * nm);
+                  const int r = (tid % (nq * nm)) / nm;
+                  const int i = tid % nm;
+                  for (int q = 0; q < nq; ++q)
+                    r_q[q] = gx(e)[r * nq * nm + q * nm + i];
+                  for (int j = 0; j < nm; ++j)
+                    {
+                      Number tmp = 0;
+                      for (int q = 0; q < nq; ++q)
+                        tmp += S[j * nq + q] * r_q[q];
+                      values(e)[r * nm2 + j * nm + i] = tmp;
+                    }
+                }
+              team_member.team_barrier();
+
+              // phase I: thread (j, i) integrates in z, A_K x_K of its z line
+              // in ax[k]; then the store (step 12)
+              Number ax[nm];
+
+              // with block Jacobi, the preconditioned residual: the forward
+              // z sweep of the fast diagonalization in registers, x and y
+              // sweeps in values (the division by the eigenvalues in the x
+              // sweep), the backward z sweep in registers
               if constexpr (use_block_jacobi)
                 {
+                  const auto &bj = cheby.block_jacobi;
                   for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
                     {
                       const int e    = tid / nm2;
-                      const int j    = (tid % nm2) / nm;
-                      const int i    = tid % nm;
-                      const int cell = cell_list(list_offset + first_cell + e);
+                      const int ji   = tid % nm2;
+                      const int cell = cell_of(e);
+                      for (int r = 0; r < nq; ++r)
+                        r_r[r] = values(e)[r * nm2 + ji];
                       for (int k = 0; k < nm; ++k)
                         {
-                          const int          local_idx = k * nm2 + j * nm + i;
+                          Number tmp = 0;
+                          for (int r = 0; r < nq; ++r)
+                            tmp += S[k * nq + r] * r_r[r];
+                          const int          local_idx = k * nm2 + ji;
                           const unsigned int dof_index = contiguous_dofs ?
                                                            dof_indices(0, cell) + local_idx :
                                                            dof_indices(local_idx, cell);
-                          values(e)[local_idx] =
-                            dof_index == numbers::invalid_unsigned_int ?
-                              Number(0) :
-                              cheby.rhs[dof_index] - values(e)[local_idx];
+                          ax[k] = dof_index == numbers::invalid_unsigned_int ?
+                                    Number(0) :
+                                    cheby.rhs[dof_index] - tmp;
+                        }
+                      const Number *Sz =
+                        bj.eigenvectors.data() + std::size_t(bj.index(2, cell)) * nm2;
+                      for (int a = 0; a < nm; ++a)
+                        {
+                          Number sum = 0;
+                          for (int k = 0; k < nm; ++k)
+                            sum += Sz[k * nm + a] * ax[k];
+                          values(e)[a * nm2 + ji] = sum;
                         }
                     }
                   team_member.team_barrier();
-                  apply_fast_diagonalization<nm>(team_member,
-                                                 cheby.block_jacobi,
-                                                 c_n,
-                                                 values,
-                                                 [&](const int e) {
-                                                   return cell_list(list_offset + first_cell +
-                                                                    e);
-                                                 });
+
+                  // sweeps in direction d = 1, 0 (forward), 0, 1 (backward)
+                  const auto sweep = [&](const int d, const bool forward)
+                  {
+                    for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
+                      {
+                        const int e      = tid / nm2;
+                        const int l      = tid % nm2;
+                        const int cell   = cell_of(e);
+                        const int stride = d == 0 ? 1 : nm;
+                        const int start  = d == 0 ? l * nm : (l / nm) * nm2 + l % nm;
+
+                        const Number *Sd =
+                          bj.eigenvectors.data() + std::size_t(bj.index(d, cell)) * nm2;
+                        Number *v = values(e) + start;
+
+                        for (int i = 0; i < nm; ++i)
+                          r_p[i] = v[i * stride];
+                        for (int a = 0; a < nm; ++a)
+                          {
+                            Number sum = 0;
+                            if (forward)
+                              for (int i = 0; i < nm; ++i)
+                                sum += Sd[i * nm + a] * r_p[i];
+                            else
+                              for (int i = 0; i < nm; ++i)
+                                sum += Sd[a * nm + i] * r_p[i];
+                            if (forward && d == 0)
+                              {
+                                // x line l = k nm + j: eigenvalue sum of (a, j, k)
+                                const Number lambda =
+                                  bj.eigenvalues[std::size_t(bj.index(0, cell)) * nm + a] +
+                                  bj.eigenvalues[std::size_t(bj.index(1, cell)) * nm + l % nm] +
+                                  bj.eigenvalues[std::size_t(bj.index(2, cell)) * nm + l / nm];
+                                sum /= lambda;
+                              }
+                            v[a * stride] = sum;
+                          }
+                      }
+                    team_member.team_barrier();
+                  };
+                  sweep(1, true);
+                  sweep(0, true);
+                  sweep(0, false);
+                  sweep(1, false);
                 }
 
-              // step 12: write the cell's entries of the destination vector,
-              // or apply the Chebyshev update to them
               for (int tid = threadIdx; tid < c_n * nm2; tid += blockSize)
                 {
                   const int e    = tid / nm2;
-                  const int j    = (tid % nm2) / nm;
-                  const int i    = tid % nm;
-                  const int cell = cell_list(list_offset + first_cell + e);
+                  const int ji   = tid % nm2;
+                  const int cell = cell_of(e);
+                  if constexpr (use_block_jacobi)
+                    {
+                      // backward z sweep: ax = P^{-1} r of the z line
+                      const auto   &bj = cheby.block_jacobi;
+                      const Number *Sz =
+                        bj.eigenvectors.data() + std::size_t(bj.index(2, cell)) * nm2;
+                      for (int i = 0; i < nm; ++i)
+                        r_p[i] = values(e)[i * nm2 + ji];
+                      for (int a = 0; a < nm; ++a)
+                        {
+                          Number sum = 0;
+                          for (int i = 0; i < nm; ++i)
+                            sum += Sz[a * nm + i] * r_p[i];
+                          ax[a] = sum;
+                        }
+                    }
+                  else
+                    {
+                      for (int r = 0; r < nq; ++r)
+                        r_r[r] = values(e)[r * nm2 + ji];
+                      for (int k = 0; k < nm; ++k)
+                        {
+                          Number tmp = 0;
+                          for (int r = 0; r < nq; ++r)
+                            tmp += S[k * nq + r] * r_r[r];
+                          ax[k] = tmp;
+                        }
+                    }
+
                   for (int k = 0; k < nm; ++k)
                     {
-                      const int          local_idx = k * nm2 + j * nm + i;
+                      const int          local_idx = k * nm2 + ji;
                       const unsigned int dof_index = contiguous_dofs ?
                                                        dof_indices(0, cell) + local_idx :
                                                        dof_indices(local_idx, cell);
                       if (dof_index == numbers::invalid_unsigned_int)
                         continue;
-                      const Number ax = values(e)[local_idx];
                       if constexpr (residual_restriction)
                         {
-                          const Number       r = restriction.rhs[dof_index] - ax;
+                          const Number       r = restriction.rhs[dof_index] - ax[k];
                           const unsigned int c = restriction.coarse_dofs(local_idx, cell);
                           if (c != numbers::invalid_unsigned_int)
                             {
@@ -933,17 +975,17 @@ namespace BK3
                             }
                         }
                       else if (cheby.rhs == nullptr)
-                        vector_out[dof_index] = ax;
+                        vector_out[dof_index] = ax[k];
                       else
                         {
                           // same order of operations as deal.II's
                           // PreconditionChebyshev for device vectors
                           Number x_new;
                           if constexpr (use_block_jacobi)
-                            x_new = cheby.factor2 * ax; // values hold P^{-1} r
+                            x_new = cheby.factor2 * ax[k]; // P^{-1} r
                           else
                             x_new = cheby.factor2 * cheby.diagonal_inverse[dof_index] *
-                                    (cheby.rhs[dof_index] - ax);
+                                    (cheby.rhs[dof_index] - ax[k]);
                           if (cheby.use_old)
                             x_new -= cheby.factor1 * vector_out[dof_index];
                           x_new += (Number(1) + cheby.factor1) * vector_in[dof_index];
@@ -951,7 +993,9 @@ namespace BK3
                         }
                     }
                 }
-              team_member.team_barrier();
+              // the scratch is reused only by a further batch of this team
+              if (eb + team_member.league_size() < n_batches)
+                team_member.team_barrier();
             }
         });
       if (fence)
