@@ -47,7 +47,8 @@
 #     GPU), each in a run of its own: after smaller sizes in the same run the
 #     hybrid does not fit it. 0: none
 #     The runs of both may run out of memory, which is not a failure of the job.
-#     dg: 1.95 times as many DoFs on the DG level; what fits is not known
+#     dg: default 0. 1.95 times as many DoFs on the DG level, and the size
+#     above TOP_PER_GPU does not fit (job 3239336)
 #   CPU_RANK_UCX_TLS=^cuda    UCX_TLS of the ranks without a GPU level (shorter
 #     start-up, job of 2026-11); "": as the GPU ranks
 #   RUN_TIMEOUT=2400   seconds per program run
@@ -72,6 +73,7 @@ TOP_SWITCH=${TOP_SWITCH:-2000}
 if [ "$SOLVER" = dg ]; then
   SINGLE_RANK_CELLS=" "
   HYBRID_OPTIONS="--dg"
+  FULL_PER_GPU=${FULL_PER_GPU:-0}
 else
   [ "$SOLVER" = q ] || { echo "SOLVER=$SOLVER: q or dg"; exit 1; }
   HYBRID_OPTIONS=""
