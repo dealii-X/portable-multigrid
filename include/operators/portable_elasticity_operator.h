@@ -25,6 +25,7 @@
 
 #include "base/portable_laplace_operator_base.h"
 #include "base/portable_operator_info_base.h"
+#include "base/portable_tight_cell_loop_data.h"
 #include "kernels/bk3_elasticity_kokkos_kernel.h"
 #include "kernels/elasticity_benchmark_kernel.h"
 #include "kernels/elasticity_benchmark_kernel_portable.h"
@@ -576,8 +577,11 @@ namespace Portable
       use_dealii_diagonal =
         Utilities::MPI::logical_or(use_dealii_diagonal || has_hanging_nodes, comm);
     }
+    // the diagonal of deal.II's MatrixFreeTools needs its vector layout
     if (use_dealii_diagonal)
       matrix_free = mf;
+    else
+      use_tight_partitioner(cell_data, dof_handler);
 
     {
       const auto               &partitioner = cell_data.partitioner;
