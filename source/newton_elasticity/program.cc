@@ -148,7 +148,7 @@
 // levels (Portable::AffineGradientMaterial), and a load step starts from the
 // last w. --pinned-point=x,y,z (default: the centre of the box): w = 0 at the
 // closest vertex, which must not lie on the box. The output is u. Needs
-// g = 0, no surface tension.
+// g = 0. The surface tension takes H + Grad w on its faces as well.
 //
 // At the end the driver prints the wall time and the number of calls of the
 // parts of the solver on rank 0 (solver_timings.h).
@@ -425,13 +425,11 @@ run(const Options &options, const Material &material, const std::string &materia
                          "--stretch, --hold-steps, --first-step, --stretch-field"));
 
   AssertThrow(periodic || options.gradient.norm() == 0., ExcMessage("--gradient needs --periodic"));
-  AssertThrow(!periodic ||
-                (!mesh_file.empty() && g == 0. && options.predictor &&
-                 options.surface_tension == "none" && options.stretch_field == "device" &&
-                 (options.gradient.norm() == 0. || (stretch.norm() == 0. && !has_path))),
+  AssertThrow(!periodic || (!mesh_file.empty() && g == 0. && options.predictor &&
+                            options.stretch_field == "device" &&
+                            (options.gradient.norm() == 0. || (stretch.norm() == 0. && !has_path))),
               ExcMessage("--periodic needs --mesh and g = 0, one of --stretch, --gradient and "
-                         "--deformation-path, and no --no-predictor, --surface-tension, "
-                         "--stretch-field"));
+                         "--deformation-path, and no --no-predictor, --stretch-field"));
 
   const MPI_Comm comm = MPI_COMM_WORLD;
   ConditionalOStream pcout(std::cout, Utilities::MPI::this_mpi_process(comm) == 0);
@@ -796,7 +794,7 @@ run(const Options &options, const Material &material, const std::string &materia
     {
       setup_part.emplace("setup: surface tension");
       surface = std::make_unique<Portable::SurfaceTensionOperator<dim, Number>>(
-        mapping, dof_handler, options.surface_tension_id, degree + 1);
+        mapping, dof_handler, options.surface_tension_id, degree + 1, &constraints);
       surface->compute_areas(u);
       reference_area    = surface->total_area();
       surfactant_states = decltype(surfactant_states)("surfactant states", surface->n_faces());
@@ -893,6 +891,7 @@ run(const Options &options, const Material &material, const std::string &materia
   const auto add_surface_tension = [&]()
   {
     const SolverTimings::Scope timing("residual + linearize: surface tension");
+    surface->set_macroscopic_gradient(H);
     if (wiechert && time >= options.equilibration_time)
       surface->add_residual(residual,
                             u,

@@ -12,10 +12,12 @@
 #include <deal.II/fe/fe_values.h>
 #include <deal.II/fe/mapping.h>
 
+#include <deal.II/lac/affine_constraints.h>
 #include <deal.II/lac/la_parallel_vector.h>
 
 #include <Kokkos_Core.hpp>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <vector>
@@ -73,7 +75,8 @@ namespace Portable
     // the data of the faces and the parts of the kernels: one face per thread
     // of a team, its work over the vector lanes, the cell DoFs of a vector in
     // thread scratch, Grad u at a face point, and the test integral
-    // (Grad v, X_q) over dS0 added to dst
+    // (Grad v, X_q) over dS0 added to dst. A cell DoF constrained to zero has
+    // the index invalid_dof: read as 0, nothing added
     template <int dim, typename Number>
     struct SurfaceTensionKernelBase
     {
@@ -91,6 +94,10 @@ namespace Portable
       Kokkos::View<const Number ****, DeviceSpace>     shape_gradients;  // [face_no][q][b][d]
       unsigned int                                     n_base;
       unsigned int                                     n_q;
+      // H of u = H X + w (--periodic), added to Grad u of the linearization
+      Tensor<2, dim, Number> macroscopic_gradient;
+
+      static constexpr unsigned int invalid_dof = numbers::invalid_unsigned_int;
 
       // the face of a thread; past the last face if the league is not full
       KOKKOS_FUNCTION unsigned int
@@ -120,7 +127,11 @@ namespace Portable
            const ScratchView &values) const
       {
         Kokkos::parallel_for(Kokkos::ThreadVectorRange(team, dim * n_base),
-                             [&](const unsigned int i) { values(i) = src[dof_indices(face, i)]; });
+                             [&](const unsigned int i)
+                             {
+                               const unsigned int index = dof_indices(face, i);
+                               values(i) = (index == invalid_dof) ? Number(0.) : src[index];
+                             });
       }
 
       // Grad u = (grad_xi u) J^-1 at face point q, values(c n_base + b) the
@@ -146,6 +157,16 @@ namespace Portable
               result[c][e] = value;
             }
         return result;
+      }
+
+      // H + Grad u: the displacement gradient of the linearization
+      template <typename Values>
+      KOKKOS_FUNCTION Tensor<2, dim, Number>
+                      displacement_gradient(const Values      &values,
+                                            const unsigned int face,
+                                            const unsigned int q) const
+      {
+        return macroscopic_gradient + gradient(values, face, q);
       }
 
       KOKKOS_FUNCTION Tensor<1, dim, Number>
@@ -191,7 +212,9 @@ namespace Portable
                                  for (unsigned int d = 0; d < dim; ++d)
                                    value += tensors(q * dim * dim + c * dim + d) *
                                             shape_gradients(face_no, q, b, d);
-                               Kokkos::atomic_add(&dst[dof_indices(face, i)], value);
+                               const unsigned int index = dof_indices(face, i);
+                               if (index != invalid_dof)
+                                 Kokkos::atomic_add(&dst[index], value);
                              });
       }
     };
@@ -239,7 +262,7 @@ namespace Portable
           Kokkos::ThreadVectorRange(team, this->n_q),
           [&](const unsigned int q, Number &sum)
           {
-            const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
+            const Tensor<2, dim, Number> grad_u = this->displacement_gradient(u, face, q);
             for (unsigned int c = 0; c < dim; ++c)
               for (unsigned int e = 0; e < dim; ++e)
                 grad(q * dim * dim + c * dim + e) = grad_u[c][e];
@@ -326,7 +349,7 @@ namespace Portable
           Kokkos::ThreadVectorRange(team, this->n_q),
           [&](const unsigned int q, Number &sum)
           {
-            const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
+            const Tensor<2, dim, Number> grad_u = this->displacement_gradient(u, face, q);
             const Tensor<2, dim, Number> H      = this->gradient(w, face, q);
             const Tensor<1, dim, Number> N      = this->reference_normal(face, q);
             const Number                 dS0    = this->JxW(face, q);
@@ -349,7 +372,7 @@ namespace Portable
                                  [&](const unsigned int q)
                                  {
                                    const Tensor<2, dim, Number> P =
-                                     area_ratio_derivative(this->gradient(u, face, q),
+                                     area_ratio_derivative(this->displacement_gradient(u, face, q),
                                                            this->reference_normal(face, q));
                                    const Number factor = d_gamma * d_area * this->JxW(face, q);
                                    for (unsigned int c = 0; c < dim; ++c)
@@ -380,7 +403,8 @@ namespace Portable
       KOKKOS_FUNCTION Number
       operator()(const unsigned int i) const
       {
-        return src[dof_indices(face, i)];
+        const unsigned int index = dof_indices(face, i);
+        return (index == numbers::invalid_unsigned_int) ? Number(0.) : src[index];
       }
     };
 
@@ -405,7 +429,7 @@ namespace Portable
       {
         const unsigned int           face = i / this->n_q, q = i % this->n_q;
         const GlobalValues<Number>   u{this->dof_indices, linearization, face};
-        const Tensor<2, dim, Number> grad_u = this->gradient(u, face, q);
+        const Tensor<2, dim, Number> grad_u = this->displacement_gradient(u, face, q);
         const Tensor<1, dim, Number> N      = this->reference_normal(face, q);
         const Tensor<2, dim, Number> P      = area_ratio_derivative(grad_u, N);
         const double                 dS0    = this->JxW(face, q);
@@ -462,7 +486,9 @@ namespace Portable
                                for (unsigned int q = 0; q < this->n_q; ++q)
                                  value += this->normal(face, q, c) * shape_values(face_no, q, b) *
                                           this->JxW(face, q);
-                               Kokkos::atomic_add(&dst[this->dof_indices(face, i)], scale * value);
+                               const unsigned int index = this->dof_indices(face, i);
+                               if (index != Base::invalid_dof)
+                                 Kokkos::atomic_add(&dst[index], scale * value);
                              });
       }
     };
@@ -474,6 +500,10 @@ namespace Portable
   // system: the residual (grad v, gamma(S_f) d||n*||/dF) over the reference
   // faces, with the deformed area S_f = int_f ||n*|| dS0 of each face. The
   // geometry is that of `mapping` in the reference configuration.
+  // `constraints` as Portable::MatrixFree applies them: a constrained DoF is
+  // read from its master and adds to it, or is zero; only these two kinds
+  // (periodicity, symmetry). --periodic: set_macroscopic_gradient(H) for
+  // u = H X + w with the vector w.
   template <int dim, typename Number>
   class SurfaceTensionOperator
   {
@@ -481,10 +511,18 @@ namespace Portable
     using VectorType  = LinearAlgebra::distributed::Vector<Number, MemorySpace::Default>;
     using DeviceSpace = MemorySpace::Default::kokkos_space;
 
-    SurfaceTensionOperator(const Mapping<dim>      &mapping,
-                           const DoFHandler<dim>   &dof_handler,
-                           const types::boundary_id boundary_id,
-                           const unsigned int       n_q_points_1d);
+    SurfaceTensionOperator(const Mapping<dim>              &mapping,
+                           const DoFHandler<dim>           &dof_handler,
+                           const types::boundary_id         boundary_id,
+                           const unsigned int               n_q_points_1d,
+                           const AffineConstraints<Number> *constraints = nullptr);
+
+    // H of the residual, tangent and stress from the next add_residual() on
+    void
+    set_macroscopic_gradient(const Tensor<2, dim> &H)
+    {
+      macroscopic_gradient = H;
+    }
 
     // the locally owned faces of the boundary id
     unsigned int
@@ -596,10 +634,13 @@ namespace Portable
       kernel.shape_gradients  = shape_gradients;
       kernel.n_base           = n_base;
       kernel.n_q              = n_q;
+      kernel.macroscopic_gradient = macroscopic_gradient;
     }
 
     unsigned int n_base;
     unsigned int n_q;
+
+    Tensor<2, dim, Number> macroscopic_gradient;
 
     std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
 
@@ -622,10 +663,12 @@ namespace Portable
 
 
   template <int dim, typename Number>
-  SurfaceTensionOperator<dim, Number>::SurfaceTensionOperator(const Mapping<dim>      &mapping,
-                                                              const DoFHandler<dim>   &dof_handler,
-                                                              const types::boundary_id boundary_id,
-                                                              const unsigned int n_q_points_1d)
+  SurfaceTensionOperator<dim, Number>::SurfaceTensionOperator(
+    const Mapping<dim>              &mapping,
+    const DoFHandler<dim>           &dof_handler,
+    const types::boundary_id         boundary_id,
+    const unsigned int               n_q_points_1d,
+    const AffineConstraints<Number> *constraints)
   {
     const FiniteElement<dim> &fe = dof_handler.get_fe();
     AssertThrow(fe.n_components() == dim && fe.n_base_elements() == 1 &&
@@ -636,15 +679,6 @@ namespace Portable
     n_base = base.n_dofs_per_cell();
     const QGauss<dim - 1> face_quadrature(n_q_points_1d);
     n_q = face_quadrature.size();
-
-    const IndexSet owned  = dof_handler.locally_owned_dofs();
-    const IndexSet active = DoFTools::extract_locally_active_dofs(dof_handler);
-    partitioner           = std::make_shared<Utilities::MPI::Partitioner>(owned,
-                                                                active,
-                                                                dof_handler.get_mpi_communicator());
-    u_local.reinit(partitioner);
-    r_local.reinit(partitioner);
-    src_local.reinit(partitioner);
 
     // the face points of each face number on the unit cell, default orientation
     const unsigned int           n_faces_per_cell = GeometryInfo<dim>::faces_per_cell;
@@ -695,6 +729,46 @@ namespace Portable
           if (cell->face(f)->at_boundary() && cell->face(f)->boundary_id() == boundary_id)
             faces.emplace_back(cell, f);
 
+    // a cell DoF as the operator uses it: itself, its master, or zero
+    // (invalid_dof)
+    const auto resolve = [&](const types::global_dof_index i) -> types::global_dof_index
+    {
+      if (constraints == nullptr || !constraints->is_constrained(i))
+        return i;
+      const auto *entries = constraints->get_constraint_entries(i);
+      AssertThrow(constraints->get_inhomogeneity(i) == Number(0.) &&
+                    (entries == nullptr || entries->empty() ||
+                     (entries->size() == 1 && (*entries)[0].second == Number(1.))),
+                  ExcMessage("SurfaceTensionOperator: only u_i = u_j and u_i = 0 constraints"));
+      return (entries == nullptr || entries->empty()) ? numbers::invalid_dof_index :
+                                                        (*entries)[0].first;
+    };
+
+    // the ghosts: the locally active DoFs and the masters of the faces
+    const IndexSet owned  = dof_handler.locally_owned_dofs();
+    IndexSet       ghosts = DoFTools::extract_locally_active_dofs(dof_handler);
+    std::vector<types::global_dof_index> cell_dofs(fe.n_dofs_per_cell());
+    if (constraints != nullptr)
+      {
+        std::vector<types::global_dof_index> masters;
+        for (const auto &[cell, f] : faces)
+          {
+            cell->get_dof_indices(cell_dofs);
+            for (const types::global_dof_index i : cell_dofs)
+              if (const auto j = resolve(i); j != numbers::invalid_dof_index)
+                masters.push_back(j);
+          }
+        std::sort(masters.begin(), masters.end());
+        masters.erase(std::unique(masters.begin(), masters.end()), masters.end());
+        ghosts.add_indices(masters.begin(), masters.end());
+      }
+    partitioner = std::make_shared<Utilities::MPI::Partitioner>(owned,
+                                                                ghosts,
+                                                                dof_handler.get_mpi_communicator());
+    u_local.reinit(partitioner);
+    r_local.reinit(partitioner);
+    src_local.reinit(partitioner);
+
     const unsigned int n = faces.size();
     dof_indices =
       Kokkos::View<unsigned int **, DeviceSpace>("surface tension dofs", n, dim * n_base);
@@ -713,7 +787,6 @@ namespace Portable
     auto normal_host  = Kokkos::create_mirror_view(normal);
     auto JxW_host     = Kokkos::create_mirror_view(JxW);
 
-    std::vector<types::global_dof_index> cell_dofs(fe.n_dofs_per_cell());
     for (unsigned int i = 0; i < n; ++i)
       {
         const auto &[cell, f] = faces[i];
@@ -723,7 +796,11 @@ namespace Portable
         for (unsigned int j = 0; j < cell_dofs.size(); ++j)
           {
             const auto [c, b]            = fe.system_to_component_index(j);
-            dofs_host(i, c * n_base + b) = partitioner->global_to_local(cell_dofs[j]);
+            const types::global_dof_index index = resolve(cell_dofs[j]);
+            dofs_host(i, c * n_base + b) =
+              (index == numbers::invalid_dof_index) ?
+                internal::SurfaceTensionKernelBase<dim, Number>::invalid_dof :
+                partitioner->global_to_local(index);
           }
 
         Tensor<1, dim> N_ref;
