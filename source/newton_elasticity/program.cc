@@ -26,6 +26,7 @@
 //             [--newton-max=N] [--pressure-baseline=p0]
 //             [--pressure-amplitude=p1] [--pressure-period=T]
 //             [--deformation-path=t0:F0;t1:F1;...]
+//             [--periodic] [--gradient=H11,H12,...,H33] [--pinned-point=x,y,z]
 //
 // SVK: E = 1 (--youngs), nu = 0.3. Ogden (decoupled, Portable::OgdenMaterial) by default
 // the alveolar wall of Singh et al. (2024), Table 2, as in ExaDG's
@@ -136,6 +137,16 @@
 // homogeneous deformation of dF_new - r dF_old. Newton stops relative to the
 // first nonzero |R_0| of a step, the same for the whole path. Needs g = 0.
 //
+// --periodic with a mesh file: u = H X + w with w periodic between
+// opposite faces of the bounding box, as BoundaryConditions = Periodic of
+// ExaDG's alveolar_hex, in place of the symmetry conditions. H = F - I of
+// --stretch or --deformation-path, or --gradient=H11,H12,...,H33 (row-major,
+// at load factor 1). Newton solves for w, H is part of the material on all
+// levels (Portable::AffineGradientMaterial), and a load step starts from the
+// last w. --pinned-point=x,y,z (default: the centre of the box): w = 0 at the
+// closest vertex, which must not lie on the box. The output is u. Needs
+// g = 0, no surface tension.
+//
 // At the end the driver prints the wall time and the number of calls of the
 // parts of the solver on rank 0 (solver_timings.h).
 //
@@ -179,11 +190,13 @@
 #include <Kokkos_Core.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -193,6 +206,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/periodicity_constraints.h"
 #include "mixed_precision.h"
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
@@ -246,6 +260,16 @@ using OgdenForLevel =
   std::conditional_t<ogden_level == 0,
                      Portable::RecomputedLinearization<dim, Number, OgdenStored<dim, Number>>,
                      OgdenStored<dim, Number>>;
+
+// the same with the macroscopic gradient of --periodic
+template <int dim, typename Number>
+using PeriodicOgden =
+  std::conditional_t<ogden_level == 0,
+                     Portable::RecomputedLinearization<
+                       dim,
+                       Number,
+                       Portable::AffineGradientMaterial<dim, Number, OgdenStored<dim, Number>>>,
+                     Portable::AffineGradientMaterial<dim, Number, OgdenStored<dim, Number>>>;
 
 constexpr int dim = 3;
 
@@ -316,6 +340,11 @@ struct Options
   double                   smoothing_range         = 15.;
   std::vector<std::string> amg_parameters;
 
+  // --periodic
+  bool                      periodic = false;
+  Tensor<2, dim>            gradient;
+  std::optional<Point<dim>> pinned_point;
+
   // --stretch-field: device, host or check
   std::string stretch_field = "device";
   std::string amg_assembly  = "cells";
@@ -342,10 +371,14 @@ path_deformation(const Options &options, const double t)
 
 
 
+// Material: an AffineGradientMaterial with --periodic
 template <int degree, typename Material>
 int
 run(const Options &options, const Material &material, const std::string &material_description)
 {
+  constexpr bool periodic = Portable::HasMacroscopicGradient<Material>::value;
+  AssertThrow(periodic == options.periodic, ExcInternalError());
+
   using Operator  = Portable::ElasticityOperator<dim, degree, Number, Material>;
   using FineLevel = Portable::ElasticityTangentLevelOperator<dim, degree, Number, Material>;
 
@@ -380,14 +413,24 @@ run(const Options &options, const Material &material, const std::string &materia
   // a mesh file with --stretch or --deformation-path: the faces at the upper
   // bounds are prescribed
   const bool has_path    = !options.path_times.empty();
-  const bool has_stretch = !mesh_file.empty() && (stretch.norm() != 0. || has_path);
+  const bool has_stretch =
+    !mesh_file.empty() && (stretch.norm() != 0. || has_path || options.gradient.norm() != 0.);
   AssertThrow(!has_path || (!mesh_file.empty() && options.time_step > 0. && stretch.norm() == 0. &&
                             options.hold_steps == 0 && options.first_step >= 1. && g == 0. &&
                             options.stretch_field == "device"),
               ExcMessage("--deformation-path needs --mesh, --time-step and g = 0, and replaces "
                          "--stretch, --hold-steps, --first-step, --stretch-field"));
 
-  const MPI_Comm     comm = MPI_COMM_WORLD;
+  AssertThrow(periodic || options.gradient.norm() == 0., ExcMessage("--gradient needs --periodic"));
+  AssertThrow(!periodic ||
+                (!mesh_file.empty() && g == 0. && options.predictor &&
+                 options.surface_tension == "none" && options.stretch_field == "device" &&
+                 (options.gradient.norm() == 0. || (stretch.norm() == 0. && !has_path))),
+              ExcMessage("--periodic needs --mesh and g = 0, one of --stretch, --gradient and "
+                         "--deformation-path, and no --no-predictor, --surface-tension, "
+                         "--stretch-field"));
+
+  const MPI_Comm comm = MPI_COMM_WORLD;
   ConditionalOStream pcout(std::cout, Utilities::MPI::this_mpi_process(comm) == 0);
 
   // the whole run; time_setup: up to the first load step
@@ -429,8 +472,59 @@ run(const Options &options, const Material &material, const std::string &materia
             }
       setup_part.emplace("setup: distributed triangulation");
       tria.copy_triangulation(serial);
+      if (periodic)
+        {
+          // the cells behind a periodic face become ghost cells
+          std::vector<GridTools::PeriodicFacePair<typename Triangulation<dim>::cell_iterator>>
+            face_pairs;
+          for (unsigned int d = 0; d < dim; ++d)
+            GridTools::collect_periodic_faces(tria, 2 * d, 2 * d + 1, d, face_pairs);
+          tria.add_periodicity(face_pairs);
+        }
     }
   tria.refine_global(n_refinements);
+
+  // --periodic: the vertex with w = 0
+  Point<dim> pinned_vertex;
+  if (periodic)
+    {
+      // the closest of all ranks, the first one in x, y, z among equal ones
+      const Point<dim> point    = options.pinned_point ? *options.pinned_point : box.center();
+      double           distance = std::numeric_limits<double>::max();
+      const auto       for_each_vertex = [&](const auto &f)
+      {
+        for (const auto &cell : tria.active_cell_iterators())
+          if (cell->is_locally_owned())
+            for (const unsigned int v : cell->vertex_indices())
+              f(cell->vertex(v));
+      };
+      for_each_vertex([&](const Point<dim> &x)
+                      { distance = std::min(distance, x.distance(point)); });
+      distance = Utilities::MPI::min(distance, comm) + 1e-8 * box.side_length(0);
+
+      std::array<double, dim> closest;
+      closest.fill(std::numeric_limits<double>::max());
+      for_each_vertex(
+        [&](const Point<dim> &x)
+        {
+          std::array<double, dim> candidate;
+          for (unsigned int d = 0; d < dim; ++d)
+            candidate[d] = x[d];
+          if (x.distance(point) <= distance)
+            closest = std::min(closest, candidate);
+        });
+      for (const auto &candidate : Utilities::MPI::all_gather(comm, closest))
+        closest = std::min(closest, candidate);
+      for (unsigned int d = 0; d < dim; ++d)
+        pinned_vertex[d] = closest[d];
+
+      const Point<dim> &x = pinned_vertex;
+      for (unsigned int d = 0; d < dim; ++d)
+        AssertThrow(std::min(x[d] - box.lower_bound(d), box.upper_bound(d) - x[d]) >
+                      1e-8 * box.side_length(d),
+                    ExcMessage("--pinned-point: the closest vertex lies on the box"));
+      pcout << "periodic: w = 0 at the vertex " << x << std::endl;
+    }
 
   setup_part.emplace("setup: DoFs and constraints");
   const FESystem<dim> fe(FE_Q<dim>{degree}, dim);
@@ -445,7 +539,8 @@ run(const Options &options, const Material &material, const std::string &materia
   // symmetry, u_d = 0 on the face at the lower bound in direction d, and with
   // a stretch u_d prescribed on the face at the upper bound, by the driver:
   // Portable::MatrixFree reads constrained DoFs as zero, so the operator gets
-  // the symmetry constraints only. The same for every multigrid level.
+  // the symmetry constraints only. --periodic: periodicity and the pinned
+  // vertex, nothing prescribed. The same for every multigrid level.
   const auto level_setup = [&](const DoFHandler<dim>     &level_dof_handler,
                                AffineConstraints<Number> &level_constraints,
                                IndexSet                  &prescribed)
@@ -454,7 +549,18 @@ run(const Options &options, const Material &material, const std::string &materia
     level_constraints.reinit(level_dof_handler.locally_owned_dofs(),
                              DoFTools::extract_locally_relevant_dofs(level_dof_handler));
     prescribed = IndexSet(level_dof_handler.n_dofs());
-    if (mesh_file.empty())
+    if (periodic)
+      {
+        Portable::make_periodicity_constraints(level_dof_handler, level_constraints);
+        for (const auto &cell : level_dof_handler.active_cell_iterators())
+          if (!cell->is_artificial())
+            for (const unsigned int v : cell->vertex_indices())
+              if (cell->vertex(v).distance(pinned_vertex) < 1e-10 * box.side_length(0))
+                for (unsigned int c = 0; c < dim; ++c)
+                  if (!level_constraints.is_constrained(cell->vertex_dof_index(v, c)))
+                    level_constraints.add_line(cell->vertex_dof_index(v, c));
+      }
+    else if (mesh_file.empty())
       VectorTools::interpolate_boundary_values(level_mapping,
                                                level_dof_handler,
                                                0,
@@ -598,6 +704,29 @@ run(const Options &options, const Material &material, const std::string &materia
     stretch_direction.import_elements(rw_stretch, VectorOperation::insert);
   }
 
+  // --periodic: H = F - I at load factor load (--deformation-path: at time t)
+  const auto macroscopic_gradient = [&](const double load, const double t)
+  {
+    Tensor<2, dim> H = load * options.gradient;
+    for (unsigned int d = 0; d < dim; ++d)
+      H[d][d] +=
+        has_path ? path_deformation(options, t)[d] - 1. : load * stretch[d] / box.side_length(d);
+    return H;
+  };
+  Tensor<2, dim> H; // of the current load step, 0 without --periodic
+  const auto     set_macroscopic_gradient = [&](const Tensor<2, dim> &new_H)
+  {
+    H = new_H;
+    if constexpr (periodic)
+      {
+        fine_level.set_macroscopic_gradient(H);
+        if (pmg_fine)
+          pmg_fine->set_macroscopic_gradient(H);
+        if (pmg)
+          pmg->set_macroscopic_gradient(H);
+      }
+  };
+
   // the stretch at load factor 1, the homogeneous deformation
   // u_d = d_d (x_d - x_min,d) / L_d: 0 on the symmetry faces, d_d on
   // the stretched ones; prescribing it on the faces only puts the whole
@@ -605,7 +734,7 @@ run(const Options &options, const Material &material, const std::string &materia
   setup_part.emplace("setup: stretch field");
   VectorType stretch_increment;
   op.initialize_dof_vector(stretch_increment);
-  if (has_stretch && !has_path)
+  if (has_stretch && !has_path && !periodic)
     {
       Tensor<1, dim> slope;
       for (unsigned int d = 0; d < dim; ++d)
@@ -706,8 +835,11 @@ run(const Options &options, const Material &material, const std::string &materia
         << " mesh=" << (mesh_file.empty() ? "beam" : mesh_file) << " degree=" << degree
         << " cells=" << tria.n_global_active_cells() << " dofs=" << dof_handler.n_dofs()
         << " ranks=" << Utilities::MPI::n_mpi_processes(comm) << " g=" << g
-        << " stretch=" << stretch << (options.predictor ? "" : " (no predictor)")
-        << " load_steps=" << n_load_steps << " first_step=" << options.first_step
+        << " stretch=" << stretch;
+  if (periodic && !has_path)
+    pcout << " periodic, H=" << macroscopic_gradient(1., 0.);
+  pcout << (options.predictor ? "" : " (no predictor)") << " load_steps=" << n_load_steps
+        << " first_step=" << options.first_step
         << (options.extrapolate ? " (extrapolated guess)" : "") << " cg_tolerance=" << cg_tolerance
         << " cg_absolute=" << options.cg_absolute << " newton=" << options.newton_relative
         << " (relative), " << options.newton_absolute << " (absolute)" << std::endl;
@@ -787,8 +919,9 @@ run(const Options &options, const Material &material, const std::string &materia
     return norm;
   };
 
-  std::vector<std::pair<double, std::string>> pvd_records;
-  const auto write_solution = [&](const unsigned int step, const double load)
+  // u on the host with its constrained and ghost values; --periodic: H X + w,
+  // X from the lower corner of the box
+  const auto displacement_on_host = [&]()
   {
     LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
     rw.import_elements(u, VectorOperation::insert);
@@ -797,7 +930,25 @@ run(const Options &options, const Material &material, const std::string &materia
                                                                          comm);
     u_host.import_elements(rw, VectorOperation::insert);
     constraints.distribute(u_host);
+    if (periodic)
+      {
+        LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> affine(u_host);
+        VectorTools::interpolate(mapping,
+                                 dof_handler,
+                                 VectorFunctionFromTensorFunctionObject<dim, Number>(
+                                   [&](const Point<dim> &x) -> Tensor<1, dim, Number>
+                                   { return H * (x - box.get_boundary_points().first); }),
+                                 affine);
+        u_host += affine;
+      }
     u_host.update_ghost_values();
+    return u_host;
+  };
+
+  std::vector<std::pair<double, std::string>> pvd_records;
+  const auto write_solution = [&](const unsigned int step, const double load)
+  {
+    const auto u_host = displacement_on_host();
 
     DataOut<dim>          data_out;
     DataOutBase::VtkFlags flags;
@@ -851,7 +1002,9 @@ run(const Options &options, const Material &material, const std::string &materia
       sums[d * dim + d] -= p * V_air;
 
     pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load;
-    if (has_path)
+    if (periodic)
+      pcout << " F " << H + unit_symmetric_tensor<dim>();
+    else if (has_path)
       pcout << " F " << path_deformation(options, time);
     if (with_pressure)
       pcout << " pressure " << p;
@@ -977,6 +1130,8 @@ run(const Options &options, const Material &material, const std::string &materia
       const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
       const double last_increment =
         (step > 1) ? loads[step - 2] - (step > 2 ? loads[step - 3] : 0.) : 0.;
+      if (periodic)
+        set_macroscopic_gradient(macroscopic_gradient(load, time));
       if (has_path)
         {
           // the homogeneous deformation of dF = F(t) - F(t_prev): slope the
@@ -987,9 +1142,11 @@ run(const Options &options, const Material &material, const std::string &materia
           const double         r = (options.extrapolate && path_last_increment.norm_square() > 0.) ?
                                      (dF * path_last_increment) / path_last_increment.norm_square() :
                                      0.;
-          op.interpolate_linear_field(stretch_increment,
-                                      box.get_boundary_points().first,
-                                      dF - r * path_last_increment);
+          // --periodic: H has the homogeneous part, stretch_increment is 0
+          if (!periodic)
+            op.interpolate_linear_field(stretch_increment,
+                                        box.get_boundary_points().first,
+                                        dF - r * path_last_increment);
           if (!options.predictor)
             stretch_increment.scale(stretch_direction);
           if (r != 0.)
@@ -1345,8 +1502,8 @@ run(const Options &options, const Material &material, const std::string &materia
   if (!loads.empty())
     close_step();
 
-  pcout << "max |u| = " << u.linfty_norm() << ", Newton iterations " << n_newton_total
-        << ", CG iterations " << n_cg_total;
+  pcout << "max |u| = " << (periodic ? displacement_on_host().linfty_norm() : u.linfty_norm())
+        << ", Newton iterations " << n_newton_total << ", CG iterations " << n_cg_total;
   if (pmg)
     pcout << ", coarse CG iterations " << n_coarse_total;
   if (pmg && options.coarse_solver != CoarseSolver::cg)
@@ -1560,6 +1717,27 @@ main(int argc, char *argv[])
         options.pressure_amplitude = std::stod(a.substr(21));
       else if (a.rfind("--pressure-period=", 0) == 0)
         options.pressure_period = std::stod(a.substr(18));
+      else if (a == "--periodic")
+        options.periodic = true;
+      else if (a.rfind("--gradient=", 0) == 0)
+        {
+          std::vector<double> H;
+          std::stringstream   stream(a.substr(11));
+          for (std::string item; std::getline(stream, item, ',');)
+            H.push_back(std::stod(item));
+          AssertThrow(H.size() == dim * dim, ExcMessage("--gradient needs nine values"));
+          for (unsigned int i = 0; i < dim * dim; ++i)
+            options.gradient[i / dim][i % dim] = H[i];
+        }
+      else if (a.rfind("--pinned-point=", 0) == 0)
+        {
+          std::vector<double> x;
+          std::stringstream   stream(a.substr(15));
+          for (std::string item; std::getline(stream, item, ',');)
+            x.push_back(std::stod(item));
+          AssertThrow(x.size() == dim, ExcMessage("--pinned-point needs three values"));
+          options.pinned_point = Point<dim>(x[0], x[1], x[2]);
+        }
       else
         args.push_back(argv[i]);
     }
@@ -1610,7 +1788,8 @@ main(int argc, char *argv[])
                 << " [--surface-tension-tangent=consistent|dead]"
                 << " [--time-step=dt] [--equilibration-time=t] [--hold-steps=N]"
                 << " [--newton-max=N] [--pressure-baseline=p0] [--pressure-amplitude=p1]"
-                << " [--pressure-period=T] [--deformation-path=t0:F0;t1:F1;...]" << std::endl;
+                << " [--pressure-period=T] [--deformation-path=t0:F0;t1:F1;...]"
+                << " [--periodic] [--gradient=H11,H12,...,H33] [--pinned-point=x,y,z]" << std::endl;
     return 1;
   };
 
@@ -1638,9 +1817,14 @@ main(int argc, char *argv[])
       const double lame_lambda = E * nu / ((1. + nu) * (1. - 2. * nu)),
                    lame_mu     = E / (2. * (1. + nu));
       const Portable::SaintVenantKirchhoffMaterial<dim, Number> material{lame_lambda, lame_mu};
-      return run_degree(material,
-                        "SVK lambda=" + std::to_string(lame_lambda) +
-                          " mu=" + std::to_string(lame_mu));
+      const std::string description =
+        "SVK lambda=" + std::to_string(lame_lambda) + " mu=" + std::to_string(lame_mu);
+      if (options.periodic)
+        return run_degree(
+          Portable::AffineGradientMaterial<dim, Number, std::decay_t<decltype(material)>>(
+            material, Tensor<2, dim>()),
+          description);
+      return run_degree(material, description);
     }
   else if (options.material == "ogden")
     {
@@ -1660,6 +1844,11 @@ main(int argc, char *argv[])
       description << "Ogden mu1=" << base.mu1 << " alpha1=" << base.alpha1 << " mu2=" << base.mu2
                   << " alpha2=" << base.alpha2 << " kappa=" << base.kappa
                   << " storage level " << ogden_level;
+      if (options.periodic)
+        return run_degree(PeriodicOgden<dim, Number>(
+                            Portable::AffineGradientMaterial<dim, Number, OgdenStored<dim, Number>>(
+                              base, Tensor<2, dim>())),
+                          description.str());
       return run_degree(material, description.str());
     }
   else

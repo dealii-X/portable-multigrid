@@ -5,11 +5,12 @@
 // multigrid: the tangent at u is assembled into a Tpetra matrix, on the device
 // from the element matrices of the level operator or on the host, smoothed
 // aggregation with Chebyshev smoothing and a direct coarse solve,
-// near null space = rigid body modes of the reference configuration. Needs a
-// deal.II with Trilinos Tpetra + MueLu. The matrix and MueLu are in AMGNumber
-// (CMake: NEWTON_ELASTICITY_AMG_NUMBER, float needs Tpetra with float), the
-// level vectors in Number (converted at the interface), Material the double
-// material of the assembly, which is done in double.
+// near null space = rigid body modes of the reference configuration, with
+// periodicity only the translations. Needs a deal.II with Trilinos
+// Tpetra + MueLu. The matrix and MueLu are in AMGNumber (CMake:
+// NEWTON_ELASTICITY_AMG_NUMBER, float needs Tpetra with float), the level
+// vectors in Number (converted at the interface), Material the double material
+// of the assembly, which is done in double.
 
 #include <deal.II/base/config.h>
 
@@ -44,8 +45,10 @@
 #  include <functional>
 #  include <memory>
 #  include <string>
+#  include <utility>
 #  include <vector>
 
+#  include "base/portable_operator_info_base.h"
 #  include "solver_timings.h"
 
 DEAL_II_NAMESPACE_OPEN
@@ -195,13 +198,14 @@ public:
   std::function<void(const CellAccess &)>            cell_assembler;
   std::shared_ptr<const Utilities::MPI::Partitioner> cell_partitioner;
 
+  // level: the operator on degree 1, for its DoFHandler and periodicity
   // constraints: those of the level and the prescribed DoFs, all homogeneous
   // mapping, quadrature: of the assembly on the host
-  TangentMueLu(const DoFHandler<dim>           &dof_handler,
-               const AffineConstraints<Number> &constraints,
-               const Material                  &material,
-               const Mapping<dim>              &mapping,
-               const Quadrature<dim>           &quadrature);
+  TangentMueLu(const Portable::OperatorInfoBase<dim> &level,
+               const AffineConstraints<Number>       &constraints,
+               const Material                        &material,
+               const Mapping<dim>                    &mapping,
+               const Quadrature<dim>                 &quadrature);
 
   // let MueLu time the parts of its setup (Teuchos::TimeMonitor)
   bool timers = false;
@@ -216,6 +220,13 @@ public:
   // further MueLu parameters, set after the others: "name=value" or
   // "sublist>name=value"; value: true, false, an integer, a number or a string
   std::vector<std::string> extra_parameters;
+
+  // for an AffineGradientMaterial, before rebuild()
+  void
+  set_macroscopic_gradient(const Tensor<2, dim> &H)
+  {
+    material.H = H;
+  }
 
   // assemble the tangent at u and set up the hierarchy
   void
@@ -239,9 +250,11 @@ private:
   using MultiVector =
     LinearAlgebra::TpetraWrappers::TpetraTypes::MultiVectorType<AMGNumber, MemorySpaceType>;
 
+  const Portable::OperatorInfoBase<dim> &level;
+
   const DoFHandler<dim>              &dof_handler;
   AffineConstraints<AMGNumber>        constraints;
-  const Material                      material;
+  Material                            material;
   const std::unique_ptr<Mapping<dim>> mapping_ptr;
   const Mapping<dim>                 &mapping;
   const Quadrature<dim>               quadrature;
@@ -249,8 +262,14 @@ private:
   const IndexSet                      locally_owned_dofs;
   const IndexSet                      locally_relevant_dofs;
 
-  // rigid body modes on the locally owned DoFs
+  // near null space on the locally owned DoFs: the rigid body modes, with
+  // periodicity only the translations (a rotation is not periodic)
   std::vector<std::vector<double>> modes;
+
+  // (slave, master) of the periodicity of the level, also where the master is
+  // prescribed and constraints has no entries for the slave
+  std::vector<std::pair<types::global_dof_index, types::global_dof_index>> periodic_pairs;
+  bool has_periodicity = false; // on any rank
 
   MatrixType           matrix;
   AMGType              amg;
@@ -281,12 +300,13 @@ private:
 
 
 template <int dim, typename Number, typename Material>
-TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>           &dof_handler,
+TangentMueLu<dim, Number, Material>::TangentMueLu(const Portable::OperatorInfoBase<dim> &level,
                                                   const AffineConstraints<Number> &constraints,
                                                   const Material                  &material,
                                                   const Mapping<dim>              &mapping,
                                                   const Quadrature<dim>           &quadrature)
-  : dof_handler(dof_handler)
+  : level(level)
+  , dof_handler(level.get_dof_handler())
   , material(material)
   , mapping_ptr(mapping.clone())
   , mapping(*mapping_ptr)
@@ -319,6 +339,13 @@ TangentMueLu<dim, Number, Material>::TangentMueLu(const DoFHandler<dim>         
   timing = nullptr;
   timing = std::make_unique<SolverTimings::Scope>("setup: p-multigrid: rigid body modes");
   modes  = rigid_body_modes(mapping, dof_handler);
+
+  for (const auto i : locally_owned_dofs)
+    if (const auto master = level.get_periodic_master(i); master != i)
+      periodic_pairs.emplace_back(i, master);
+  has_periodicity = Utilities::MPI::logical_or(!periodic_pairs.empty(), comm);
+  if (has_periodicity)
+    modes.resize(dim);
 }
 
 
@@ -336,7 +363,18 @@ TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
                                                                        comm);
   for (const auto i : locally_owned_dofs)
     u_host(i) = rw(i);
+  // the level operator does not read the slaves
   u_host.update_ghost_values();
+  if (has_periodicity)
+    {
+      std::vector<double> values;
+      for (const auto &[slave, master] : periodic_pairs)
+        values.push_back(u_host(master));
+      u_host.zero_out_ghost_values();
+      for (std::size_t i = 0; i < periodic_pairs.size(); ++i)
+        u_host(periodic_pairs[i].first) = values[i];
+      u_host.update_ghost_values();
+    }
 
   // 2. K_ij = (grad phi_i, dP(grad u; grad phi_j))
   const FiniteElement<dim> &fe = dof_handler.get_fe();
@@ -417,7 +455,7 @@ TangentMueLu<dim, Number, Material>::setup_cells()
   Kokkos::deep_copy(cell_global_index, global_host);
 
   // an upper bound for the entries of rows of other ranks: per owned cell,
-  // its free DoFs of other ranks times its free DoFs
+  // its free DoFs of other ranks times its free DoFs (masters for slaves)
   {
     std::vector<types::global_dof_index> dof_indices(dof_handler.get_fe().n_dofs_per_cell());
     std::size_t                          capacity = 0;
@@ -426,6 +464,8 @@ TangentMueLu<dim, Number, Material>::setup_cells()
         {
           cell->get_dof_indices(dof_indices);
           unsigned int n_free = 0, n_free_other = 0;
+          for (auto &index : dof_indices)
+            index = level.get_periodic_master(index);
           for (const auto index : dof_indices)
             if (!constraints.is_constrained(index))
               {

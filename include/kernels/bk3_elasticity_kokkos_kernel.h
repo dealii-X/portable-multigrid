@@ -91,6 +91,12 @@ namespace BK3
         Kokkos::deep_copy(d_dbasis, host_dbasis);
       }
 
+      void
+      set_stress(const Stress &new_stress)
+      {
+        stress = new_stress;
+      }
+
       std::size_t
       n_elements_padded() const
       {

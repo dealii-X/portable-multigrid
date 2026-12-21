@@ -72,6 +72,19 @@ struct RebindMaterial<Portable::OgdenMaterial<dim, Number, eigen_solver, lineari
 };
 
 template <int dim, typename Number, typename Material, typename To>
+struct RebindMaterial<Portable::AffineGradientMaterial<dim, Number, Material>, To>
+{
+  using Base = RebindMaterial<Material, To>;
+  using type = Portable::AffineGradientMaterial<dim, To, typename Base::type>;
+
+  static type
+  convert(const Portable::AffineGradientMaterial<dim, Number, Material> &m)
+  {
+    return type(Base::convert(m), Tensor<2, dim, To>(m.H));
+  }
+};
+
+template <int dim, typename Number, typename Material, typename To>
 struct RebindMaterial<Portable::RecomputedLinearization<dim, Number, Material>, To>
 {
   using Base = RebindMaterial<Material, To>;

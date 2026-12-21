@@ -178,6 +178,104 @@ namespace deformed_mesh_test
 
 
 
+  // The unit cube with n^3 cells, without the layer n / 2 in z direction, and
+  // with colorized faces. The two slabs are connected only by periodicity, and
+  // the cells of the upper one are numbered from another corner, in one of the
+  // 24 ways: its upper face is rotated or mirrored against the lower face of
+  // the cube, as between the parts of unstructured meshes.
+  inline void
+  make_rotated_slabs(Triangulation<3>  &triangulation,
+                     const unsigned int n,
+                     const unsigned int rotation)
+  {
+    AssertIndexRange(rotation, 24);
+    AssertThrow(n >= 3, ExcNotImplemented());
+    Triangulation<3> cube;
+    GridGenerator::subdivided_hyper_cube(cube, n, 0., 1.);
+
+    // cyclic shift of the axes, and flips; an odd number of flips together
+    // with the exchange of two axes
+    const unsigned int shift = rotation % 3, flips = rotation / 3;
+    const bool         exchange = (flips == 1 || flips == 2 || flips == 4 || flips == 7);
+
+    std::vector<CellData<3>> cells;
+    for (const auto &cell : cube.active_cell_iterators())
+      {
+        const unsigned int layer = static_cast<unsigned int>(cell->center()[2] * n);
+        if (layer == n / 2)
+          continue;
+        CellData<3> data;
+        for (unsigned int v = 0; v < 8; ++v)
+          {
+            unsigned int w = 0;
+            for (unsigned int d = 0; d < 3; ++d)
+              {
+                const unsigned int e = (exchange && d < 2) ? 1 - d : d;
+                w |= ((v >> ((e + shift) % 3)) & 1) << d;
+              }
+            data.vertices[v] = cell->vertex_index(layer > n / 2 ? (w ^ flips) : v);
+          }
+        cells.push_back(data);
+      }
+    std::vector<Point<3>> vertices = cube.get_vertices();
+    SubCellData           no_faces;
+    GridTools::delete_unused_vertices(vertices, cells, no_faces);
+    triangulation.create_triangulation(vertices, cells, no_faces);
+
+    for (const auto &face : triangulation.active_face_iterators())
+      if (face->at_boundary())
+        {
+          face->set_boundary_id(6);
+          for (unsigned int d = 0; d < 3; ++d)
+            for (unsigned int side = 0; side < 2; ++side)
+              if (std::abs(face->center()[d] - side) < 1e-12)
+                face->set_boundary_id(2 * d + side);
+        }
+  }
+
+
+
+  // the cells behind a periodic face become ghost cells: all directions of an
+  // unrefined box with colorized faces
+  template <int dim>
+  void
+  add_periodicity(parallel::distributed::Triangulation<dim> &triangulation)
+  {
+    std::vector<GridTools::PeriodicFacePair<typename Triangulation<dim>::cell_iterator>> pairs;
+    for (unsigned int d = 0; d < dim; ++d)
+      GridTools::collect_periodic_faces(triangulation, 2 * d, 2 * d + 1, d, pairs);
+    triangulation.add_periodicity(pairs);
+  }
+
+
+
+  // homogeneous constraints of the owned DoFs of all ranks, on every rank
+  template <typename Number>
+  AffineConstraints<double>
+  gather_constraints(const AffineConstraints<Number> &constraints, const IndexSet &owned)
+  {
+    using Entries = std::vector<std::pair<types::global_dof_index, double>>;
+    std::vector<std::pair<types::global_dof_index, Entries>> lines;
+    for (const auto &line : constraints.get_lines())
+      if (owned.is_element(line.index))
+        {
+          Entries entries;
+          for (const auto &[i, weight] : line.entries)
+            entries.emplace_back(i, weight);
+          lines.emplace_back(line.index, entries);
+        }
+
+    const IndexSet            all = complete_index_set(owned.size());
+    AffineConstraints<double> result(all, all);
+    for (const auto &rank_lines : Utilities::MPI::all_gather(MPI_COMM_WORLD, lines))
+      for (const auto &[i, entries] : rank_lines)
+        result.add_constraint(i, entries);
+    result.close();
+    return result;
+  }
+
+
+
   // CPU reference for the Laplace operator (component-wise for vector-valued
   // elements): dst = A src and diag = diag(A), assembled cell by cell with
   // FEValues in double, in the Dirichlet convention of the Portable

@@ -1,0 +1,25 @@
+
+DEAL:0::dim = 2, degree = 1, cells = 3^2, refinements = 0, rotation = -1, face orientations 0: 14 slaves, OK
+DEAL:0::dim = 2, degree = 1, cells = 3^2, refinements = 1, rotation = -1, face orientations 0: 26 slaves, OK
+DEAL:0::dim = 3, degree = 1, cells = 3^3, refinements = 0, rotation = -1, face orientations 0: 111 slaves, OK
+DEAL:0::dim = 3, degree = 1, cells = 3^3, refinements = 1, rotation = 18, face orientations 0 3: 342 slaves, OK
+DEAL:0::dim = 2, degree = 2, cells = 3^2, refinements = 0, rotation = -1, face orientations 0: 26 slaves, OK
+DEAL:0::dim = 2, degree = 2, cells = 3^2, refinements = 1, rotation = -1, face orientations 0: 50 slaves, OK
+DEAL:0::dim = 3, degree = 2, cells = 3^3, refinements = 0, rotation = -1, face orientations 0: 381 slaves, OK
+DEAL:0::dim = 3, degree = 2, cells = 3^3, refinements = 1, rotation = 18, face orientations 0 3: 1182 slaves, OK
+DEAL:0::dim = 2, degree = 3, cells = 3^2, refinements = 0, rotation = -1, face orientations 0: 38 slaves, OK
+DEAL:0::dim = 2, degree = 3, cells = 3^2, refinements = 1, rotation = -1, face orientations 0: 74 slaves, OK
+DEAL:0::dim = 3, degree = 3, cells = 3^3, refinements = 0, rotation = -1, face orientations 0: 813 slaves, OK
+DEAL:0::dim = 3, degree = 3, cells = 3^3, refinements = 1, rotation = 18, face orientations 0 3: 2526 slaves, OK
+DEAL:0::dim = 2, degree = 4, cells = 3^2, refinements = 0, rotation = -1, face orientations 0: 50 slaves, OK
+DEAL:0::dim = 2, degree = 4, cells = 3^2, refinements = 1, rotation = -1, face orientations 0: 98 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = -1, face orientations 0: 1407 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 1, rotation = 18, face orientations 0 3: 4374 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 0, face orientations 0: 1182 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 3, face orientations 0 6: 1182 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 6, face orientations 0 2: 1182 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 9, face orientations 0 4: 1182 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 12, face orientations 0 1: 1182 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 15, face orientations 0 7: 1182 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 18, face orientations 0 3: 1182 slaves, OK
+DEAL:0::dim = 3, degree = 4, cells = 3^3, refinements = 0, rotation = 21, face orientations 0 5: 1182 slaves, OK

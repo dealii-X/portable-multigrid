@@ -151,6 +151,12 @@ namespace Benchmark
       Kokkos::deep_copy(d_dbasis, host);
     }
 
+    void
+    set_stress(const Stress &new_stress)
+    {
+      stress = new_stress;
+    }
+
     std::size_t
     n_elements_padded() const
     {
