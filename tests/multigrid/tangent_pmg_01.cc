@@ -30,6 +30,7 @@
 
 #include "../../source/newton_elasticity/tangent_pmg.h"
 #include "../operators/deformed_mesh_util.h"
+#include "base/periodicity_constraints.h"
 
 using namespace dealii;
 using namespace deformed_mesh_test;
@@ -101,9 +102,7 @@ test(const unsigned int n_subdivisions,
   {
     level_constraints.reinit(level_dof_handler.locally_owned_dofs(),
                              DoFTools::extract_locally_relevant_dofs(level_dof_handler));
-    for (unsigned int d = 0; d < dim; ++d)
-      DoFTools::make_periodicity_constraints(
-        level_dof_handler, 2 * d, 2 * d + 1, d, level_constraints);
+    Portable::make_periodicity_constraints(level_dof_handler, level_constraints);
     level_constraints.close();
 
     // the corner without a constraint: the master of the others

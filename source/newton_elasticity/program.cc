@@ -206,6 +206,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/periodicity_constraints.h"
 #include "mixed_precision.h"
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
@@ -550,9 +551,7 @@ run(const Options &options, const Material &material, const std::string &materia
     prescribed = IndexSet(level_dof_handler.n_dofs());
     if (periodic)
       {
-        for (unsigned int d = 0; d < dim; ++d)
-          DoFTools::make_periodicity_constraints(
-            level_dof_handler, 2 * d, 2 * d + 1, d, level_constraints);
+        Portable::make_periodicity_constraints(level_dof_handler, level_constraints);
         for (const auto &cell : level_dof_handler.active_cell_iterators())
           if (!cell->is_artificial())
             for (const unsigned int v : cell->vertex_indices())

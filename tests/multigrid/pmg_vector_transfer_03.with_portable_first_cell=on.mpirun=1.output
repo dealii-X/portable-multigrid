@@ -29,3 +29,13 @@ DEAL:0::n_dofs coarse = 192, fine = 3000, periodic slaves coarse = 111, fine = 8
 DEAL:0::prolongate_and_add: OK
 DEAL:0::restrict_and_add: OK
 DEAL:0::interpolate: OK
+DEAL:0::dim = 3, p_coarse = 1, p_fine = 3, rotated cells
+DEAL:0::n_dofs coarse = 192, fine = 2400, periodic slaves coarse = 111, fine = 699, constrained coarse = 114, fine = 702, with prescribed coarse = 132, fine = 884
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
+DEAL:0::dim = 3, p_coarse = 2, p_fine = 4, rotated cells
+DEAL:0::n_dofs coarse = 882, fine = 5070, periodic slaves coarse = 342, fine = 1182, constrained coarse = 345, fine = 1185, with prescribed coarse = 424, fine = 1512
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK

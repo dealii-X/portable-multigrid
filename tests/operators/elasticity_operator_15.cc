@@ -23,6 +23,7 @@
 
 #include "../tests.h"
 
+#include "base/periodicity_constraints.h"
 #include "deformed_mesh_util.h"
 #include "operators/portable_elasticity_operator.h"
 
@@ -219,8 +220,7 @@ test(const std::string &name,
             if (!constraints.is_constrained(cell->vertex_dof_index(v, c)))
               constraints.add_line(cell->vertex_dof_index(v, c));
   AffineConstraints<Number> periodicity(owned, relevant);
-  for (unsigned int d = 0; d < dim; ++d)
-    DoFTools::make_periodicity_constraints(dof_handler, 2 * d, 2 * d + 1, d, periodicity);
+  Portable::make_periodicity_constraints(dof_handler, periodicity);
   periodicity.close();
   constraints.merge(periodicity);
   constraints.close();

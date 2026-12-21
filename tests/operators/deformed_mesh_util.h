@@ -178,6 +178,63 @@ namespace deformed_mesh_test
 
 
 
+  // The unit cube with n^3 cells, without the layer n / 2 in z direction, and
+  // with colorized faces. The two slabs are connected only by periodicity, and
+  // the cells of the upper one are numbered from another corner, in one of the
+  // 24 ways: its upper face is rotated or mirrored against the lower face of
+  // the cube, as between the parts of unstructured meshes.
+  inline void
+  make_rotated_slabs(Triangulation<3>  &triangulation,
+                     const unsigned int n,
+                     const unsigned int rotation)
+  {
+    AssertIndexRange(rotation, 24);
+    AssertThrow(n >= 3, ExcNotImplemented());
+    Triangulation<3> cube;
+    GridGenerator::subdivided_hyper_cube(cube, n, 0., 1.);
+
+    // cyclic shift of the axes, and flips; an odd number of flips together
+    // with the exchange of two axes
+    const unsigned int shift = rotation % 3, flips = rotation / 3;
+    const bool         exchange = (flips == 1 || flips == 2 || flips == 4 || flips == 7);
+
+    std::vector<CellData<3>> cells;
+    for (const auto &cell : cube.active_cell_iterators())
+      {
+        const unsigned int layer = static_cast<unsigned int>(cell->center()[2] * n);
+        if (layer == n / 2)
+          continue;
+        CellData<3> data;
+        for (unsigned int v = 0; v < 8; ++v)
+          {
+            unsigned int w = 0;
+            for (unsigned int d = 0; d < 3; ++d)
+              {
+                const unsigned int e = (exchange && d < 2) ? 1 - d : d;
+                w |= ((v >> ((e + shift) % 3)) & 1) << d;
+              }
+            data.vertices[v] = cell->vertex_index(layer > n / 2 ? (w ^ flips) : v);
+          }
+        cells.push_back(data);
+      }
+    std::vector<Point<3>> vertices = cube.get_vertices();
+    SubCellData           no_faces;
+    GridTools::delete_unused_vertices(vertices, cells, no_faces);
+    triangulation.create_triangulation(vertices, cells, no_faces);
+
+    for (const auto &face : triangulation.active_face_iterators())
+      if (face->at_boundary())
+        {
+          face->set_boundary_id(6);
+          for (unsigned int d = 0; d < 3; ++d)
+            for (unsigned int side = 0; side < 2; ++side)
+              if (std::abs(face->center()[d] - side) < 1e-12)
+                face->set_boundary_id(2 * d + side);
+        }
+  }
+
+
+
   // the cells behind a periodic face become ghost cells: all directions of an
   // unrefined box with colorized faces
   template <int dim>

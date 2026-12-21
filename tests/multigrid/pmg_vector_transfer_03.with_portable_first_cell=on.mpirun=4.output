@@ -29,6 +29,16 @@ DEAL:0::n_dofs coarse = 192, fine = 3000, periodic slaves coarse = 111, fine = 8
 DEAL:0::prolongate_and_add: OK
 DEAL:0::restrict_and_add: OK
 DEAL:0::interpolate: OK
+DEAL:0::dim = 3, p_coarse = 1, p_fine = 3, rotated cells
+DEAL:0::n_dofs coarse = 192, fine = 2400, periodic slaves coarse = 111, fine = 699, constrained coarse = 114, fine = 702, with prescribed coarse = 132, fine = 884
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
+DEAL:0::dim = 3, p_coarse = 2, p_fine = 4, rotated cells
+DEAL:0::n_dofs coarse = 882, fine = 5070, periodic slaves coarse = 342, fine = 1182, constrained coarse = 345, fine = 1185, with prescribed coarse = 424, fine = 1512
+DEAL:0::prolongate_and_add: OK
+DEAL:0::restrict_and_add: OK
+DEAL:0::interpolate: OK
 
 DEAL:1::dim = 2, p_coarse = 1, p_fine = 2
 DEAL:1::n_dofs coarse = 50, fine = 162, periodic slaves coarse = 18, fine = 34, constrained coarse = 20, fine = 36, with prescribed coarse = 24, fine = 46
@@ -57,6 +67,16 @@ DEAL:1::restrict_and_add: OK
 DEAL:1::interpolate: OK
 DEAL:1::dim = 3, p_coarse = 1, p_fine = 3
 DEAL:1::n_dofs coarse = 192, fine = 3000, periodic slaves coarse = 111, fine = 813, constrained coarse = 114, fine = 816, with prescribed coarse = 132, fine = 1032
+DEAL:1::prolongate_and_add: OK
+DEAL:1::restrict_and_add: OK
+DEAL:1::interpolate: OK
+DEAL:1::dim = 3, p_coarse = 1, p_fine = 3, rotated cells
+DEAL:1::n_dofs coarse = 192, fine = 2400, periodic slaves coarse = 111, fine = 699, constrained coarse = 114, fine = 702, with prescribed coarse = 132, fine = 884
+DEAL:1::prolongate_and_add: OK
+DEAL:1::restrict_and_add: OK
+DEAL:1::interpolate: OK
+DEAL:1::dim = 3, p_coarse = 2, p_fine = 4, rotated cells
+DEAL:1::n_dofs coarse = 882, fine = 5070, periodic slaves coarse = 342, fine = 1182, constrained coarse = 345, fine = 1185, with prescribed coarse = 424, fine = 1512
 DEAL:1::prolongate_and_add: OK
 DEAL:1::restrict_and_add: OK
 DEAL:1::interpolate: OK
@@ -92,6 +112,16 @@ DEAL:2::n_dofs coarse = 192, fine = 3000, periodic slaves coarse = 111, fine = 8
 DEAL:2::prolongate_and_add: OK
 DEAL:2::restrict_and_add: OK
 DEAL:2::interpolate: OK
+DEAL:2::dim = 3, p_coarse = 1, p_fine = 3, rotated cells
+DEAL:2::n_dofs coarse = 192, fine = 2400, periodic slaves coarse = 111, fine = 699, constrained coarse = 114, fine = 702, with prescribed coarse = 132, fine = 884
+DEAL:2::prolongate_and_add: OK
+DEAL:2::restrict_and_add: OK
+DEAL:2::interpolate: OK
+DEAL:2::dim = 3, p_coarse = 2, p_fine = 4, rotated cells
+DEAL:2::n_dofs coarse = 882, fine = 5070, periodic slaves coarse = 342, fine = 1182, constrained coarse = 345, fine = 1185, with prescribed coarse = 424, fine = 1512
+DEAL:2::prolongate_and_add: OK
+DEAL:2::restrict_and_add: OK
+DEAL:2::interpolate: OK
 
 
 DEAL:3::dim = 2, p_coarse = 1, p_fine = 2
@@ -121,6 +151,16 @@ DEAL:3::restrict_and_add: OK
 DEAL:3::interpolate: OK
 DEAL:3::dim = 3, p_coarse = 1, p_fine = 3
 DEAL:3::n_dofs coarse = 192, fine = 3000, periodic slaves coarse = 111, fine = 813, constrained coarse = 114, fine = 816, with prescribed coarse = 132, fine = 1032
+DEAL:3::prolongate_and_add: OK
+DEAL:3::restrict_and_add: OK
+DEAL:3::interpolate: OK
+DEAL:3::dim = 3, p_coarse = 1, p_fine = 3, rotated cells
+DEAL:3::n_dofs coarse = 192, fine = 2400, periodic slaves coarse = 111, fine = 699, constrained coarse = 114, fine = 702, with prescribed coarse = 132, fine = 884
+DEAL:3::prolongate_and_add: OK
+DEAL:3::restrict_and_add: OK
+DEAL:3::interpolate: OK
+DEAL:3::dim = 3, p_coarse = 2, p_fine = 4, rotated cells
+DEAL:3::n_dofs coarse = 882, fine = 5070, periodic slaves coarse = 342, fine = 1182, constrained coarse = 345, fine = 1185, with prescribed coarse = 424, fine = 1512
 DEAL:3::prolongate_and_add: OK
 DEAL:3::restrict_and_add: OK
 DEAL:3::interpolate: OK

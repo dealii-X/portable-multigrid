@@ -12,8 +12,10 @@
 #   2. the driver against stresses computed on the CPU, 1 rank: a frame with
 #      exact mirror symmetry, periodic and with symmetry conditions (the same
 #      solution), a full H, and alveolar_hex_small.msh
-#   3. times and device memory on alveolar_hex_small.msh and alveolar_hex.msh
-# The last line is "failed: 0" if all runs finished and 1. and 2. agree.
+#   3. times and device memory on alveolar_hex_small.msh and alveolar_hex.msh;
+#      both are mirror symmetric: periodic and symmetric stresses agree. Their
+#      periodic faces are rotated against each other, unlike those of 2.
+# The last line is "failed: 0" if all runs finished and the stresses agree.
 #
 #   SRC=$SLURM_SUBMIT_DIR    clone that has COMMIT
 #   COMMIT=origin/periodic-boundary-conditions
@@ -29,7 +31,7 @@ SRC=${SRC:-$SLURM_SUBMIT_DIR}
 COMMIT=${COMMIT:-origin/periodic-boundary-conditions}
 TEST_DIR=${TEST_DIR:-$HOME/codes/periodic-elasticity-test-${SLURM_JOB_ID:-$$}}
 MESHES=${MESHES:-$SRC/performance_tests/elasticity_residual/meshes}
-REGEX=${REGEX:-"elasticity_operator|transfer|tangent_pmg"}
+REGEX=${REGEX:-"periodicity_constraints|elasticity_operator|transfer|tangent_pmg"}
 RANKS=${RANKS:-"1 2 4"}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1200}
 ENV=${ENV:-$HOME/sw/env-alex-a100.sh}
@@ -66,10 +68,10 @@ cmake -S "$TEST_DIR/src/tests" -B "$TEST_DIR/tests" -DDEAL_II_DIR="$DX_DEALII" \
   -DNUMDIFF_DIR="$NUMDIFF_DIR" -DTEST_TIME_LIMIT=1800 -DTESTSUITE_MPIEXEC=mpiexec \
   -DTESTSUITE_MPIEXEC_PREFLAGS="--oversubscribe;--bind-to;none" > "$TEST_DIR/tests.log" 2>&1 \
   || { cat "$TEST_DIR/tests.log"; exit 1; }
-n_periodic=$(ctest --test-dir "$TEST_DIR/tests" -N -R "elasticity_operator_1[45]|pmg_vector_transfer_03|/tangent_pmg_01" |
+n_periodic=$(ctest --test-dir "$TEST_DIR/tests" -N -R "periodicity_constraints|elasticity_operator_1[45]|pmg_vector_transfer_03|/tangent_pmg_01" |
   grep -c "mpirun=")
 echo "periodic tests registered: $n_periodic"
-[ "$n_periodic" -ge 8 ] || { echo "expected 8"; failed=$((failed + 1)); }
+[ "$n_periodic" -ge 10 ] || { echo "expected 10"; failed=$((failed + 1)); }
 ctest --test-dir "$TEST_DIR/tests" -j $((JOBS / 2)) --output-on-failure -R "$REGEX" \
   || failed=$((failed + 1))
 
@@ -144,6 +146,7 @@ echo; echo "=============== times"
 for mesh in "alveolar_hex_small 2" "alveolar_hex 2" "alveolar_hex 4"; do
   set -- $mesh
   for ranks in $RANKS; do
+    stresses=
     for bc in symmetric periodic; do
       flag=; [ $bc = periodic ] && flag=--periodic
       name=$1-p$2-$bc-$ranks
@@ -151,6 +154,15 @@ for mesh in "alveolar_hex_small 2" "alveolar_hex 2" "alveolar_hex 4"; do
       run $name $ranks $2 0 2 0 1e-6 0 --newton-rel=1e-6 --mesh="$MESHES/$1.msh" \
         --stretch=0.1,0,0 --device-memory $flag &&
         grep -E "^Newton:|periodic:|macroscopic: load|max \|u\||^time:|setup|update:|  CG|device memory, rank 0" $name.log
+      # against the symmetric run; Newton stops at 1e-6
+      if [ $bc = symmetric ]; then
+        stresses=$(grep "macroscopic: load" $name.log | tail -n 1 |
+          awk '{ for (i = 1; i <= NF; ++i) if ($i == "P") print $(i + 1), $(i + 5), $(i + 9) }')
+      elif [ -n "$stresses" ]; then
+        check $name 1e-5 $stresses
+      else
+        echo "$name: no symmetric run to compare with"; failed=$((failed + 1))
+      fi
     done
   done
 done

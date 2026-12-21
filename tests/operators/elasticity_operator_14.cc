@@ -6,6 +6,7 @@
 // against P^T A P x: the CPU FEValues reference of deformed_mesh_util.h
 // without constraints between AffineConstraints::distribute() and
 // AffineConstraints::condense() on the host; constrained rows dst[c] = src[c].
+// Degree 3 with rotated and mirrored periodic faces.
 
 #include <deal.II/dofs/dof_tools.h>
 
@@ -20,6 +21,7 @@
 
 #include "../tests.h"
 
+#include "base/periodicity_constraints.h"
 #include "deformed_mesh_util.h"
 #include "operators/portable_elasticity_operator.h"
 
@@ -55,7 +57,7 @@ to_device(const Vector<double> &host, const IndexSet &owned, DeviceVectorType<Nu
 
 template <int dim, int fe_degree, int n_q_points_1d = fe_degree + 1>
 void
-test()
+test(const bool rotated = false)
 {
   using Number      = double;
   using VectorType  = DeviceVectorType<Number>;
@@ -68,10 +70,15 @@ test()
   const double     lambda = 1.7, mu = 0.6;
 
   deallog << "dim = " << dim << ", fe_degree = " << fe_degree
-          << ", n_q_points_1d = " << n_q_points_1d << std::endl;
+          << ", n_q_points_1d = " << n_q_points_1d << (rotated ? ", rotated cells" : "")
+          << std::endl;
 
   parallel::distributed::Triangulation<dim> triangulation(MPI_COMM_WORLD);
-  GridGenerator::subdivided_hyper_cube(triangulation, 4, 0., 1., true);
+  if constexpr (dim == 3)
+    if (rotated)
+      make_rotated_slabs(triangulation, 4, 18);
+  if (!rotated)
+    GridGenerator::subdivided_hyper_cube(triangulation, 4, 0., 1., true);
   GridTools::transform(
     [](const Point<dim> &p)
     {
@@ -110,8 +117,7 @@ test()
             if (!constraints.is_constrained(cell->vertex_dof_index(v, c)))
               constraints.add_line(cell->vertex_dof_index(v, c));
   AffineConstraints<Number> periodicity(owned, relevant);
-  for (unsigned int d = 0; d < dim; ++d)
-    DoFTools::make_periodicity_constraints(dof_handler, 2 * d, 2 * d + 1, d, periodicity);
+  Portable::make_periodicity_constraints(dof_handler, periodicity);
   periodicity.close();
   constraints.merge(periodicity);
   constraints.close();
@@ -126,7 +132,7 @@ test()
           << ", periodic slaves = " << gather_constraints(periodicity, owned).n_constraints()
           << ", constrained = " << all_constraints.n_constraints() << std::endl;
 
-  Operator    op(dof_handler, constraints, Linear{lambda, mu}, false);
+  Operator op(dof_handler, constraints, Linear{lambda, mu}, false);
   // ignored on several ranks; on one rank deal.II may not allow it
   Operator    op_overlap(dof_handler,
                       constraints,
@@ -298,5 +304,5 @@ main(int argc, char *argv[])
   test<2, 2>();
   test<3, 1>();
   test<3, 2>();
-  test<3, 3>();
+  test<3, 3>(true);
 }

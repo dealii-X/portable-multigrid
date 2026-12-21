@@ -1,5 +1,6 @@
 // PolynomialTransfer with periodicity constraints for FESystem(FE_Q(p), dim) on
-// a box periodic in all directions, with one corner (so all of them) pinned.
+// a box periodic in all directions, with one corner (so all of them) pinned,
+// also with rotated and mirrored periodic faces.
 // The constraints of the transfer have more fixed DoFs than those of the
 // operators (as in TangentPMG): every third periodic master is prescribed, so
 // that its slaves have no entries left. src is not periodic, and not zero on
@@ -26,6 +27,7 @@
 #include "../tests.h"
 
 #include "../operators/deformed_mesh_util.h"
+#include "base/periodicity_constraints.h"
 #include "multigrid/portable_polynomial_transfer.h"
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
@@ -72,8 +74,7 @@ make_constraints(const DoFHandler<dim>     &dof_handler,
   const IndexSet relevant = DoFTools::extract_locally_relevant_dofs(dof_handler);
   periodicity.reinit(owned, relevant);
   constraints.reinit(owned, relevant);
-  for (unsigned int d = 0; d < dim; ++d)
-    DoFTools::make_periodicity_constraints(dof_handler, 2 * d, 2 * d + 1, d, periodicity);
+  Portable::make_periodicity_constraints(dof_handler, periodicity);
   periodicity.close();
 
   for (const auto &cell : dof_handler.active_cell_iterators())
@@ -138,14 +139,19 @@ interpolate(const DoFHandler<dim> &dof_handler_1,
 
 template <int dim, int p_coarse, int p_fine>
 void
-test(const unsigned int n_subdivisions)
+test(const unsigned int n_subdivisions, const bool rotated = false)
 {
   using Material = Portable::LinearElasticMaterial<dim, Number>;
 
-  deallog << "dim = " << dim << ", p_coarse = " << p_coarse << ", p_fine = " << p_fine << std::endl;
+  deallog << "dim = " << dim << ", p_coarse = " << p_coarse << ", p_fine = " << p_fine
+          << (rotated ? ", rotated cells" : "") << std::endl;
 
   parallel::distributed::Triangulation<dim> triangulation(MPI_COMM_WORLD);
-  GridGenerator::subdivided_hyper_cube(triangulation, n_subdivisions, 0., 1., true);
+  if constexpr (dim == 3)
+    if (rotated)
+      make_rotated_slabs(triangulation, n_subdivisions, 18);
+  if (!rotated)
+    GridGenerator::subdivided_hyper_cube(triangulation, n_subdivisions, 0., 1., true);
   add_periodicity(triangulation);
 
   const FESystem<dim> fe_coarse(FE_Q<dim>{p_coarse}, dim), fe_fine(FE_Q<dim>{p_fine}, dim);
@@ -256,4 +262,6 @@ main(int argc, char *argv[])
   test<3, 1, 2>(3);
   test<3, 2, 4>(2);
   test<3, 1, 3>(3);
+  test<3, 1, 3>(3, true);
+  test<3, 2, 4>(3, true);
 }
