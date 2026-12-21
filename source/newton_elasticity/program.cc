@@ -94,6 +94,9 @@
 // --cg-eigenvalues prints with each solve the smallest and largest eigenvalue
 // of the preconditioned tangent that CG estimates (Lanczos; CG, not FCG),
 // signed, and the number of CG steps with negative curvature p'Ap < 0.
+// Without it, a CG step length alpha < 0 (preconditioned tangent not positive
+// definite, e.g. --no-predictor at p >= 3) stops the program: CG would only
+// stagnate up to its iteration limit.
 // --symmetry-check prints before each solve |y'Ax - x'Ay| / (|y| |Ax|) for
 // random x, y on the free DoFs and A = the fine tangent, fine + surface
 // tangent and the preconditioner (p-multigrid, not --tangent=float).
@@ -1231,6 +1234,22 @@ run(const Options &options, const Material &material, const std::string &materia
           if (options.cg_eigenvalues)
             cg.connect_coefficients_slot([&](const double alpha, const double beta)
                                          { cg_coefficients.emplace_back(alpha, beta); });
+          // alpha is the same on all ranks
+          const auto stop_if_indefinite = [&](auto &cg_solver)
+          {
+            if (!options.cg_eigenvalues)
+              cg_solver.connect_coefficients_slot(
+                [step = 0u](const double alpha, const double) mutable
+                {
+                  AssertThrow(alpha >= 0.,
+                              ExcMessage("CG step " + std::to_string(step) +
+                                         ": alpha < 0, the preconditioned tangent is not "
+                                         "positive definite (no predictor, too large a load "
+                                         "step?); --cg-eigenvalues runs on"));
+                  ++step;
+                });
+          };
+          stop_if_indefinite(cg);
           if (cg_monitor > 0)
             solver.connect(
               [&](const unsigned int i, const double r, const VectorType &)
@@ -1393,6 +1412,7 @@ run(const Options &options, const Material &material, const std::string &materia
                 dst_pmg = 0.;
                 SolverCG<PMGVector>         cg_float(control);
                 SolverFlexibleCG<PMGVector> fcg_float(control);
+                stop_if_indefinite(cg_float);
                 if (options.flexible_cg)
                   fcg_float.solve(TimedFloatTangent{*pmg_fine}, dst_pmg, src_pmg, *pmg);
                 else
