@@ -22,6 +22,17 @@
 // n_subdivisions times; boundary ids by position on its bounding box: 0/1 at
 // x_min/x_max, 2/3 y, 4/5 z, 6 elsewhere. Symmetry conditions as with
 // --stretch, the faces at the upper bounds prescribed only with --stretch.
+// --mesh-scale=s scales the coordinates of the mesh file (MeshScale of
+// ExaDG's alveolar_tissue).
+//
+// --surface-tension=constant|wiechert with --time-step, --equilibration-time,
+// --hold-steps, --surface-tension-value, --surface-tension-id and
+// --surface-tension-tangent: the surface tension of source/newton_elasticity
+// on the faces with boundary id 6 (Portable::SurfaceTensionOperator with
+// QGaussSimplex<2>(degree + 1)); the preconditioner stays that of the
+// material, the tangent is not symmetric with wiechert: --outer=gmres.
+// --surfactant-scaling=s scales gamma_ref, gamma_eq, gamma_min, m_1 and m_2
+// of the Wiechert model (SurfactantScaling of ExaDG's alveolar_tissue).
 //
 // --periodic, --gradient=H11,H12,...,H33 and --pinned-point=x,y,z with a mesh
 // file, as source/newton_elasticity: u = H X + w with w periodic between
@@ -31,9 +42,11 @@
 //
 // The materials, the stopping criteria and the options of the solver: see
 // source/newton_elasticity (--macroscopic: P and the solid volume after
-// each load step, without surface terms); not here: --stretch-field (the
-// stretch field is set up on the host). --output: u after each load step, as
-// output = 1 there. --pmg is the polynomial multigrid of
+// each load step, with --surface-tension the surface part, the alveolar area
+// and the mean surface tension); not here: --stretch-field (the stretch field
+// is set up on the host), --pressure-*; --surface-tension not with
+// --periodic. --output: u after each
+// load step, as output = 1 there. --pmg is the polynomial multigrid of
 // tangent_pmg_tet.h with the degrees p, p - 1, ..., 1.
 
 #include <deal.II/base/conditional_ostream.h>
@@ -63,6 +76,7 @@
 #include <deal.II/lac/read_write_vector.h>
 #include <deal.II/lac/solver_cg.h>
 #include <deal.II/lac/solver_control.h>
+#include <deal.II/lac/solver_gmres.h>
 
 #include <deal.II/numerics/vector_tools.h>
 
@@ -86,6 +100,8 @@
 #include "../newton_elasticity/pinned_vertex.h"
 #include "../newton_elasticity/solution_writer.h"
 #include "../newton_elasticity/tangent_pmg_tet.h"
+#include "operators/portable_surface_tension_operator.h"
+
 using namespace dealii;
 
 using Number     = double;
@@ -138,6 +154,8 @@ struct Options
   std::string    ogden_parameters;
   bool           pmg                  = false;
   bool           flexible_cg          = true;
+  bool           gmres                = false;
+  unsigned int   gmres_basis          = 50;
   bool           float_tangent        = false;
   double         coarse_tolerance     = 1e-3;
   CoarseSolver   coarse_solver        = CoarseSolver::cg;
@@ -154,6 +172,18 @@ struct Options
   bool           smoother_eigenvalues = false;
   unsigned int   amg_eig_iterations   = 30;
   unsigned int   smoothing_degree     = 5;
+  unsigned int   newton_max           = 30;
+  double         mesh_scale           = 1.;
+
+  // --surface-tension: none, constant or wiechert; time of load step k: k dt
+  std::string        surface_tension       = "none";
+  bool               surface_tangent       = true;
+  double             surface_tension_value = 22.;
+  types::boundary_id surface_tension_id    = 6;
+  double             time_step             = 0.;
+  double             equilibration_time    = 1.;
+  unsigned int       hold_steps            = 0;
+  double             surfactant_scaling    = 1.;
 
   bool                      periodic = false;
   Tensor<2, dim>            gradient;
@@ -175,6 +205,8 @@ run(const Options &options, const Material &material, const std::string &materia
   constexpr bool periodic = Portable::HasMacroscopicGradient<Material>::value;
   AssertThrow(periodic == options.periodic, ExcInternalError());
   AssertThrow(periodic || options.gradient.norm() == 0., ExcMessage("--gradient needs --periodic"));
+  AssertThrow(!periodic || options.surface_tension == "none",
+              ExcMessage("--surface-tension is not there with --periodic yet"));
   AssertThrow(!periodic || (!options.mesh_file.empty() && options.g == 0. && options.predictor &&
                             (options.gradient.norm() == 0. || options.stretch.norm() == 0.)),
               ExcMessage("--periodic needs --mesh and g = 0, one of --stretch and --gradient, and "
@@ -243,6 +275,8 @@ run(const Options &options, const Material &material, const std::string &materia
       std::ifstream in(options.mesh_file);
       AssertThrow(in, ExcMessage("cannot open " + options.mesh_file));
       grid_in.read_msh(in);
+      if (options.mesh_scale != 1.)
+        GridTools::scale(options.mesh_scale, serial);
 
       if (periodic && n_subdivisions > 0)
         {
@@ -453,7 +487,10 @@ run(const Options &options, const Material &material, const std::string &materia
                 options.coarse_solver == CoarseSolver::amg_cg ?
                   "CG + MueLu to " + std::to_string(options.coarse_tolerance) :
                   std::string("MueLu V-cycle"))
-            << ", outer " << (options.flexible_cg ? "FCG" : "CG")
+            << ", outer "
+            << (options.gmres       ? "GMRES" :
+                options.flexible_cg ? "FCG" :
+                                      "CG")
             << (mixed ? ", levels in float" : "") << ", AMG in "
             << (std::is_same_v<AMGNumber, float> ? "float" : "double")
             << (shared_data         ? ", linearization data in float, shared" :
@@ -567,6 +604,44 @@ run(const Options &options, const Material &material, const std::string &materia
     }
   const double force_norm = force.l2_norm();
 
+  // --surface-tension: the operator on the faces, the history of each face
+  // (the equilibrium of the kinetics at the start) and the time of the current load step
+  std::unique_ptr<Portable::SurfaceTensionOperator<dim, Number>> surface;
+  Kokkos::View<Portable::SurfactantState<Number> *, MemorySpace::Default::kokkos_space>
+                                             surfactant_states;
+  const Portable::WiechertSurfactant<Number> surfactant = [&]()
+  {
+    Portable::WiechertSurfactant<Number> model;
+    for (Number *value :
+         {&model.gamma_ref, &model.gamma_eq, &model.gamma_min, &model.m1, &model.m2})
+      *value *= options.surfactant_scaling;
+    return model;
+  }();
+  const bool   wiechert       = options.surface_tension == "wiechert";
+  double       time           = 0.;
+  double       reference_area = 0.;
+  const double equilibrium_gamma =
+    wiechert ? surfactant.equilibrium_surface_tension() : options.surface_tension_value;
+  if (options.surface_tension != "none")
+    {
+      setup_part.emplace("setup: surface tension");
+      surface = std::make_unique<Portable::SurfaceTensionOperator<dim, Number>>(
+        mapping, dof_handler, options.surface_tension_id, degree + 1, &constraints);
+      surface->compute_areas(u);
+      reference_area    = surface->total_area();
+      surfactant_states = decltype(surfactant_states)("surfactant states", surface->n_faces());
+      surface->update_states(surfactant_states, surfactant, options.time_step, true);
+      pcout << "surface tension: " << options.surface_tension << " on boundary id "
+            << options.surface_tension_id << ", " << Utilities::MPI::sum(surface->n_faces(), comm)
+            << " faces, area " << reference_area << ", gamma " << equilibrium_gamma
+            << " after the equilibration time " << options.equilibration_time << ", time step "
+            << options.time_step << ", "
+            << (options.surface_tangent ? "consistent tangent" : "dead load");
+      if (wiechert && options.surfactant_scaling != 1.)
+        pcout << ", surfactant scaled by " << options.surfactant_scaling;
+      pcout << std::endl;
+    }
+
   pcout << "Newton: " << material_description
         << " tetrahedra, mesh=" << (options.mesh_file.empty() ? "beam" : options.mesh_file)
         << " degree=" << degree << " cells=" << tria.n_global_active_cells()
@@ -591,8 +666,30 @@ run(const Options &options, const Material &material, const std::string &materia
   bool         amg_rebuild_next   = true;
   unsigned int n_amg_rebuilds     = 0;
 
-  constexpr unsigned int max_newton    = 30;
+  const unsigned int     max_newton    = options.newton_max;
   constexpr unsigned int max_step_cuts = 10;
+
+  // gamma while equilibrating (and for --surface-tension=constant after it)
+  const auto ramped_gamma = [&]()
+  {
+    const double teq = options.equilibration_time;
+    return equilibrium_gamma * (teq > 0. ? std::min(time / teq, 1.) : 1.);
+  };
+
+  // the surface tension at the current time: the history of the faces once
+  // equilibrated (wiechert)
+  const auto add_surface_tension = [&]()
+  {
+    const SolverTimings::Scope timing("residual + linearize: surface tension");
+    if (wiechert && time >= options.equilibration_time)
+      surface->add_residual(residual,
+                            u,
+                            Portable::WiechertSurfaceTension<Number>{surfactant,
+                                                                     surfactant_states,
+                                                                     options.time_step});
+    else
+      surface->add_residual(residual, u, Portable::ConstantSurfaceTension<Number>{ramped_gamma()});
+  };
 
   // R(u) - load F on the free DoFs; NaN where J <= 0 (Ogden)
   const auto compute_residual = [&](const double load)
@@ -600,6 +697,8 @@ run(const Options &options, const Material &material, const std::string &materia
     const SolverTimings::Scope timing("residual + linearize");
     Timer                      timer;
     fine_level.linearize(residual, u);
+    if (surface)
+      add_surface_tension();
     residual.add(-load, force);
     residual.scale(free_mask);
     const double norm = residual.l2_norm();
@@ -612,8 +711,16 @@ run(const Options &options, const Material &material, const std::string &materia
   // row-major), the solid volume reference -> current
   const auto print_macroscopic = [&](const double load)
   {
-    const auto sums       = fine_level.get_operator().integrate_stress(u);
-    double     box_volume = 1.;
+    auto sums = fine_level.get_operator().integrate_stress(u);
+    // + int gamma d||n*||/dF dS0 at the last residual, the converged u
+    std::array<double, dim * dim + 2> surface_sums{};
+    if (surface)
+      {
+        surface_sums = surface->integrate_stress();
+        for (unsigned int i = 0; i < dim * dim; ++i)
+          sums[i] += surface_sums[i];
+      }
+    double box_volume = 1.;
     for (unsigned int d = 0; d < dim; ++d)
       box_volume *= box.side_length(d);
     const std::streamsize precision = pcout.get_stream().precision();
@@ -626,8 +733,11 @@ run(const Options &options, const Material &material, const std::string &materia
     pcout << " P";
     for (unsigned int i = 0; i < dim * dim; ++i)
       pcout << " " << sums[i] / box_volume;
-    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1]
-          << std::defaultfloat << std::setprecision(precision) << std::endl;
+    pcout << " solid volume " << sums[dim * dim] << " -> " << sums[dim * dim + 1];
+    if (surface)
+      pcout << " alveolar area " << reference_area << " -> " << surface_sums[dim * dim + 1]
+            << " mean gamma " << surface_sums[dim * dim] / surface_sums[dim * dim + 1];
+    pcout << std::defaultfloat << std::setprecision(precision) << std::endl;
   };
 
   // load factors 1/n, ..., 1; --first-step=f < 1 puts f/n in front (as the
@@ -637,6 +747,9 @@ run(const Options &options, const Material &material, const std::string &materia
     loads.push_back(options.first_step / n_load_steps);
   for (unsigned int step = 1; step <= n_load_steps; ++step)
     loads.push_back(static_cast<double>(step) / n_load_steps);
+  // --hold-steps: lambda = 1 while the time goes on
+  for (unsigned int step = 0; step < options.hold_steps; ++step)
+    loads.push_back(1.);
 
   // per load step, for the table at the end: the counters and times at its
   // start, closed at the start of the next step and after the last one
@@ -668,6 +781,39 @@ run(const Options &options, const Material &material, const std::string &materia
                             now.time_total - step_start.time_total});
   };
 
+  // after a converged step: the history of the faces from their areas in the
+  // last residual (wiechert), and gamma, Gamma and the area
+  const auto update_surface_tension = [&]()
+  {
+    const bool equilibrating = time < options.equilibration_time;
+    pcout << "  surface tension: t = " << time;
+    if (wiechert)
+      {
+        surface->update_states(surfactant_states,
+                               surfactant,
+                               options.time_step,
+                               time <= options.equilibration_time);
+        const auto summary = surface->summary(surfactant_states, surfactant);
+        if (equilibrating)
+          pcout << ", gamma " << ramped_gamma() << " (equilibrating)";
+        else
+          pcout << ", gamma " << summary.gamma_min << " ... " << summary.gamma_max << ", Gamma "
+                << summary.concentration_min << " ... " << summary.concentration_max;
+        pcout << ", area " << summary.area / reference_area << " S0" << std::endl;
+      }
+    else
+      pcout << ", gamma " << ramped_gamma() << ", area " << surface->total_area() / reference_area
+            << " S0" << std::endl;
+  };
+  double last_reference_norm = 0.;
+  // the masked vectors of the surface tangent
+  VectorType surface_src, surface_dst;
+  if (surface && options.surface_tangent)
+    {
+      surface_src.reinit(free_mask);
+      surface_dst.reinit(free_mask);
+    }
+
   // --periodic: H X + w
   const auto u_on_host = [&](const double load)
   {
@@ -692,8 +838,12 @@ run(const Options &options, const Material &material, const std::string &materia
       const double load = loads[step - 1];
       if (step > 1)
         close_step();
+      time       = step * options.time_step;
       step_start = step_counters(load);
-      pcout << "load step " << step << ", lambda = " << load << std::endl;
+      pcout << "load step " << step << ", lambda = " << load;
+      if (surface)
+        pcout << ", t = " << time;
+      pcout << std::endl;
 
       // initial guess: the homogeneous deformation of the load increment, or
       // (--extrapolate, from the second step on) the last displacement
@@ -701,9 +851,10 @@ run(const Options &options, const Material &material, const std::string &materia
       // prescribed DoFs their new values
       const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
       set_macroscopic_gradient(load);
-      if (options.extrapolate && step > 1)
+      const double last_increment =
+        (step > 1) ? loads[step - 2] - (step > 2 ? loads[step - 3] : 0.) : 0.;
+      if (options.extrapolate && step > 1 && load_increment > 0. && last_increment > 0.)
         {
-          const double last_increment = loads[step - 2] - (step > 2 ? loads[step - 3] : 0.);
           du_step.sadd(-1., 1., u); // u_n - u_{n-1}
           u_previous = u;
           u.add(load_increment / last_increment, du_step);
@@ -716,7 +867,7 @@ run(const Options &options, const Material &material, const std::string &materia
       du_step = u_previous;
       // the tolerance of the small first step is that of a regular step: its
       // own would be below round-off
-      const double step_scale     = (1. / n_load_steps) / load_increment;
+      const double step_scale     = load_increment > 0. ? (1. / n_load_steps) / load_increment : 1.;
       double       reference_norm = step_scale * load * force_norm;
 
       double residual_norm = compute_residual(load);
@@ -725,6 +876,10 @@ run(const Options &options, const Material &material, const std::string &materia
                              ": more load steps needed"));
       if (has_stretch)
         reference_norm = std::max(reference_norm, step_scale * residual_norm);
+      // a hold step (--hold-steps): the tolerance of the last load step
+      if (load_increment == 0. && step > 1)
+        reference_norm = last_reference_norm;
+      last_reference_norm = reference_norm;
 
       double       previous_norm = 0.;
       bool         converged     = false;
@@ -753,8 +908,12 @@ run(const Options &options, const Material &material, const std::string &materia
             std::max({cg_tolerance * residual_norm, options.cg_absolute, 0.1 * newton_target}));
           SolverCG<VectorType>         cg(control);
           SolverFlexibleCG<VectorType> fcg(control);
-          SolverBase<VectorType>      &solver =
-            (pmg && options.flexible_cg) ? static_cast<SolverBase<VectorType> &>(fcg) : cg;
+          SolverGMRES<VectorType>      gmres(
+            control, typename SolverGMRES<VectorType>::AdditionalData(options.gmres_basis, true));
+          SolverBase<VectorType> &solver =
+            options.gmres                ? static_cast<SolverBase<VectorType> &>(gmres) :
+            (pmg && options.flexible_cg) ? static_cast<SolverBase<VectorType> &>(fcg) :
+                                           cg;
           if (cg_monitor > 0)
             solver.connect(
               [&](const unsigned int i, const double r, const VectorType &)
@@ -768,19 +927,40 @@ run(const Options &options, const Material &material, const std::string &materia
               });
           du = 0.;
           Timer timer;
-          // the fine tangent as CG applies it, timed
+          // the fine tangent as CG applies it, timed; + the surface tension
+          // on the free DoFs
           struct TimedTangent
           {
-            const FineLevel &tangent;
+            const FineLevel                                     &tangent;
+            const Portable::SurfaceTensionOperator<dim, Number> *surface;
+            const VectorType                                    &free_mask;
+            VectorType                                          &surface_src, &surface_dst;
 
             void
             vmult(VectorType &dst, const VectorType &src) const
             {
-              const SolverTimings::Scope timing("CG: tangent, fine level");
-              tangent.vmult(dst, src);
+              {
+                const SolverTimings::Scope timing("CG: tangent, fine level");
+                tangent.vmult(dst, src);
+              }
+              if (surface != nullptr)
+                {
+                  const SolverTimings::Scope timing("CG: tangent, surface tension");
+                  surface_src = src;
+                  surface_src.scale(free_mask);
+                  surface_dst = 0.;
+                  surface->vmult_add(surface_dst, surface_src);
+                  surface_dst.scale(free_mask);
+                  dst += surface_dst;
+                }
             }
           };
-          const TimedTangent timed_tangent{fine_level};
+          const TimedTangent timed_tangent{fine_level,
+                                           (surface && options.surface_tangent) ? surface.get() :
+                                                                                  nullptr,
+                                           free_mask,
+                                           surface_src,
+                                           surface_dst};
           bool               rebuild_amg = false;
           if (pmg)
             {
@@ -838,7 +1018,9 @@ run(const Options &options, const Material &material, const std::string &materia
               };
               const auto solve = [&](const auto &preconditioner)
               {
-                if (options.flexible_cg)
+                if (options.gmres)
+                  gmres.solve(timed_tangent, du, residual, preconditioner);
+                else if (options.flexible_cg)
                   fcg.solve(timed_tangent, du, residual, preconditioner);
                 else
                   cg.solve(timed_tangent, du, residual, preconditioner);
@@ -846,6 +1028,9 @@ run(const Options &options, const Material &material, const std::string &materia
               // --tangent=float: the outer CG in float on the float fine level
               const auto solve_float = [&]()
               {
+                AssertThrow(!options.gmres, ExcMessage("--tangent=float: no --outer=gmres"));
+                AssertThrow(timed_tangent.surface == nullptr,
+                            ExcMessage("--tangent=float: no surface tension tangent"));
                 struct TimedFloatTangent
                 {
                   const PMGFineLevel &tangent;
@@ -885,7 +1070,10 @@ run(const Options &options, const Material &material, const std::string &materia
           else
             {
               const SolverTimings::Scope timing("CG");
-              cg.solve(timed_tangent, du, residual, identity);
+              if (options.gmres)
+                gmres.solve(timed_tangent, du, residual, identity);
+              else
+                cg.solve(timed_tangent, du, residual, identity);
             }
           Kokkos::fence();
           time_cg += timer.wall_time();
@@ -942,6 +1130,8 @@ run(const Options &options, const Material &material, const std::string &materia
             }
         }
       AssertThrow(converged, ExcMessage("Newton did not converge"));
+      if (surface)
+        update_surface_tension();
       if (options.macroscopic)
         print_macroscopic(load);
       if (options.output)
@@ -1052,10 +1242,43 @@ main(int argc, char *argv[])
         options.float_tangent = true;
       else if (a == "--tangent=double")
         options.float_tangent = false;
-      else if (a == "--outer=cg")
-        options.flexible_cg = false;
-      else if (a == "--outer=fcg")
-        options.flexible_cg = true;
+      else if (a == "--outer=cg" || a == "--outer=fcg" || a == "--outer=gmres")
+        {
+          options.flexible_cg = (a == "--outer=fcg");
+          options.gmres       = (a == "--outer=gmres");
+        }
+      else if (a.rfind("--gmres-basis=", 0) == 0)
+        options.gmres_basis = std::stoi(a.substr(14));
+      else if (a.rfind("--newton-max=", 0) == 0)
+        options.newton_max = std::stoi(a.substr(13));
+      else if (a.rfind("--mesh-scale=", 0) == 0)
+        options.mesh_scale = std::stod(a.substr(13));
+      else if (a.rfind("--surface-tension=", 0) == 0)
+        {
+          options.surface_tension = a.substr(18);
+          AssertThrow(options.surface_tension == "none" || options.surface_tension == "constant" ||
+                        options.surface_tension == "wiechert",
+                      ExcMessage("--surface-tension: none, constant or wiechert"));
+        }
+      else if (a.rfind("--surface-tension-tangent=", 0) == 0)
+        {
+          const std::string value = a.substr(26);
+          AssertThrow(value == "consistent" || value == "dead",
+                      ExcMessage("--surface-tension-tangent: consistent or dead"));
+          options.surface_tangent = (value == "consistent");
+        }
+      else if (a.rfind("--surface-tension-value=", 0) == 0)
+        options.surface_tension_value = std::stod(a.substr(24));
+      else if (a.rfind("--surface-tension-id=", 0) == 0)
+        options.surface_tension_id = std::stoi(a.substr(21));
+      else if (a.rfind("--surfactant-scaling=", 0) == 0)
+        options.surfactant_scaling = std::stod(a.substr(21));
+      else if (a.rfind("--time-step=", 0) == 0)
+        options.time_step = std::stod(a.substr(12));
+      else if (a.rfind("--equilibration-time=", 0) == 0)
+        options.equilibration_time = std::stod(a.substr(21));
+      else if (a.rfind("--hold-steps=", 0) == 0)
+        options.hold_steps = std::stoi(a.substr(13));
       else if (a == "--coarse=cg")
         options.coarse_solver = CoarseSolver::cg;
       else if (a == "--coarse=amg-cg")
@@ -1125,24 +1348,37 @@ main(int argc, char *argv[])
   if (argc > 5)
     options.cg_tolerance = std::atof(argv[5]);
 
+  AssertThrow(options.surface_tension == "none" || options.time_step > 0.,
+              ExcMessage("--surface-tension needs --time-step=dt > 0"));
+  AssertThrow(options.surface_tension == "none" || !options.mesh_file.empty(),
+              ExcMessage("--surface-tension needs --mesh"));
+  AssertThrow(options.surfactant_scaling > 0. && options.surfactant_scaling <= 1.,
+              ExcMessage("--surfactant-scaling in (0, 1]"));
+  AssertThrow(options.mesh_scale > 0., ExcMessage("--mesh-scale > 0"));
+
   const auto usage = [&]()
   {
     if (Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0)
-      std::cerr
-        << "usage: " << argv[0] << " [degree in [1, 3] (default 2)] [n_subdivisions (default 4)]"
-        << " [n_load_steps (default 4)] [g (default 3e-3)]"
-        << " [cg_tolerance (default 1e-10)]"
-        << " [--stretch=d or dx,dy,dz] [--mesh=file.msh] [--no-predictor]"
-        << " [--cg-monitor=N] [--material=svk|ogden]"
-        << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg] [--tangent=float]"
-        << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
-        << " [--device-memory] [--amg-assembly=cells|host|check]"
-        << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
-        << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
-        << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
-        << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
-        << " [--macroscopic] [--output] [--periodic] [--gradient=H11,H12,...,H33]"
-        << " [--pinned-point=x,y,z]" << std::endl;
+      std::cerr << "usage: " << argv[0]
+                << " [degree in [1, 3] (default 2)] [n_subdivisions (default 4)]"
+                << " [n_load_steps (default 4)] [g (default 3e-3)]"
+                << " [cg_tolerance (default 1e-10)]"
+                << " [--stretch=d or dx,dy,dz] [--mesh=file.msh] [--no-predictor]"
+                << " [--cg-monitor=N] [--material=svk|ogden]"
+                << " [--ogden=mu1,alpha1,mu2,alpha2,kappa] [--pmg] [--outer=cg|fcg|gmres]"
+                << " [--gmres-basis=N] [--tangent=float]"
+                << " [--coarse=cg|amg-cg|amg] [--amg-every=K] [--amg-adaptive=f] [--amg-timers]"
+                << " [--device-memory] [--amg-assembly=cells|host|check]"
+                << " [--amg-deterministic] [--amg-eig-iterations=N] [--amg-param=name=value]"
+                << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
+                << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
+                << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
+                << " [--macroscopic] [--output] [--mesh-scale=s] [--newton-max=N]"
+                << " [--surface-tension=none|constant|wiechert] [--surface-tension-value=gamma]"
+                << " [--surface-tension-id=id] [--surface-tension-tangent=consistent|dead]"
+                << " [--surfactant-scaling=s] [--time-step=dt] [--equilibration-time=t]"
+                << " [--hold-steps=N] [--periodic] [--gradient=H11,H12,...,H33]"
+                << " [--pinned-point=x,y,z]" << std::endl;
     return 1;
   };
 
