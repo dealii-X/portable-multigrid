@@ -17,6 +17,8 @@
 #include <deal.II/lac/vector.h>
 
 #include <cmath>
+#include <random>
+#include <utility>
 #include <vector>
 
 #include "deformed_mesh_util.h"
@@ -33,12 +35,30 @@ namespace periodic_tet_test
 
   // 5 tetrahedra per cell of an n x n x n grid, n even (the diagonals of
   // opposite faces match), moved by a displacement of period 1; blocks of
-  // consecutive cells per rank
+  // consecutive cells per rank. permuted: the vertices of each cell in a random
+  // even permutation, for all orientations of the faces.
   inline void
-  create_box(parallel::fullydistributed::Triangulation<dim> &tria, const unsigned int n)
+  create_box(parallel::fullydistributed::Triangulation<dim> &tria,
+             const unsigned int                              n,
+             const bool                                      permuted = false)
   {
     Triangulation<dim> serial;
     GridGenerator::subdivided_hyper_cube_with_simplices(serial, n, 0., 1., true);
+    if (permuted)
+      {
+        auto [vertices, cells, subcell_data] = GridTools::get_coarse_mesh_description(serial);
+        std::minstd_rand random(1);
+        for (auto &cell : cells)
+          for (unsigned int k = 0; k < 4; ++k)
+            {
+              // a cycle of three vertices
+              const unsigned int fixed = random() % 4;
+              std::swap(cell.vertices[(fixed + 1) % 4], cell.vertices[(fixed + 2) % 4]);
+              std::swap(cell.vertices[(fixed + 2) % 4], cell.vertices[(fixed + 3) % 4]);
+            }
+        serial.clear();
+        serial.create_triangulation(vertices, cells, subcell_data);
+      }
     for (const auto &face : serial.active_face_iterators())
       if (face->at_boundary())
         face->set_boundary_id(face->boundary_id() + first_id);
