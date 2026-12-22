@@ -497,7 +497,8 @@ namespace Portable
 
 
   // Surface tension on the boundary faces with one boundary id of a FE_Q^dim
-  // system: the residual (grad v, gamma(S_f) d||n*||/dF) over the reference
+  // or FE_SimplexP^dim system (face points of QGauss or QGaussSimplex with
+  // n_q_points_1d): the residual (grad v, gamma(S_f) d||n*||/dF) over the reference
   // faces, with the deformed area S_f = int_f ||n*|| dS0 of each face. The
   // geometry is that of `mapping` in the reference configuration.
   // `constraints` as Portable::MatrixFree applies them: a constrained DoF is
@@ -673,22 +674,25 @@ namespace Portable
     const FiniteElement<dim> &fe = dof_handler.get_fe();
     AssertThrow(fe.n_components() == dim && fe.n_base_elements() == 1 &&
                   fe.element_multiplicity(0) == dim,
-                ExcMessage("SurfaceTensionOperator: FE_Q^dim system expected"));
+                ExcMessage("SurfaceTensionOperator: a system of dim scalar elements expected"));
     const FiniteElement<dim> &base = fe.base_element(0);
 
     n_base = base.n_dofs_per_cell();
-    const QGauss<dim - 1> face_quadrature(n_q_points_1d);
+    // hypercubes: QGauss, simplices: QGaussSimplex
+    const auto reference_cell = fe.reference_cell();
+    AssertThrow(reference_cell.is_hyper_cube() || reference_cell.is_simplex(), ExcNotImplemented());
+    const Quadrature<dim - 1> face_quadrature =
+      reference_cell.is_hyper_cube() ? Quadrature<dim - 1>(QGauss<dim - 1>(n_q_points_1d)) :
+                                       Quadrature<dim - 1>(QGaussSimplex<dim - 1>(n_q_points_1d));
     n_q = face_quadrature.size();
 
-    // the face points of each face number on the unit cell, default orientation
-    const unsigned int           n_faces_per_cell = GeometryInfo<dim>::faces_per_cell;
+    // the face points of each face number on the unit cell, default
+    // orientation (only the cell of a boundary face reads them)
+    const unsigned int           n_faces_per_cell = reference_cell.n_faces();
     std::vector<Quadrature<dim>> face_points;
     for (unsigned int f = 0; f < n_faces_per_cell; ++f)
-      face_points.push_back(
-        QProjector<dim>::project_to_face(ReferenceCells::get_hypercube<dim>(),
-                                         face_quadrature,
-                                         f,
-                                         numbers::default_geometric_orientation));
+      face_points.push_back(QProjector<dim>::project_to_face(
+        reference_cell, face_quadrature, f, numbers::default_geometric_orientation));
 
     shape_gradients = Kokkos::View<Number ****, DeviceSpace>(
       "surface tension shape gradients", n_faces_per_cell, n_q, n_base, dim);
@@ -803,8 +807,7 @@ namespace Portable
                 partitioner->global_to_local(index);
           }
 
-        Tensor<1, dim> N_ref;
-        N_ref[f / 2] = (f % 2 == 0) ? -1. : 1.;
+        const Tensor<1, dim> N_ref = reference_cell.face_normal_vector(f);
 
         fe_values[f]->reinit(cell);
         for (unsigned int q = 0; q < n_q; ++q)
