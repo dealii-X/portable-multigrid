@@ -389,9 +389,11 @@ test()
 
     op.update_states(states_device, model, dt, true);
     Kokkos::deep_copy(updated, states_device);
-    bool pinned = true;
+    // the equilibrium of the Langmuir kinetics at constant area
+    const double equilibrium = model.k1 * model.c / (model.k1 * model.c + model.k2);
+    bool         pinned      = true;
     for (unsigned int i = 0; i < faces.size(); ++i)
-      pinned = pinned && updated(i).concentration == 1. &&
+      pinned = pinned && std::abs(updated(i).concentration - equilibrium) < 1e-14 &&
                std::abs(updated(i).area - areas[i]) < 1e-12 * areas[i];
     pinned = Utilities::MPI::min(pinned ? 1 : 0, comm) == 1;
     deallog << "pinned history: " << (pinned ? "OK" : "FAILED") << std::endl;

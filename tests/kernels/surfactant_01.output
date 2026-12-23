@@ -10,9 +10,15 @@ DEAL::derivative vs ||n*|| (I - n x n) F^-T: OK
 DEAL::derivative vs differences: OK
 DEAL::second derivative vs differences: OK
 DEAL::continuous isotherm: OK
-DEAL::Langmuir: Gamma = 0.291667, gamma = 56.0000, d gamma/dS = 2.50000 OK
-DEAL::Langmuir, compression across 1: Gamma = 1.07292, gamma = 20.5417, d gamma/dS = 24.7396 OK
-DEAL::insoluble, expansion across 1: Gamma = 0.875000, gamma = 28.0000, d gamma/dS = 35.0000 OK
+DEAL::Langmuir, constant area: Gamma = 0.295317, gamma = 55.8248, d gamma/dS = 2.98189 OK
+DEAL::Langmuir, expansion: Gamma = 0.458401, gamma = 47.9968, d gamma/dS = 15.1966 OK
+DEAL::Langmuir, compression: Gamma = 0.641323, gamma = 39.2165, d gamma/dS = 31.7064 OK
+DEAL::Langmuir, compression across 1: Gamma = 1.13590, gamma = 19.2819, d gamma/dS = 37.4356 OK
+DEAL::Langmuir, compression to Gamma_max: Gamma = 2.00000, gamma = 2.00000, d gamma/dS = 0.00000 OK
 DEAL::insoluble: Gamma = 1.36364, gamma = 14.7273, d gamma/dS = 24.7934 OK
+DEAL::insoluble, expansion across 1: Gamma = 0.818521, gamma = 30.7110, d gamma/dS = 35.4923 OK
 DEAL::from Gamma_max, expansion: Gamma = 1.81818, gamma = 5.63636, d gamma/dS = 33.0579 OK
 DEAL::insoluble, clamped at Gamma_max: Gamma = 2.00000, gamma = 2.00000, d gamma/dS = 0.00000 OK
+DEAL::long step, Langmuir: Gamma = 0.429700, gamma = 49.3744, d gamma/dS = 1.40031 OK
+DEAL::long step, compression across 1: Gamma = 1.57167, gamma = 10.5666, d gamma/dS = 171.320 OK
+DEAL::long step, expansion across 1: Gamma = 0.460806, gamma = 47.8813, d gamma/dS = 5.49544 OK
