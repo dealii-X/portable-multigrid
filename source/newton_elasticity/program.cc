@@ -23,7 +23,7 @@
 //             [--surface-tension-value=gamma] [--surface-tension-id=id]
 //             [--surface-tension-tangent=consistent|dead]
 //             [--time-step=dt] [--equilibration-time=t] [--hold-steps=N]
-//             [--time-step-halvings=N] [--cg-max=N]
+//             [--time-step-halvings=N] [--cg-max=N] [--no-damping]
 //             [--newton-max=N] [--pressure-baseline=p0]
 //             [--pressure-amplitude=p1] [--pressure-period=T]
 //             [--deformation-path=t0:F0;t1:F1;...]
@@ -49,6 +49,10 @@
 // Newton stops at |R| <= --newton-rel (default 1e-10) times the reference
 // above, or at |R| <= --newton-abs (default 0). CG solves to cg_tolerance |R|
 // or to --cg-abs (default 0), but never beyond 0.1 of Newton's tolerance.
+//
+// A Newton step s du is accepted with s = 1, 1/2, ... once J > 0 everywhere
+// and |R(u + s du)| < (1 - s / 4) |R(u)| (the damping of ExaDG's Newton
+// solver; --no-damping drops the second condition).
 //
 // --extrapolate takes the initial guess of a load step from the last
 // displacement increment, scaled by the ratio of the load increments, in
@@ -337,6 +341,7 @@ struct Options
   double             equilibration_time    = 1.;
   unsigned int       hold_steps            = 0;
   unsigned int       time_step_halvings    = 6;
+  bool               damping               = true;
 
   // --deformation-path: waypoints t_k and F_k
   std::vector<double>         path_times;
@@ -1505,25 +1510,33 @@ run(const Options &options, const Material &material, const std::string &materia
           ++n_newton_total;
           previous_norm = residual_norm;
 
-          // u + s du with s = 1, 1/2, ... until J > 0 everywhere
+          // u + s du with s = 1, 1/2, ... until J > 0 everywhere and, with
+          // damping (as ExaDG's Newton solver), |R(s)| < (1 - s / 4) |R|
           u += du;
           double step_length = 1.;
           residual_norm      = compute_residual(load);
-          for (unsigned int cut = 0; !std::isfinite(residual_norm); ++cut)
+          const auto rejected = [&]() {
+            return !std::isfinite(residual_norm) ||
+                   (options.damping &&
+                    !(residual_norm < (1. - 0.25 * step_length) * previous_norm));
+          };
+          for (unsigned int cut = 0; rejected(); ++cut)
             {
               AssertThrow(cut < max_step_cuts || can_halve,
-                          ExcMessage("J <= 0 after " + std::to_string(max_step_cuts) +
-                                     " step cuts"));
+                          ExcMessage("no admissible Newton step after " +
+                                     std::to_string(max_step_cuts) + " step cuts"));
               if (cut == max_step_cuts)
                 {
                   failed = true;
                   break;
                 }
+              const bool finite = std::isfinite(residual_norm);
               step_length *= 0.5;
               u.add(-step_length, du);
               residual_norm = compute_residual(load);
               ++n_step_cuts;
-              pcout << "        J <= 0: step length " << step_length << std::endl;
+              pcout << "        " << (finite ? "|R| not reduced" : "J <= 0") << ": step length "
+                    << step_length << std::endl;
             }
         }
       AssertThrow(converged || can_halve, ExcMessage("Newton did not converge"));
@@ -1657,6 +1670,8 @@ main(int argc, char *argv[])
         options.first_step = std::stod(a.substr(13));
       else if (a == "--extrapolate")
         options.extrapolate = true;
+      else if (a == "--no-damping")
+        options.damping = false;
       else if (a == "--macroscopic")
         options.macroscopic = true;
       else if (a == "--pmg")
@@ -1860,7 +1875,7 @@ main(int argc, char *argv[])
                 << " [--surface-tension-value=gamma] [--surface-tension-id=id]"
                 << " [--surface-tension-tangent=consistent|dead]"
                 << " [--time-step=dt] [--equilibration-time=t] [--hold-steps=N]"
-                << " [--time-step-halvings=N] [--cg-max=N]"
+                << " [--time-step-halvings=N] [--cg-max=N] [--no-damping]"
                 << " [--newton-max=N] [--pressure-baseline=p0] [--pressure-amplitude=p1]"
                 << " [--pressure-period=T] [--deformation-path=t0:F0;t1:F1;...]"
                 << " [--periodic] [--gradient=H11,H12,...,H33] [--pinned-point=x,y,z]" << std::endl;
