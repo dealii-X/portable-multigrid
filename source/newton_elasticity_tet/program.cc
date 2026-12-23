@@ -38,7 +38,9 @@
 // file, as source/newton_elasticity: u = H X + w with w periodic between
 // opposite faces of the bounding box, in place of the symmetry conditions. The
 // triangles on opposite faces have to match, as in a mesh of subdivided
-// hexahedra. Needs g = 0.
+// hexahedra. Needs g = 0. With --surface-tension: H in the surface operator
+// too; the boundary ids are one more inside, --surface-tension-id counts as
+// without --periodic.
 //
 // --deformation-path=t0:F0;t1:F1;... with a mesh file replaces the load steps
 // and --stretch, as in source/newton_elasticity: F_k the diagonal of the
@@ -46,14 +48,13 @@
 // F(t) linear between the waypoints, steps at t = k dt up to the last
 // waypoint, from F = I at t = 0; with --extrapolate the secant predictor of
 // that driver. Newton stops relative to the first nonzero |R_0| of a step.
-// Needs g = 0.
+// Needs g = 0. With --periodic: H(t) = F(t) - I, nothing prescribed.
 //
 // The materials, the stopping criteria and the options of the solver: see
 // source/newton_elasticity (--macroscopic: P and the solid volume after
 // each load step, with --surface-tension the surface part, the alveolar area
 // and the mean surface tension); not here: --stretch-field (the stretch field
-// is set up on the host), --pressure-*; --surface-tension not with
-// --periodic. --output: u after each
+// is set up on the host), --pressure-*. --output: u after each
 // load step, as output = 1 there. --pmg is the polynomial multigrid of
 // tangent_pmg_tet.h with the degrees p, p - 1, ..., 1.
 
@@ -236,8 +237,6 @@ run(const Options &options, const Material &material, const std::string &materia
   constexpr bool periodic = Portable::HasMacroscopicGradient<Material>::value;
   AssertThrow(periodic == options.periodic, ExcInternalError());
   AssertThrow(periodic || options.gradient.norm() == 0., ExcMessage("--gradient needs --periodic"));
-  AssertThrow(!periodic || options.surface_tension == "none",
-              ExcMessage("--surface-tension is not there with --periodic yet"));
   AssertThrow(!periodic || (!options.mesh_file.empty() && options.g == 0. && options.predictor &&
                             (options.gradient.norm() == 0. || options.stretch.norm() == 0.)),
               ExcMessage("--periodic needs --mesh and g = 0, one of --stretch and --gradient, and "
@@ -271,11 +270,11 @@ run(const Options &options, const Material &material, const std::string &materia
   // bounds are prescribed; with --mesh: symmetry
   const bool has_path    = !options.path_times.empty();
   const bool has_stretch = stretch.norm() != 0. || options.gradient.norm() != 0. || has_path;
-  AssertThrow(!has_path || (!periodic && !options.mesh_file.empty() && options.time_step > 0. &&
-                            stretch.norm() == 0. && options.hold_steps == 0 &&
-                            options.first_step >= 1. && options.g == 0.),
+  AssertThrow(!has_path || (!options.mesh_file.empty() && options.time_step > 0. &&
+                            stretch.norm() == 0. && options.gradient.norm() == 0. &&
+                            options.hold_steps == 0 && options.first_step >= 1. && options.g == 0.),
               ExcMessage("--deformation-path needs --mesh, --time-step and g = 0, and replaces "
-                         "--stretch, --hold-steps, --first-step; not with --periodic"));
+                         "--stretch, --gradient, --hold-steps, --first-step"));
   const bool symmetry = has_stretch || !options.mesh_file.empty();
 
   const MPI_Comm     comm = MPI_COMM_WORLD;
@@ -559,20 +558,21 @@ run(const Options &options, const Material &material, const std::string &materia
     stretch_direction.import_elements(rw_stretch, VectorOperation::insert);
   }
 
-  // H = F - I at a load factor
-  const auto macroscopic_gradient = [&](const double load)
+  // H = F - I at a load factor (--deformation-path: at time t)
+  const auto macroscopic_gradient = [&](const double load, const double t)
   {
     Tensor<2, dim> H = load * options.gradient;
     for (unsigned int d = 0; d < dim; ++d)
-      H[d][d] += load * stretch[d] / box.side_length(d);
+      H[d][d] +=
+        has_path ? path_deformation(options, t)[d] - 1. : load * stretch[d] / box.side_length(d);
     return H;
   };
-  // --periodic: H of the material on all levels
-  const auto set_macroscopic_gradient = [&](const double load)
+  Tensor<2, dim> H; // --periodic: of the current load step, of the material on all levels
+  const auto     set_macroscopic_gradient = [&](const Tensor<2, dim> &new_H)
   {
     if constexpr (periodic)
       {
-        const Tensor<2, dim> H = macroscopic_gradient(load);
+        H = new_H;
         fine_level.set_macroscopic_gradient(H);
         if (pmg_fine)
           pmg_fine->set_macroscopic_gradient(H);
@@ -580,7 +580,7 @@ run(const Options &options, const Material &material, const std::string &materia
           pmg->set_macroscopic_gradient(H);
       }
     else
-      (void)load;
+      (void)new_H;
   };
 
   // the stretch at load factor 1, the homogeneous deformation
@@ -591,8 +591,9 @@ run(const Options &options, const Material &material, const std::string &materia
   VectorType stretch_increment;
   fine_level.initialize_dof_vector(stretch_increment);
   // --deformation-path: the fields u_d = x_d - x_min,d, one per direction
+  // (--periodic: H has the homogeneous part)
   std::array<VectorType, dim> path_fields;
-  if (has_path)
+  if (has_path && !periodic)
     for (unsigned int d = 0; d < dim; ++d)
       {
         LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(locally_owned_dofs,
@@ -616,7 +617,6 @@ run(const Options &options, const Material &material, const std::string &materia
         if (!options.predictor)
           path_fields[d].scale(stretch_direction);
       }
-  // --periodic: H has the homogeneous part
   else if (has_stretch && !periodic)
     {
       Tensor<1, dim> slope;
@@ -689,7 +689,7 @@ run(const Options &options, const Material &material, const std::string &materia
     {
       setup_part.emplace("setup: surface tension");
       surface = std::make_unique<Portable::SurfaceTensionOperator<dim, Number>>(
-        mapping, dof_handler, options.surface_tension_id, degree + 1, &constraints);
+        mapping, dof_handler, first_id + options.surface_tension_id, degree + 1, &constraints);
       surface->compute_areas(u);
       reference_area    = surface->total_area();
       surfactant_states = decltype(surfactant_states)("surfactant states", surface->n_faces());
@@ -711,7 +711,7 @@ run(const Options &options, const Material &material, const std::string &materia
         << " dofs=" << dof_handler.n_dofs() << " ranks=" << Utilities::MPI::n_mpi_processes(comm)
         << " g=" << g << " stretch=" << stretch;
   if (periodic)
-    pcout << " periodic, H=" << macroscopic_gradient(1.);
+    pcout << " periodic, H=" << macroscopic_gradient(1., 0.);
   pcout << (options.predictor ? "" : " (no predictor)") << " load_steps=" << n_load_steps
         << " first_step=" << options.first_step
         << (options.extrapolate ? " (extrapolated guess)" : "") << " cg_tolerance=" << cg_tolerance
@@ -752,6 +752,7 @@ run(const Options &options, const Material &material, const std::string &materia
   const auto add_surface_tension = [&]()
   {
     const SolverTimings::Scope timing("residual + linearize: surface tension");
+    surface->set_macroscopic_gradient(H);
     if (wiechert && time >= options.equilibration_time)
       surface->add_residual(residual,
                             u,
@@ -796,11 +797,11 @@ run(const Options &options, const Material &material, const std::string &materia
       box_volume *= box.side_length(d);
     const std::streamsize precision = pcout.get_stream().precision();
     pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " F";
-    if (has_path)
+    if (has_path && !periodic)
       pcout << " " << path_deformation(options, time);
     else
       {
-        const Tensor<2, dim> H = macroscopic_gradient(load);
+        const Tensor<2, dim> H = macroscopic_gradient(load, time);
         for (unsigned int d = 0; d < dim; ++d)
           for (unsigned int e = 0; e < dim; ++e)
             if (periodic || d == e)
@@ -907,7 +908,7 @@ run(const Options &options, const Material &material, const std::string &materia
                                 constraints,
                                 u,
                                 periodic,
-                                macroscopic_gradient(load),
+                                macroscopic_gradient(load, time),
                                 box.get_boundary_points().first);
   };
   SolutionWriter<dim, Number> writer(dof_handler, mapping);
@@ -939,7 +940,7 @@ run(const Options &options, const Material &material, const std::string &materia
       // increment scaled by the ratio of the load increments; both give the
       // prescribed DoFs their new values
       const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
-      set_macroscopic_gradient(load);
+      set_macroscopic_gradient(macroscopic_gradient(load, time));
       const double last_increment =
         (step > 1) ? loads[step - 2] - (step > 2 ? loads[step - 3] : 0.) : 0.;
       if (has_path)
@@ -960,8 +961,9 @@ run(const Options &options, const Material &material, const std::string &materia
             }
           else
             u_previous = u;
-          for (unsigned int d = 0; d < dim; ++d)
-            u.add(dF[d] - r * path_last_increment[d], path_fields[d]);
+          if (!periodic)
+            for (unsigned int d = 0; d < dim; ++d)
+              u.add(dF[d] - r * path_last_increment[d], path_fields[d]);
           path_applied        = F;
           path_last_increment = dF;
         }
