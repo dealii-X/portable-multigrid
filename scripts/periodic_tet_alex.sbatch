@@ -58,17 +58,19 @@ git -C "$SRC" archive "$commit" | tar -x -C "$TEST_DIR/src" || exit 1
 
 failed=0
 
-# the driver in double and in float, next to the tests
+# the driver in double and in float, next to the tests; configured one after
+# the other, both link compile_commands.json into the source directory
 pids=()
 for number in double float; do
   linearization=OFF; [ $number = float ] && linearization=ON
-  (
-    cmake -S "$TEST_DIR/src/source/newton_elasticity_tet" -B "$TEST_DIR/$number" \
-      -DDEAL_II_DIR="$DX_DEALII" -DCMAKE_BUILD_TYPE=Release \
-      -DNEWTON_ELASTICITY_PMG_NUMBER=$number -DNEWTON_ELASTICITY_AMG_NUMBER=$number \
-      -DNEWTON_ELASTICITY_LINEARIZATION_FLOAT=$linearization &&
-      time cmake --build "$TEST_DIR/$number" --target program
-  ) > "$TEST_DIR/$number.log" 2>&1 &
+  cmake -S "$TEST_DIR/src/source/newton_elasticity_tet" -B "$TEST_DIR/$number" \
+    -DDEAL_II_DIR="$DX_DEALII" -DCMAKE_BUILD_TYPE=Release \
+    -DNEWTON_ELASTICITY_PMG_NUMBER=$number -DNEWTON_ELASTICITY_AMG_NUMBER=$number \
+    -DNEWTON_ELASTICITY_LINEARIZATION_FLOAT=$linearization > "$TEST_DIR/$number.log" 2>&1 \
+    || { cat "$TEST_DIR/$number.log"; echo "cmake failed: $number"; exit 1; }
+done
+for number in double float; do
+  { time cmake --build "$TEST_DIR/$number" --target program; } >> "$TEST_DIR/$number.log" 2>&1 &
   pids+=($!)
 done
 
