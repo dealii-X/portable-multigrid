@@ -113,6 +113,146 @@ struct DeviceCrsAccess
 
 
 
+// The surface tension tangent of one boundary face, added to the matrix:
+// K_ij = int gamma (Grad phi_i, d2a/dF2 [Grad phi_j]) dS0
+//        + dgamma/dS (int da/dF : Grad phi_i dS0) (int da/dF : Grad phi_j dS0),
+// a = ||cof(F) N||, F = I + H + Grad u; positive_part: the first term as
+// gamma int a w_i . w_j dS0, w_i = (I - n (x) n) F^-T Grad phi_i^T n.
+// phi_i = e_c(i) times a scalar function, gradients those of the scalar
+template <int dim, typename Access, typename Number>
+struct SurfaceFaceAssembler
+{
+  using Space                            = MemorySpace::Default::kokkos_space;
+  static constexpr unsigned int max_dofs = dim * (1u << dim);
+
+  Access                                     access;
+  Kokkos::View<const unsigned int **, Space> dofs;       // [face][i], as rows of Access
+  Kokkos::View<const unsigned int *, Space>  components; // [i]
+  Kokkos::View<const double ****, Space>     gradients;  // [face][q][i][d]
+  Kokkos::View<const double ***, Space>      normals;    // [face][q][d]
+  Kokkos::View<const double **, Space>       JxW;        // [face][q]
+  Kokkos::View<const double *[2], Space>     tension;    // [face]: gamma, dgamma/dS
+  const Number                              *u;          // owned DoFs, then ghosts
+  Tensor<2, dim, double>                     H;
+  bool                                       positive_part;
+
+  KOKKOS_FUNCTION void
+  operator()(const unsigned int face) const
+  {
+    const unsigned int n     = dofs.extent(1);
+    const unsigned int n_q   = JxW.extent(1);
+    const double       gamma = tension(face, 0), d_gamma = tension(face, 1);
+
+    double matrix[max_dofs * max_dofs], d_area[max_dofs], w[max_dofs][dim];
+    for (unsigned int i = 0; i < n * n; ++i)
+      matrix[i] = 0.;
+    for (unsigned int i = 0; i < n; ++i)
+      d_area[i] = 0.;
+
+    for (unsigned int q = 0; q < n_q; ++q)
+      {
+        Tensor<2, dim, double> grad = H;
+        for (unsigned int i = 0; i < n; ++i)
+          {
+            const double value = u[dofs(face, i)];
+            for (unsigned int d = 0; d < dim; ++d)
+              grad[components(i)][d] += value * gradients(face, q, i, d);
+          }
+        Tensor<1, dim, double> N;
+        for (unsigned int d = 0; d < dim; ++d)
+          N[d] = normals(face, q, d);
+        const double dS0 = JxW(face, q);
+
+        const Tensor<2, dim, double> P = Portable::area_ratio_derivative(grad, N);
+        for (unsigned int i = 0; i < n; ++i)
+          for (unsigned int d = 0; d < dim; ++d)
+            d_area[i] += P[components(i)][d] * gradients(face, q, i, d) * dS0;
+
+        if (positive_part)
+          {
+            // cof(F) = det(F) F^-T
+            Tensor<2, dim, double> F = grad;
+            for (unsigned int d = 0; d < dim; ++d)
+              F[d][d] += 1.;
+            Tensor<2, dim, double> cof;
+            if constexpr (dim == 2)
+              {
+                cof[0][0] = F[1][1];
+                cof[0][1] = -F[1][0];
+                cof[1][0] = -F[0][1];
+                cof[1][1] = F[0][0];
+              }
+            else
+              {
+                for (unsigned int r = 0; r < 3; ++r)
+                  for (unsigned int c = 0; c < 3; ++c)
+                    cof[r][c] = F[(r + 1) % 3][(c + 1) % 3] * F[(r + 2) % 3][(c + 2) % 3] -
+                                F[(r + 1) % 3][(c + 2) % 3] * F[(r + 2) % 3][(c + 1) % 3];
+              }
+            double det = 0., a = 0., normal[dim];
+            for (unsigned int d = 0; d < dim; ++d)
+              det += F[0][d] * cof[0][d];
+            for (unsigned int d = 0; d < dim; ++d)
+              {
+                normal[d] = 0.;
+                for (unsigned int e = 0; e < dim; ++e)
+                  normal[d] += cof[d][e] * N[e];
+                a += normal[d] * normal[d];
+              }
+            a = Kokkos::sqrt(a);
+            for (unsigned int d = 0; d < dim; ++d)
+              normal[d] /= a;
+            for (unsigned int i = 0; i < n; ++i)
+              {
+                double along = 0.;
+                for (unsigned int d = 0; d < dim; ++d)
+                  {
+                    w[i][d] = 0.;
+                    for (unsigned int e = 0; e < dim; ++e)
+                      w[i][d] += cof[d][e] * gradients(face, q, i, e);
+                    w[i][d] *= normal[components(i)] / det;
+                    along += w[i][d] * normal[d];
+                  }
+                for (unsigned int d = 0; d < dim; ++d)
+                  w[i][d] -= along * normal[d];
+              }
+            const double factor = gamma * a * dS0;
+            for (unsigned int i = 0; i < n; ++i)
+              for (unsigned int j = 0; j < n; ++j)
+                {
+                  double product = 0.;
+                  for (unsigned int d = 0; d < dim; ++d)
+                    product += w[i][d] * w[j][d];
+                  matrix[i * n + j] += factor * product;
+                }
+          }
+        else
+          {
+            for (unsigned int j = 0; j < n; ++j)
+              {
+                Tensor<2, dim, double> grad_phi;
+                for (unsigned int d = 0; d < dim; ++d)
+                  grad_phi[components(j)][d] = gradients(face, q, j, d);
+                const Tensor<2, dim, double> X =
+                  Portable::area_ratio_second_derivative(grad, N, grad_phi);
+                for (unsigned int i = 0; i < n; ++i)
+                  for (unsigned int d = 0; d < dim; ++d)
+                    matrix[i * n + j] +=
+                      gamma * dS0 * gradients(face, q, i, d) * X[components(i)][d];
+              }
+          }
+      }
+
+    for (unsigned int i = 0; i < n; ++i)
+      for (unsigned int j = 0; j < n; ++j)
+        access.add(dofs(face, i),
+                   dofs(face, j),
+                   matrix[i * n + j] + d_gamma * d_area[i] * d_area[j]);
+  }
+};
+
+
+
 // The rigid body modes of DoFTools::extract_rigid_body_modes() (translations
 // e_k, rotations p x e_k) on the locally owned DoFs, in one pass over the
 // mapped vertices if all DoFs sit on vertices, dim per vertex (degree 1);
@@ -201,8 +341,10 @@ public:
   std::function<void(const CellAccess &)>            cell_assembler;
   std::shared_ptr<const Utilities::MPI::Partitioner> cell_partitioner;
 
-  // the surface tension tangent on the faces of a boundary id, added on the
-  // host (FEFaceValues) after either assembly. linearization(tension, H):
+  // the surface tension tangent on the faces of a boundary id, added after
+  // either assembly: on the device (cells; needs cell_partitioner, else on
+  // the host), on the host (FEFaceValues) or both, the largest difference
+  // printed (check). linearization(tension, H):
   // gamma and dgamma/dS of the locally owned faces, in the order of the cells
   // and their faces, and H
   struct SurfaceTerm
@@ -213,7 +355,8 @@ public:
     // only the positive semi-definite part: gamma int a w_i . w_j dS0 with
     // w_i = (I - n (x) n) F^-T Grad phi_i^T n, and the dgamma/dS term (as the
     // AMG matrix of ExaDG's alveolar_tissue)
-    bool positive_part = false;
+    bool     positive_part = false;
+    Assembly assembly      = Assembly::cells;
   };
   std::optional<SurfaceTerm> surface_term;
 
@@ -269,9 +412,16 @@ public:
 
   double t_assemble = 0., t_setup = 0.;
 
-  // public for nvcc: it has a kernel
+  // public for nvcc: they have kernels. surface_u: with the surface term at
+  // this u in the same pass (one hand-over of the rows of other ranks)
   void
-  assemble_by_cells();
+  assemble_by_cells(const VectorType *surface_u = nullptr);
+
+  void
+  add_surface_term_on_device(const VectorType &u);
+
+  void
+  run_surface_kernel(const CellAccess &access, const VectorType &u);
 
 private:
   using DeviceSpace  = MemorySpaceType::kokkos_space;
@@ -318,6 +468,23 @@ private:
 
   void
   add_surface_term_on_host(const VectorType &u);
+
+  // the entries of rows of other ranks, kept by the kernels: to the matrix
+  void
+  send_other_rows();
+
+  // the faces of the surface term and their data, once
+  void
+  setup_surface();
+
+  Kokkos::View<unsigned int **, DeviceSpace> surface_dofs;
+  Kokkos::View<unsigned int *, DeviceSpace>  surface_components;
+  Kokkos::View<double ****, DeviceSpace>     surface_gradients;
+  Kokkos::View<double ***, DeviceSpace>      surface_normals;
+  Kokkos::View<double **, DeviceSpace>       surface_JxW;
+  Kokkos::View<double *[2], DeviceSpace>     surface_tension;
+  VectorType                                 surface_state;
+  bool                                       surface_ready = false;
 
   // the index tables of CellAccess and the diagonal entries of the
   // constrained rows, once
@@ -608,6 +775,13 @@ TangentMueLu<dim, Number, Material>::setup_cells()
       if (cell->is_locally_owned())
         {
           cell->get_dof_indices(dof_indices);
+          // the faces of the surface term add their entries once more
+          unsigned int n_passes = 1;
+          if (surface_term)
+            for (const unsigned int f : cell->face_indices())
+              if (cell->face(f)->at_boundary() &&
+                  cell->face(f)->boundary_id() == surface_term->boundary_id)
+                ++n_passes;
           unsigned int n_free = 0, n_free_other = 0;
           for (auto &index : dof_indices)
             index = level.get_periodic_master(index);
@@ -618,7 +792,7 @@ TangentMueLu<dim, Number, Material>::setup_cells()
                 if (!locally_owned_dofs.is_element(index))
                   ++n_free_other;
               }
-          capacity += static_cast<std::size_t>(n_free) * n_free_other;
+          capacity += static_cast<std::size_t>(n_passes) * n_free * n_free_other;
         }
     AssertThrow(capacity < numbers::invalid_unsigned_int, ExcNotImplemented());
     other_capacity = capacity;
@@ -654,10 +828,12 @@ TangentMueLu<dim, Number, Material>::setup_cells()
 
 template <int dim, typename Number, typename Material>
 void
-TangentMueLu<dim, Number, Material>::assemble_by_cells()
+TangentMueLu<dim, Number, Material>::assemble_by_cells(const VectorType *surface_u)
 {
   if (!cells_ready)
     setup_cells();
+  if (surface_u != nullptr && !surface_ready)
+    setup_surface();
 
   auto &crs = matrix.trilinos_matrix();
   Kokkos::deep_copy(n_other, 0u);
@@ -666,17 +842,24 @@ TangentMueLu<dim, Number, Material>::assemble_by_cells()
     auto       values = crs.getLocalValuesDevice(Tpetra::Access::OverwriteAll);
     Kokkos::deep_copy(values, 0.);
 
-    cell_assembler(CellAccess{cell_rows,
-                              cell_columns,
-                              local.graph.row_map,
-                              local.graph.entries,
-                              values,
-                              cell_global_index,
-                              other_rows,
-                              other_columns,
-                              other_values,
-                              n_other,
-                              other_capacity});
+    const CellAccess access{cell_rows,
+                            cell_columns,
+                            local.graph.row_map,
+                            local.graph.entries,
+                            values,
+                            cell_global_index,
+                            other_rows,
+                            other_columns,
+                            other_values,
+                            n_other,
+                            other_capacity};
+    cell_assembler(access);
+    if (surface_u != nullptr)
+      {
+        Kokkos::fence();
+        const SolverTimings::Scope timing("update: AMG assembly (surface)");
+        run_surface_kernel(access, *surface_u);
+      }
 
     const auto diagonal = constrained_diagonal;
     Kokkos::parallel_for(
@@ -686,8 +869,16 @@ TangentMueLu<dim, Number, Material>::assemble_by_cells()
     Kokkos::fence();
   }
 
-  // the entries of rows of other ranks: to the matrix on the host, which
-  // sends them in compress()
+  send_other_rows();
+}
+
+
+
+// to the matrix on the host, which sends them in compress()
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::send_other_rows()
+{
   if (Utilities::MPI::n_mpi_processes(comm) > 1)
     {
       const unsigned int n = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), n_other)();
@@ -714,6 +905,159 @@ TangentMueLu<dim, Number, Material>::assemble_by_cells()
 
 template <int dim, typename Number, typename Material>
 void
+TangentMueLu<dim, Number, Material>::setup_surface()
+{
+  const FiniteElement<dim> &fe = dof_handler.get_fe();
+  const unsigned int        n  = fe.n_dofs_per_cell();
+  AssertThrow(fe.is_primitive() && n <= dim * (1u << dim), ExcNotImplemented());
+
+  // as on the host
+  const Quadrature<dim - 1> face_quadrature =
+    fe.reference_cell().is_hyper_cube() ?
+      Quadrature<dim - 1>(QGauss<dim - 1>(surface_term->n_q_points_1d)) :
+      Quadrature<dim - 1>(QGaussSimplex<dim - 1>(surface_term->n_q_points_1d));
+  const unsigned int n_q = face_quadrature.size();
+  FEFaceValues<dim>  fe_values(mapping,
+                              fe,
+                              face_quadrature,
+                              update_gradients | update_JxW_values | update_normal_vectors);
+
+  std::vector<std::pair<typename DoFHandler<dim>::active_cell_iterator, unsigned int>> faces;
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      for (const unsigned int f : cell->face_indices())
+        if (cell->face(f)->at_boundary() &&
+            cell->face(f)->boundary_id() == surface_term->boundary_id)
+          faces.emplace_back(cell, f);
+
+  const unsigned int n_faces = faces.size();
+  surface_dofs               = decltype(surface_dofs)("TangentMueLu surface dofs", n_faces, n);
+  surface_components         = decltype(surface_components)("TangentMueLu surface components", n);
+  surface_gradients =
+    decltype(surface_gradients)("TangentMueLu surface gradients", n_faces, n_q, n, dim);
+  surface_normals = decltype(surface_normals)("TangentMueLu surface normals", n_faces, n_q, dim);
+  surface_JxW     = decltype(surface_JxW)("TangentMueLu surface JxW", n_faces, n_q);
+  surface_tension = decltype(surface_tension)("TangentMueLu surface tension", n_faces);
+  const auto dofs = Kokkos::create_mirror_view(surface_dofs);
+  const auto components = Kokkos::create_mirror_view(surface_components);
+  const auto gradients  = Kokkos::create_mirror_view(surface_gradients);
+  const auto normals    = Kokkos::create_mirror_view(surface_normals);
+  const auto JxW        = Kokkos::create_mirror_view(surface_JxW);
+
+  for (unsigned int i = 0; i < n; ++i)
+    components(i) = fe.system_to_component_index(i).first;
+
+  std::vector<types::global_dof_index> dof_indices(n);
+  for (unsigned int face = 0; face < n_faces; ++face)
+    {
+      const auto &[cell, f] = faces[face];
+      fe_values.reinit(cell, f);
+      cell->get_dof_indices(dof_indices);
+      for (unsigned int i = 0; i < n; ++i)
+        dofs(face, i) =
+          cell_partitioner->global_to_local(level.get_periodic_master(dof_indices[i]));
+      for (unsigned int q = 0; q < n_q; ++q)
+        {
+          JxW(face, q) = fe_values.JxW(q);
+          for (unsigned int d = 0; d < dim; ++d)
+            normals(face, q, d) = fe_values.normal_vector(q)[d];
+          for (unsigned int i = 0; i < n; ++i)
+            for (unsigned int d = 0; d < dim; ++d)
+              gradients(face, q, i, d) = fe_values.shape_grad_component(i, q, components(i))[d];
+        }
+    }
+  Kokkos::deep_copy(surface_dofs, dofs);
+  Kokkos::deep_copy(surface_components, components);
+  Kokkos::deep_copy(surface_gradients, gradients);
+  Kokkos::deep_copy(surface_normals, normals);
+  Kokkos::deep_copy(surface_JxW, JxW);
+
+  surface_state.reinit(cell_partitioner);
+  surface_ready = true;
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::run_surface_kernel(const CellAccess &access,
+                                                        const VectorType &u)
+{
+  Tensor<2, dim> H;
+  {
+    const SolverTimings::Scope         timing("update: AMG assembly (surface): tension");
+    std::vector<std::array<double, 2>> tension;
+    surface_term->linearization(tension, H);
+    AssertThrow(tension.size() == surface_tension.extent(0), ExcInternalError());
+    const auto mirror = Kokkos::create_mirror_view(surface_tension);
+    for (unsigned int f = 0; f < tension.size(); ++f)
+      {
+        mirror(f, 0) = tension[f][0];
+        mirror(f, 1) = tension[f][1];
+      }
+    Kokkos::deep_copy(surface_tension, mirror);
+  }
+  {
+    // the slaves are read at their masters
+    const SolverTimings::Scope timing("update: AMG assembly (surface): state");
+    surface_state.copy_locally_owned_data_from(u);
+    surface_state.update_ghost_values();
+    Kokkos::fence();
+  }
+  const SolverTimings::Scope timing("update: AMG assembly (surface): kernel");
+  Kokkos::parallel_for("TangentMueLu surface term",
+                       Kokkos::RangePolicy<DeviceSpace::execution_space>(0,
+                                                                         surface_tension.extent(0)),
+                       SurfaceFaceAssembler<dim, CellAccess, Number>{access,
+                                                                     surface_dofs,
+                                                                     surface_components,
+                                                                     surface_gradients,
+                                                                     surface_normals,
+                                                                     surface_JxW,
+                                                                     surface_tension,
+                                                                     surface_state.get_values(),
+                                                                     H,
+                                                                     surface_term->positive_part});
+  Kokkos::fence();
+}
+
+
+
+// after another assembly: with its own hand-over of the rows of other ranks
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::add_surface_term_on_device(const VectorType &u)
+{
+  if (!cells_ready)
+    setup_cells();
+  if (!surface_ready)
+    setup_surface();
+
+  auto &crs = matrix.trilinos_matrix();
+  Kokkos::deep_copy(n_other, 0u);
+  {
+    const auto local  = crs.getLocalMatrixDevice();
+    auto       values = crs.getLocalValuesDevice(Tpetra::Access::ReadWrite);
+    run_surface_kernel(CellAccess{cell_rows,
+                                  cell_columns,
+                                  local.graph.row_map,
+                                  local.graph.entries,
+                                  values,
+                                  cell_global_index,
+                                  other_rows,
+                                  other_columns,
+                                  other_values,
+                                  n_other,
+                                  other_capacity},
+                       u);
+  }
+  send_other_rows();
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
 TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
 {
   Timer timer;
@@ -722,6 +1066,9 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
       const SolverTimings::Scope timing("update: AMG assembly (host)");
       assemble_on_host(u);
     }
+  // the surface term in the pass of the cells
+  const bool surface_with_cells =
+    surface_term && assembly == Assembly::cells && surface_term->assembly == Assembly::cells;
   if (assembly != Assembly::host)
     {
       // check: keep the values of the host assembly
@@ -733,7 +1080,7 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
         }
       {
         const SolverTimings::Scope timing("update: AMG assembly (cells)");
-        assemble_by_cells();
+        assemble_by_cells(surface_with_cells ? &u : nullptr);
       }
       if (assembly == Assembly::check)
         {
@@ -767,10 +1114,59 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
                       << " constrained rows left out)" << std::endl;
         }
     }
-  if (surface_term)
+  if (surface_term && !surface_with_cells &&
+      (surface_term->assembly == Assembly::host || !cell_assembler))
     {
       const SolverTimings::Scope timing("update: AMG assembly (surface, host)");
       add_surface_term_on_host(u);
+    }
+  else if (surface_term && !surface_with_cells)
+    {
+      // check, or the cells not on the device: after the cells
+      const bool check       = surface_term->assembly == Assembly::check;
+      const auto host_values = [this]()
+      {
+        const auto values = matrix.trilinos_matrix().getLocalValuesHost(Tpetra::Access::ReadOnly);
+        return std::vector<AMGNumber>(values.data(), values.data() + values.extent(0));
+      };
+      std::vector<AMGNumber> before;
+      if (check)
+        before = host_values();
+      {
+        const SolverTimings::Scope timing("update: AMG assembly (surface)");
+        add_surface_term_on_device(u);
+      }
+      if (check)
+        {
+          // host: added once more, then the values of the device back
+          const std::vector<AMGNumber> device = host_values();
+          add_surface_term_on_host(u);
+          const std::vector<AMGNumber> both = host_values();
+
+          const auto &crs            = matrix.trilinos_matrix();
+          const auto  local          = crs.getLocalMatrixHost();
+          const auto  row_map        = crs.getRowMap();
+          double      max_difference = 0., max_value = 0.;
+          for (unsigned int r = 0; r < static_cast<unsigned int>(local.numRows()); ++r)
+            if (!constraints.is_constrained(row_map->getGlobalElement(r)))
+              for (auto k = local.graph.row_map(r); k < local.graph.row_map(r + 1); ++k)
+                {
+                  const double on_host = double(both[k]) - double(device[k]);
+                  max_difference =
+                    std::max(max_difference,
+                             std::abs((double(device[k]) - double(before[k])) - on_host));
+                  max_value = std::max(max_value, std::abs(on_host));
+                }
+          max_difference = Utilities::MPI::max(max_difference, comm);
+          max_value      = Utilities::MPI::max(max_value, comm);
+          if (Utilities::MPI::this_mpi_process(comm) == 0)
+            std::cout << "  AMG matrix, surface term on the device against the host: largest entry "
+                      << max_value << ", largest difference " << max_difference << std::endl;
+
+          const auto values =
+            matrix.trilinos_matrix().getLocalValuesHost(Tpetra::Access::OverwriteAll);
+          std::copy(device.begin(), device.end(), values.data());
+        }
     }
   t_assemble += timer.wall_time();
 

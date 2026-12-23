@@ -132,9 +132,8 @@ public:
                      std::function<void(VectorType &, const VectorType &)> vmult_add,
                      std::function<void(const VectorType &)>               linearize);
 
-  // the surface tension tangent in the matrix of the AMG (assembled on the
-  // host): gamma and dgamma/dS per face and H from linearization, see
-  // TangentMueLu::SurfaceTerm
+  // the surface tension tangent in the matrix of the AMG: gamma and dgamma/dS per face and H from
+  // linearization, see TangentMueLu::SurfaceTerm
   void
   set_coarse_surface_term(
     const types::boundary_id                                                    boundary_id,
@@ -152,6 +151,23 @@ public:
     (void)boundary_id;
     (void)linearization;
     AssertThrow(false, ExcMessage("The surface term in the AMG needs MueLu."));
+#endif
+  }
+
+  // device (default), host or check, after set_coarse_surface_term()
+  void
+  set_coarse_surface_assembly(const std::string &assembly)
+  {
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+    using Assembly = typename TangentMueLu<dim, Number, AMGMaterial>::Assembly;
+    AssertThrow(assembly == "device" || assembly == "host" || assembly == "check",
+                ExcMessage("The assembly of the surface term must be device, host or check."));
+    AssertThrow(coarse_amg && coarse_amg->surface_term, ExcMessage("No surface term in the AMG."));
+    coarse_amg->surface_term->assembly = (assembly == "device") ? Assembly::cells :
+                                         (assembly == "host")   ? Assembly::host :
+                                                                  Assembly::check;
+#else
+    (void)assembly;
 #endif
   }
 

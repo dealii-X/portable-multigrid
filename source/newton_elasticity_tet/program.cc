@@ -196,6 +196,7 @@ struct Options
   // the AMG matrix (1: all of it, 2: its positive part)
   unsigned int surface_pmg         = 0;
   unsigned int surface_amg         = 0;
+  std::string  surface_amg_assembly = "device";
   bool         coarse_matrix_check = false;
 
   bool                      periodic = false;
@@ -795,8 +796,10 @@ run(const Options &options, const Material &material, const std::string &materia
           H = surface->get_macroscopic_gradient();
         },
         options.surface_amg == 2);
+      pmg->set_coarse_surface_assembly(options.surface_amg_assembly);
       pcout << "surface tension tangent in the AMG matrix (--surface-amg"
-            << (options.surface_amg == 2 ? "=positive" : "") << ")" << std::endl;
+            << (options.surface_amg == 2 ? "=positive" : "") << "), assembly "
+            << options.surface_amg_assembly << std::endl;
     }
 
   pcout << "Newton: " << material_description
@@ -1487,6 +1490,8 @@ main(int argc, char *argv[])
         options.surface_amg = 1;
       else if (a == "--surface-amg=positive")
         options.surface_amg = 2;
+      else if (a.rfind("--surface-amg-assembly=", 0) == 0)
+        options.surface_amg_assembly = a.substr(23);
       else if (a == "--coarse-matrix-check")
         options.coarse_matrix_check = true;
       else if (a == "--surface-pmg")
