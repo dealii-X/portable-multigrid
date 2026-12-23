@@ -12,8 +12,9 @@
 #   2. the driver against stresses computed on the CPU: a frame of 336
 #      tetrahedra with a full H, everything in double
 #   3. alveolar_tet_small.msh, p = 1, 2, 3, best configuration (levels, AMG,
-#      linearization data and tangent in float): it is mirror symmetric, the
-#      stresses with periodicity and with symmetry conditions agree
+#      linearization data and tangent in float). The mesh is only roughly mirror
+#      symmetric: the stresses with periodicity agree with those with symmetry
+#      conditions for p = 2, 3, for p = 1 they are compared with the CPU
 # The last line is "failed: 0" if all runs finished and the stresses agree.
 #
 #   SRC=$SLURM_SUBMIT_DIR    clone that has COMMIT
@@ -168,8 +169,8 @@ done
 echo; echo "=============== periodic against symmetric, times"
 BEST="--tangent=float --outer=cg --amg-adaptive=3 --smoothing-degree=5"
 for degree in 1 2 3; do
+  reference=
   for ranks in $RANKS; do
-    reference=
     for bc in symmetric periodic; do
       flag=; [ $bc = periodic ] && flag=--periodic
       name=alveolar-p$degree-$bc-$ranks
@@ -178,7 +179,10 @@ for degree in 1 2 3; do
         --stretch=0.1,0.03,-0.05 $BEST $flag &&
         grep -E "^Newton:|periodic:|macroscopic: load|max \|u\||^time:|setup|update:|  CG" $name.log
       if [ $bc = symmetric ]; then
-        reference=$(stresses $name)
+        # of the first run that finished
+        reference=${reference:-$(stresses $name)}
+      elif [ $degree = 1 ]; then
+        check $name 1e-8 2.7913583633e+01 1.7117154801e+01 6.9012202233e+00
       elif [ -n "$reference" ]; then
         check $name 1e-5 $reference
       else
