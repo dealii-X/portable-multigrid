@@ -6,9 +6,9 @@
 //   differences of ||det(F) F^-T N||
 // - (d^2||n*||/dF^2) : H against fourth-order central differences of
 //   ||n*|| (I - n (x) n) F^-T in the direction H
-// - Gamma_{n+1}, gamma and d gamma / dS against the formulas of the
-//   formulation note written out here, the derivative by central
-//   differences, also on steps that cross Gamma = 1 and from Gamma_max
+// - Gamma_{n+1}, gamma and d gamma / dS against the kinetics integrated here
+//   with many small steps for an area linear in time, the derivative by
+//   central differences, also on steps that cross Gamma = 1 and from Gamma_max
 
 #include <deal.II/base/tensor.h>
 
@@ -226,7 +226,11 @@ parameters()
   return s;
 }
 
-// eqs. (2)-(7) of the note, with the clamp of (4) in every regime
+// The kinetics integrated here with many Runge-Kutta steps for the area
+// S(t) = S_n + (S - S_n) t / dt: dM/dt = k1 c S - (k1 c + k2) M for the amount
+// M = Gamma S while Gamma < 1, M constant above; the time where Gamma crosses
+// 1 is located within its step (bisection under compression, S(t) = M under
+// expansion). Gamma is clamped to Gamma_max at the end.
 double
 reference_concentration(const Portable::WiechertSurfactant<double> &s,
                         const double                                Gamma_n,
@@ -234,12 +238,48 @@ reference_concentration(const Portable::WiechertSurfactant<double> &s,
                         const double                                S,
                         const double                                dt)
 {
-  double Gamma;
-  if (Gamma_n < 1.)
-    Gamma = (Gamma_n * S_n / dt + s.k1 * s.c * S) / (S * (1. / dt + s.k1 * s.c + s.k2));
-  else
-    Gamma = Gamma_n * S_n / S;
-  return std::min(Gamma, s.concentration_max);
+  const double a = s.k1 * s.c, lambda = a + s.k2, sigma = (S - S_n) / dt;
+  const auto   area = [&](const double t) { return S_n + sigma * t; };
+  const auto   rk4  = [&](const double t, const double M, const double h)
+  {
+    const auto   f  = [&](const double t, const double M) { return a * area(t) - lambda * M; };
+    const double k1 = f(t, M), k2 = f(t + h / 2., M + h / 2. * k1),
+                 k3 = f(t + h / 2., M + h / 2. * k2), k4 = f(t + h, M + h * k3);
+    return M + h / 6. * (k1 + 2. * k2 + 2. * k3 + k4);
+  };
+
+  const unsigned int n_steps  = 2000;
+  const double       h        = dt / n_steps;
+  double             M        = Gamma_n * S_n;
+  bool               langmuir = Gamma_n < 1.;
+  for (unsigned int i = 0; i < n_steps; ++i)
+    {
+      const double t = i * h;
+      if (langmuir)
+        {
+          const double M_end = rk4(t, M, h);
+          if (M_end < area(t + h))
+            M = M_end;
+          else
+            {
+              double low = 0., high = h;
+              for (unsigned int k = 0; k < 100; ++k)
+                {
+                  const double mid                              = (low + high) / 2.;
+                  (rk4(t, M, mid) < area(t + mid) ? low : high) = mid;
+                }
+              M        = area(t + high);
+              langmuir = false;
+            }
+        }
+      else if (area(t + h) > M)
+        {
+          const double t_crossing = (M - S_n) / sigma;
+          M                       = rk4(t_crossing, M, t + h - t_crossing);
+          langmuir                = true;
+        }
+    }
+  return std::min(M / S, s.concentration_max);
 }
 
 double
@@ -255,14 +295,13 @@ reference_tension(const Portable::WiechertSurfactant<double> &s, const double Ga
 struct Step
 {
   std::string name;
-  double      Gamma_n, S_n, S;
+  double      Gamma_n, S_n, S, dt;
 };
 
 void
 test_kinetics()
 {
-  const Portable::WiechertSurfactant<double> s  = parameters();
-  const double                               dt = 0.1;
+  const Portable::WiechertSurfactant<double> s = parameters();
 
   deallog << "continuous isotherm: "
           << ((std::abs(reference_tension(s, 1. - 1e-14) - reference_tension(s, 1.)) < 1e-12 &&
@@ -272,22 +311,29 @@ test_kinetics()
           << std::endl;
 
   const std::vector<Step> steps = {
-    {"Langmuir", 0.25, 4., 4.},
-    {"Langmuir, compression across 1", 0.95, 1., 0.8},
-    {"insoluble, expansion across 1", 1.05, 1., 1.2},
-    {"insoluble", 1.5, 1., 1.1},
-    {"from Gamma_max, expansion", 2., 1., 1.1},
-    {"insoluble, clamped at Gamma_max", 1.5, 1., 0.6},
+    {"Langmuir, constant area", 0.25, 4., 4., 0.1},
+    {"Langmuir, expansion", 0.6, 1., 1.3, 0.1},
+    {"Langmuir, compression", 0.6, 1., 0.9, 0.1},
+    {"Langmuir, compression across 1", 0.95, 1., 0.8, 0.1},
+    {"Langmuir, compression to Gamma_max", 0.95, 1., 0.4, 0.1},
+    {"insoluble", 1.5, 1., 1.1, 0.1},
+    {"insoluble, expansion across 1", 1.05, 1., 1.2, 0.1},
+    {"from Gamma_max, expansion", 2., 1., 1.1, 0.1},
+    {"insoluble, clamped at Gamma_max", 1.5, 1., 0.6, 0.1},
+    {"long step, Langmuir", 0.25, 4., 5., 1.},
+    {"long step, compression across 1", 0.95, 1., 0.3, 1.},
+    {"long step, expansion across 1", 1.2, 1., 2., 1.},
   };
 
   const unsigned int                   n = steps.size();
-  Kokkos::View<double **, DeviceSpace> d_in("in", n, 3), d_out("out", n, 4);
+  Kokkos::View<double **, DeviceSpace> d_in("in", n, 4), d_out("out", n, 4);
   auto                                 in = Kokkos::create_mirror_view(d_in);
   for (unsigned int c = 0; c < n; ++c)
     {
       in(c, 0) = steps[c].Gamma_n;
       in(c, 1) = steps[c].S_n;
       in(c, 2) = steps[c].S;
+      in(c, 3) = steps[c].dt;
     }
   Kokkos::deep_copy(d_in, in);
 
@@ -296,7 +342,7 @@ test_kinetics()
     Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n),
     KOKKOS_LAMBDA(const int c) {
       const Portable::SurfactantState<double> old{d_in(c, 0), d_in(c, 1)};
-      const double                            S = d_in(c, 2);
+      const double                            S = d_in(c, 2), dt = d_in(c, 3);
       d_out(c, 0)                               = s.concentration(old, S, dt);
       d_out(c, 1)                               = s.surface_tension(old, S, dt);
       d_out(c, 2)                               = s.surface_tension_derivative(old, S, dt);
@@ -308,16 +354,16 @@ test_kinetics()
   for (unsigned int c = 0; c < n; ++c)
     {
       const Step  &st    = steps[c];
-      const double Gamma = reference_concentration(s, st.Gamma_n, st.S_n, st.S, dt);
+      const double Gamma = reference_concentration(s, st.Gamma_n, st.S_n, st.S, st.dt);
       const double gamma = reference_tension(s, Gamma);
 
-      const double h       = 1e-6 * st.S;
+      const double h       = 1e-4 * st.S;
       const auto   tension = [&](const double S)
-      { return reference_tension(s, reference_concentration(s, st.Gamma_n, st.S_n, S, dt)); };
+      { return reference_tension(s, reference_concentration(s, st.Gamma_n, st.S_n, S, st.dt)); };
       const double d_gamma = (tension(st.S + h) - tension(st.S - h)) / (2. * h);
       const double scale   = std::max(1., std::abs(d_gamma));
 
-      const bool ok = std::abs(out(c, 0) - Gamma) < 1e-14 && out(c, 3) == out(c, 0) &&
+      const bool ok = std::abs(out(c, 0) - Gamma) < 1e-12 && out(c, 3) == out(c, 0) &&
                       std::abs(out(c, 1) - gamma) < 1e-12 &&
                       std::abs(out(c, 2) - d_gamma) < 1e-6 * scale;
       deallog << st.name << ": Gamma = " << Gamma << ", gamma = " << gamma

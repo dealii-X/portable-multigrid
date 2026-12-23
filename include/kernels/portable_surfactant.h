@@ -7,6 +7,8 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <limits>
+
 DEAL_II_NAMESPACE_OPEN
 
 namespace Portable
@@ -50,11 +52,22 @@ namespace Portable
 
 
 
+  // Gamma_{n+1} and dGamma_{n+1}/dS_{n+1} of a time step
+  template <typename Number>
+  struct SurfactantUpdate
+  {
+    Number concentration;
+    Number derivative;
+  };
+
+
+
   // Adsorption-limited surfactant (Wiechert et al. 2009, Otis 1994, Denny &
-  // Schroter 2000), implicit Euler in time. The update of Gamma follows the
-  // regime of the old Gamma (Langmuir kinetics below 1, insoluble monolayer
-  // above) and is clamped to concentration_max; the isotherm gamma(Gamma) is
-  // continuous and piecewise linear. Defaults: Bugra's alveolar_hex in g, s,
+  // Schroter 2000): Langmuir kinetics below Gamma = 1, an insoluble film
+  // above, clamped to concentration_max. A time step is integrated exactly
+  // for an area linear in time, with the switch between the two within the
+  // step (advance(), as ExaDG); the isotherm gamma(Gamma) is continuous and
+  // piecewise linear. Defaults: Bugra's alveolar_hex in g, s,
   // mm (gamma in dyn/cm = g/s^2).
   template <typename Number>
   struct WiechertSurfactant
@@ -89,7 +102,7 @@ namespace Portable
     DEAL_II_HOST_DEVICE Number
     concentration(const SurfactantState<Number> &old, const Number area, const Number dt) const
     {
-      return Kokkos::min(unclamped_concentration(old, area, dt), concentration_max);
+      return advance(old, area, dt).concentration;
     }
 
     // the isotherm
@@ -110,23 +123,17 @@ namespace Portable
       return surface_tension(concentration(old, area, dt));
     }
 
-    // d gamma / dS_{n+1}: the isotherm slope at Gamma_{n+1} times dGamma/dS
-    // of the regime of Gamma_n, zero where the clamp is active
+    // d gamma / dS_{n+1}: the isotherm slope at Gamma_{n+1} times
+    // dGamma_{n+1}/dS_{n+1}, zero where the clamp is active
     DEAL_II_HOST_DEVICE Number
     surface_tension_derivative(const SurfactantState<Number> &old,
                                const Number                   area,
                                const Number                   dt) const
     {
-      const Number concentration_new = unclamped_concentration(old, area, dt);
-      if (concentration_new >= concentration_max)
+      const SurfactantUpdate<Number> update = advance(old, area, dt);
+      if (update.concentration >= concentration_max)
         return Number(0.);
-
-      Number d_concentration = -old.concentration * old.area / (area * area);
-      if (old.concentration < Number(1.))
-        d_concentration /= dt * (Number(1.) / dt + k1 * c + k2);
-
-      const Number slope = (concentration_new < Number(1.)) ? -m1 : -m2;
-      return slope * d_concentration;
+      return ((update.concentration < Number(1.)) ? -m1 : -m2) * update.derivative;
     }
 
     // the history after a converged step with area S_{n+1}
@@ -136,16 +143,103 @@ namespace Portable
       return {concentration(old, area, dt), area};
     }
 
-  private:
-    DEAL_II_HOST_DEVICE Number
-    unclamped_concentration(const SurfactantState<Number> &old,
-                            const Number                   area,
-                            const Number                   dt) const
+    // One time step, exact for an area linear in time, S(t) = S_n + sigma t.
+    // With the amount M = Gamma S, a = k1 c, lambda = k1 c + k2: Langmuir
+    // kinetics dM/dt = a S - lambda M for Gamma < 1, M constant above (and
+    // Gamma <= concentration_max). Gamma crosses 1 within the step at t*:
+    //  A: Gamma_n < 1, Langmuir for the whole step
+    //  B: Gamma_n < 1, Gamma reaches 1 at t* (compression), then insoluble
+    //  C: Gamma_n >= 1, insoluble for the whole step
+    //  D: Gamma_n >= 1, Gamma drops to 1 at t* (expansion), then Langmuir
+    DEAL_II_HOST_DEVICE SurfactantUpdate<Number>
+    advance(const SurfactantState<Number> &old, const Number area, const Number dt) const
     {
-      const Number mass_ratio = old.concentration * old.area / area;
+      const Number a      = k1 * c;
+      const Number lambda = a + k2;
+      const Number sigma  = (area - old.area) / dt;
+      const Number M_old  = old.concentration * old.area;
+
+      Number M, psi;
       if (old.concentration < Number(1.))
-        return (mass_ratio / dt + k1 * c) / (Number(1.) / dt + k1 * c + k2);
-      return mass_ratio;
+        {
+          langmuir(M_old, old.area, sigma, dt, M, psi);
+          if (M < area) // A
+            {
+              const Number value = M / area;
+              return {value, (a * psi / dt - value) / area};
+            }
+
+          // B: the root t* of g(t) = M(t) - S(t), g(0) < 0 <= g(dt), by
+          // Newton's method from the end where it converges monotonically
+          const Number curvature = lambda > Number(0.) ?
+                                     M_old - a * old.area / lambda + a * sigma / (lambda * lambda) :
+                                     Number(0.);
+          Number       t         = curvature >= Number(0.) ? dt : Number(0.);
+          for (unsigned int iteration = 0; iteration < 20; ++iteration)
+            {
+              const Number S = old.area + sigma * t;
+              langmuir(M_old, old.area, sigma, t, M, psi);
+              const Number g = M - S;
+              if (Kokkos::abs(g) <= Number(32.) * std::numeric_limits<Number>::epsilon() * S)
+                break;
+              t = Kokkos::min(Kokkos::max(t - g / (a * S - lambda * M - sigma), Number(0.)), dt);
+            }
+          const Number area_crossing = old.area + sigma * t;
+          langmuir(M_old, old.area, sigma, t, M, psi);
+          // dt*/dsigma from g(t*, sigma) = 0
+          const Number dt_dsigma = (a * psi - t) / (k2 * area_crossing + sigma);
+          return insoluble(area_crossing, (t + sigma * dt_dsigma) / dt, area);
+        }
+
+      if (sigma <= Number(0.) || M_old >= area) // C
+        return insoluble(M_old, Number(0.), area);
+
+      // D: S(t*) = M_old, then Langmuir from the amount and the area M_old
+      const Number t_crossing = (M_old - old.area) / sigma;
+      langmuir(M_old, M_old, sigma, dt - t_crossing, M, psi);
+      const Number value = M / area;
+      const Number dM    = ((a * area - lambda * M) * t_crossing / sigma + a * psi) / dt;
+      return {value, (dM - value) / area};
+    }
+
+  private:
+    // the amount after the time r of Langmuir kinetics from M_0 at the area
+    // S_0, M = exp(-lambda r) M_0 + a (S_0 phi + sigma psi) with
+    // phi = int_0^r exp(-lambda (r - u)) du, psi = int_0^r exp(-lambda (r - u)) u du
+    DEAL_II_HOST_DEVICE void
+    langmuir(const Number M_0,
+             const Number S_0,
+             const Number sigma,
+             const Number r,
+             Number      &M,
+             Number      &psi) const
+    {
+      const Number a      = k1 * c;
+      const Number lambda = a + k2;
+      const Number x      = lambda * r;
+      Number       phi;
+      if (x < Number(1e-4))
+        {
+          phi = r * (Number(1.) - x / Number(2.) + x * x / Number(6.));
+          psi = r * r * (Number(0.5) - x / Number(6.) + x * x / Number(24.));
+        }
+      else
+        {
+          phi = -Kokkos::expm1(-x) / lambda;
+          psi = (r - phi) / lambda;
+        }
+      M = Kokkos::exp(-x) * M_0 + a * (S_0 * phi + sigma * psi);
+    }
+
+    // the insoluble film with the amount M and dM/dS_{n+1} at the end of the
+    // step
+    DEAL_II_HOST_DEVICE SurfactantUpdate<Number>
+                        insoluble(const Number M, const Number dM, const Number area) const
+    {
+      const Number value = M / area;
+      if (value >= concentration_max)
+        return {concentration_max, Number(0.)};
+      return {value, (dM - value) / area};
     }
   };
 
