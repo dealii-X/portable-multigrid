@@ -23,6 +23,7 @@
 //             [--surface-tension-value=gamma] [--surface-tension-id=id]
 //             [--surface-tension-tangent=consistent|dead]
 //             [--time-step=dt] [--equilibration-time=t] [--hold-steps=N]
+//             [--time-step-halvings=N] [--cg-max=N]
 //             [--newton-max=N] [--pressure-baseline=p0]
 //             [--pressure-amplitude=p1] [--pressure-period=T]
 //             [--deformation-path=t0:F0;t1:F1;...]
@@ -120,6 +121,12 @@
 // after each converged step, as SurfaceTension = Wiechert of ExaDG's
 // alveolar_hex (Inertia = false). Units g, s, mm: mesh in mm, gamma in
 // dyn/cm. --newton-max=N (default 30) limits the Newton iterations per step.
+// A step that fails (J <= 0, Newton or CG not converged, CG alpha < 0) is
+// repeated as 2, 4, ... substeps of dt / 2, dt / 4, ... (load steps: of the
+// load increment and of dt), at most --time-step-halvings=N times (default 6;
+// as ReduceTimeStepOnSolverFailure of ExaDG); the next step is a full one
+// again. --cg-max=N (default 100000) limits the iterations of a linear solve;
+// reaching it fails the step.
 //
 // --pressure-*: the alveolar air pressure on the same faces, a dead load
 // t_0 = -p N per reference area, with p ramped from 0 to p0 until the
@@ -252,11 +259,11 @@ constexpr int ogden_level = NEWTON_ELASTICITY_OGDEN_LEVEL;
 static_assert(ogden_level >= 0 && ogden_level <= 5, "Ogden storage level 0..5");
 
 template <int dim, typename Number>
-using OgdenStored = Portable::OgdenMaterial<
-  dim,
-  Number,
-  Portable::EigenSolver::closed_form,
-  static_cast<Portable::OgdenLinearization>(ogden_level == 0 ? 0 : ogden_level - 1)>;
+using OgdenStored = Portable::OgdenMaterial<dim,
+                                            Number,
+                                            Portable::EigenSolver::closed_form,
+                                            static_cast<Portable::OgdenLinearization>(
+                                              ogden_level == 0 ? 0 : ogden_level - 1)>;
 
 template <int dim, typename Number>
 using OgdenForLevel =
@@ -288,6 +295,7 @@ struct Options
   double         g               = 3e-3;
   double         cg_tolerance    = 1e-10;
   double         cg_absolute     = 0.;
+  unsigned int   cg_max          = 100000;
   double         newton_relative = 1e-10;
   double         newton_absolute = 0.;
   double         youngs_modulus  = 1.;
@@ -328,6 +336,7 @@ struct Options
   double             time_step             = 0.;
   double             equilibration_time    = 1.;
   unsigned int       hold_steps            = 0;
+  unsigned int       time_step_halvings    = 6;
 
   // --deformation-path: waypoints t_k and F_k
   std::vector<double>         path_times;
@@ -425,7 +434,7 @@ run(const Options &options, const Material &material, const std::string &materia
 
   // a mesh file with --stretch or --deformation-path: the faces at the upper
   // bounds are prescribed
-  const bool has_path    = !options.path_times.empty();
+  const bool has_path = !options.path_times.empty();
   const bool has_stretch =
     !mesh_file.empty() && (stretch.norm() != 0. || has_path || options.gradient.norm() != 0.);
   AssertThrow(!has_path || (!mesh_file.empty() && options.time_step > 0. && stretch.norm() == 0. &&
@@ -443,7 +452,7 @@ run(const Options &options, const Material &material, const std::string &materia
               ExcMessage("--periodic needs --mesh and g = 0, one of --stretch, --gradient and "
                          "--deformation-path, and no --no-predictor, --stretch-field"));
 
-  const MPI_Comm comm = MPI_COMM_WORLD;
+  const MPI_Comm     comm = MPI_COMM_WORLD;
   ConditionalOStream pcout(std::cout, Utilities::MPI::this_mpi_process(comm) == 0);
 
   // the whole run; time_setup: up to the first load step
@@ -802,6 +811,7 @@ run(const Options &options, const Material &material, const std::string &materia
   const bool                                 wiechert       = options.surface_tension == "wiechert";
   double                                     reference_area = 0.;
   double                                     time           = 0.;
+  double                                     time_step      = options.time_step;
   const double equilibrium_gamma = wiechert ? surfactant.gamma_eq : options.surface_tension_value;
   if (options.surface_tension != "none")
     {
@@ -875,7 +885,8 @@ run(const Options &options, const Material &material, const std::string &materia
   const PreconditionIdentity identity;
 
   double       time_residual = 0., time_cg = 0.;
-  unsigned int n_newton_total = 0, n_cg_total = 0, n_coarse_total = 0, n_step_cuts = 0;
+  unsigned int n_newton_total = 0, n_cg_total = 0, n_coarse_total = 0, n_step_cuts = 0,
+               n_time_step_halvings = 0;
 
   // --amg-adaptive: CG iterations per digit of the first solve after the last
   // rebuild of the AMG hierarchy (0: none yet), and whether to rebuild next
@@ -916,7 +927,7 @@ run(const Options &options, const Material &material, const std::string &materia
                             u,
                             Portable::WiechertSurfaceTension<Number>{surfactant,
                                                                      surfactant_states,
-                                                                     options.time_step});
+                                                                     time_step});
     else
       surface->add_residual(residual, u, Portable::ConstantSurfaceTension<Number>{ramped_gamma()});
     // - int t_0 . v dS0 with t_0 = -p N
@@ -1073,7 +1084,7 @@ run(const Options &options, const Material &material, const std::string &materia
       {
         surface->update_states(surfactant_states,
                                surfactant,
-                               options.time_step,
+                               time_step,
                                time <= options.equilibration_time);
         const auto summary = surface->summary(surfactant_states, surfactant);
         if (equilibrating)
@@ -1100,14 +1111,32 @@ run(const Options &options, const Material &material, const std::string &materia
   setup_timing.reset();
   SolverTimings::memory("end of the setup");
   time_setup = total_timer.wall_time();
+  // the substeps of the current step and the one in work
+  unsigned int   n_substeps = 1, substep = 0;
+  bool           retry = false;
+  Tensor<2, dim> path_applied_before;
+  // load factor in u and its last increment
+  double load_applied = 0., load_last_increment = 0.;
   for (unsigned int step = 1; step <= loads.size(); ++step)
     {
-      const double load = loads[step - 1];
-      if (step > 1)
+      // the load factor of a substep: linear over the step
+      const double load_start = (step > 1) ? loads[step - 2] : 0.;
+      const double load =
+        (substep + 1 == n_substeps) ?
+          loads[step - 1] :
+          load_start + (loads[step - 1] - load_start) * (substep + 1) / n_substeps;
+      if (step > 1 && substep == 0 && !retry)
         close_step();
-      time       = step * options.time_step;
-      step_start = step_counters(has_path ? time : load);
-      pcout << "load step " << step;
+      time_step = options.time_step / n_substeps;
+      time      = (substep + 1 == n_substeps) ?
+                    step * options.time_step :
+                    (step - 1) * options.time_step + (substep + 1) * time_step;
+      if (substep == 0 && !retry)
+        step_start = step_counters(has_path ? time : load);
+      pcout << (n_substeps > 1 ? "  substep " + std::to_string(substep + 1) + " of " +
+                                   std::to_string(n_substeps) + " of " :
+                                 std::string())
+            << "load step " << step;
       if (has_path)
         {
           if (options.path_is_diagonal)
@@ -1127,9 +1156,8 @@ run(const Options &options, const Material &material, const std::string &materia
       // (--extrapolate, from the second step on) the last displacement
       // increment scaled by the ratio of the load increments; both give the
       // prescribed DoFs their new values
-      const double load_increment = load - (step > 1 ? loads[step - 2] : 0.);
-      const double last_increment =
-        (step > 1) ? loads[step - 2] - (step > 2 ? loads[step - 3] : 0.) : 0.;
+      const double load_increment = load - load_applied;
+      const double last_increment = retry ? 0. : load_last_increment;
       if (periodic)
         set_macroscopic_gradient(macroscopic_gradient(load, time));
       if (has_path)
@@ -1139,10 +1167,14 @@ run(const Options &options, const Material &material, const std::string &materia
           // homogeneous part then only for dF - r dF_old
           const Tensor<2, dim> F  = path_deformation(options, time);
           const Tensor<2, dim> dF = F - path_applied;
-          const double         r =
-            (options.extrapolate && path_last_increment.norm_square() > 0.) ?
-                      scalar_product(dF, path_last_increment) / path_last_increment.norm_square() :
-                      0.;
+          // no extrapolation in a repeated step or over a last increment of
+          // round-off size
+          double r = (options.extrapolate && !retry && path_last_increment.norm_square() > 0.) ?
+                       scalar_product(dF, path_last_increment) / path_last_increment.norm_square() :
+                       0.;
+          if (!(std::abs(r) <= 100.))
+            r = 0.;
+          path_applied_before = path_applied;
           // --periodic: H has the homogeneous part, stretch_increment is 0
           if (!periodic)
             op.interpolate_linear_field(stretch_increment,
@@ -1173,14 +1205,19 @@ run(const Options &options, const Material &material, const std::string &materia
           u_previous = u;
           u.add(load_increment, stretch_increment);
         }
-      du_step = u_previous;
+      du_step             = u_previous;
+      load_applied        = load;
+      load_last_increment = load_increment;
       // the tolerance of the small first step is that of a regular step: its
       // own would be below round-off
       const double step_scale     = load_increment > 0. ? (1. / n_load_steps) / load_increment : 1.;
       double       reference_norm = step_scale * load * force_norm;
 
       double residual_norm = compute_residual(load);
-      AssertThrow(std::isfinite(residual_norm),
+      // a failed step is repeated with half the time step (load increment)
+      const bool can_halve = n_substeps < (1u << std::min(options.time_step_halvings, 30u));
+      bool       failed    = !std::isfinite(residual_norm);
+      AssertThrow(!failed || can_halve,
                   ExcMessage("J <= 0 at the start of load step " + std::to_string(step) +
                              ": more load steps needed"));
       if (has_stretch)
@@ -1191,12 +1228,13 @@ run(const Options &options, const Material &material, const std::string &materia
       // --deformation-path: the first nonzero |R_0|, fixed
       if (has_path)
         reference_norm = (last_reference_norm > 0.) ? last_reference_norm : residual_norm;
-      last_reference_norm = reference_norm;
+      if (!failed)
+        last_reference_norm = reference_norm;
 
       double       previous_norm = 0.;
       bool         converged     = false;
       unsigned int it            = 0;
-      for (; it <= max_newton; ++it)
+      for (; it <= max_newton && !failed; ++it)
         {
           pcout << "  it " << std::setw(2) << it << "  |R| = " << std::scientific
                 << std::setprecision(3) << residual_norm;
@@ -1216,7 +1254,7 @@ run(const Options &options, const Material &material, const std::string &materia
           residual *= -1.;
           // no more accuracy than Newton's stopping criterion needs
           SolverControl control(
-            100000,
+            options.cg_max,
             std::max({cg_tolerance * residual_norm, options.cg_absolute, 0.1 * newton_target}));
           SolverCG<VectorType>         cg(control);
           SolverFlexibleCG<VectorType> fcg(control);
@@ -1232,13 +1270,17 @@ run(const Options &options, const Material &material, const std::string &materia
           if (options.cg_eigenvalues)
             cg.connect_coefficients_slot([&](const double alpha, const double beta)
                                          { cg_coefficients.emplace_back(alpha, beta); });
-          // alpha is the same on all ranks
+          // alpha is the same on all ranks; fails the step if it can be halved
+          struct IndefiniteTangent
+          {};
           const auto stop_if_indefinite = [&](auto &cg_solver)
           {
             if (!options.cg_eigenvalues)
               cg_solver.connect_coefficients_slot(
-                [step = 0u](const double alpha, const double) mutable
+                [step = 0u, can_halve](const double alpha, const double) mutable
                 {
+                  if (alpha < 0. && can_halve)
+                    throw IndefiniteTangent();
                   AssertThrow(alpha >= 0.,
                               ExcMessage("CG step " + std::to_string(step) +
                                          ": alpha < 0, the preconditioned tangent is not "
@@ -1260,6 +1302,25 @@ run(const Options &options, const Material &material, const std::string &materia
                 return SolverControl::success;
               });
           du = 0.;
+          // a solve that reaches --cg-max or finds alpha < 0 fails the step
+          bool       indefinite = false;
+          const auto attempt    = [&](const auto &solve_call)
+          {
+            try
+              {
+                solve_call();
+              }
+            catch (const IndefiniteTangent &)
+              {
+                failed = indefinite = true;
+              }
+            catch (const SolverControl::NoConvergence &)
+              {
+                if (!can_halve)
+                  throw;
+                failed = true;
+              }
+          };
           Timer timer;
           // the fine tangent as CG applies it, timed
           struct TimedTangent
@@ -1422,20 +1483,29 @@ run(const Options &options, const Material &material, const std::string &materia
               if constexpr (mixed)
                 {
                   if (options.float_tangent)
-                    solve_float();
+                    attempt(solve_float);
                   else
-                    solve(MixedPreconditioner{*pmg, src_pmg, dst_pmg});
+                    attempt([&]() { solve(MixedPreconditioner{*pmg, src_pmg, dst_pmg}); });
                 }
               else
-                solve(*pmg);
+                attempt([&]() { solve(*pmg); });
             }
           else
             {
               const SolverTimings::Scope timing("CG");
-              cg.solve(timed_tangent, du, residual, identity);
+              attempt([&]() { cg.solve(timed_tangent, du, residual, identity); });
             }
           Kokkos::fence();
           time_cg += timer.wall_time();
+          if (failed)
+            {
+              if (indefinite)
+                pcout << "  CG: alpha < 0" << std::endl;
+              else
+                pcout << "  CG: no convergence in " << options.cg_max << " iterations" << std::endl;
+              n_cg_total += control.last_step();
+              break;
+            }
 
           pcout << "  CG " << control.last_step();
           if (cg_coefficients.size() > 1)
@@ -1499,9 +1569,14 @@ run(const Options &options, const Material &material, const std::string &materia
           residual_norm      = compute_residual(load);
           for (unsigned int cut = 0; !std::isfinite(residual_norm); ++cut)
             {
-              AssertThrow(cut < max_step_cuts,
+              AssertThrow(cut < max_step_cuts || can_halve,
                           ExcMessage("J <= 0 after " + std::to_string(max_step_cuts) +
                                      " step cuts"));
+              if (cut == max_step_cuts)
+                {
+                  failed = true;
+                  break;
+                }
               step_length *= 0.5;
               u.add(-step_length, du);
               residual_norm = compute_residual(load);
@@ -1509,9 +1584,31 @@ run(const Options &options, const Material &material, const std::string &materia
               pcout << "        J <= 0: step length " << step_length << std::endl;
             }
         }
-      AssertThrow(converged, ExcMessage("Newton did not converge"));
+      AssertThrow(converged || can_halve, ExcMessage("Newton did not converge"));
+      if (!converged)
+        {
+          // back to the last converged state (u_previous), twice the substeps
+          u            = u_previous;
+          path_applied = path_applied_before;
+          load_applied = load - load_increment;
+          substep *= 2;
+          n_substeps *= 2;
+          retry = true;
+          ++n_time_step_halvings;
+          pcout << "  step failed: " << n_substeps << " substeps" << std::endl;
+          --step;
+          continue;
+        }
+      retry = false;
       if (surface)
         update_surface_tension();
+      if (++substep < n_substeps)
+        {
+          --step;
+          continue;
+        }
+      n_substeps = 1;
+      substep    = 0;
       if (options.macroscopic)
         print_macroscopic(load);
       if (output)
@@ -1527,7 +1624,9 @@ run(const Options &options, const Material &material, const std::string &materia
   if (pmg && options.coarse_solver != CoarseSolver::cg)
     pcout << ", coarse AMG assembly " << pmg->coarse_assemble_time() << " s, setup "
           << pmg->coarse_setup_time() << " s";
-  pcout << ", step cuts " << n_step_cuts << std::endl
+  pcout << ", step cuts " << n_step_cuts;
+  pcout << ", time step halvings " << n_time_step_halvings;
+  pcout << std::endl
         << "time: residual " << time_residual << " s, CG " << time_cg << " s ("
         << (n_cg_total > 0 ? 1e3 * time_cg / n_cg_total : 0.) << " ms per CG iteration)"
         << std::endl;
@@ -1610,6 +1709,8 @@ main(int argc, char *argv[])
         options.newton_absolute = std::stod(a.substr(13));
       else if (a.rfind("--cg-abs=", 0) == 0)
         options.cg_absolute = std::stod(a.substr(9));
+      else if (a.rfind("--cg-max=", 0) == 0)
+        options.cg_max = std::stoi(a.substr(9));
       else if (a.rfind("--first-step=", 0) == 0)
         options.first_step = std::stod(a.substr(13));
       else if (a == "--extrapolate")
@@ -1699,6 +1800,8 @@ main(int argc, char *argv[])
         options.equilibration_time = std::stod(a.substr(21));
       else if (a.rfind("--hold-steps=", 0) == 0)
         options.hold_steps = std::stoi(a.substr(13));
+      else if (a.rfind("--time-step-halvings=", 0) == 0)
+        options.time_step_halvings = std::stoi(a.substr(21));
       else if (a.rfind("--deformation-path=", 0) == 0)
         {
           // t:F;t:F;... with F one value, the diagonal or all of it
@@ -1815,6 +1918,7 @@ main(int argc, char *argv[])
                 << " [--surface-tension-value=gamma] [--surface-tension-id=id]"
                 << " [--surface-tension-tangent=consistent|dead]"
                 << " [--time-step=dt] [--equilibration-time=t] [--hold-steps=N]"
+                << " [--time-step-halvings=N] [--cg-max=N]"
                 << " [--newton-max=N] [--pressure-baseline=p0] [--pressure-amplitude=p1]"
                 << " [--pressure-period=T] [--deformation-path=t0:F0;t1:F1;...]"
                 << " [--periodic] [--gradient=H11,H12,...,H33] [--pinned-point=x,y,z]" << std::endl;
@@ -1845,7 +1949,7 @@ main(int argc, char *argv[])
       const double lame_lambda = E * nu / ((1. + nu) * (1. - 2. * nu)),
                    lame_mu     = E / (2. * (1. + nu));
       const Portable::SaintVenantKirchhoffMaterial<dim, Number> material{lame_lambda, lame_mu};
-      const std::string description =
+      const std::string                                         description =
         "SVK lambda=" + std::to_string(lame_lambda) + " mu=" + std::to_string(lame_mu);
       if (options.periodic)
         return run_degree(
@@ -1870,8 +1974,8 @@ main(int argc, char *argv[])
       const OgdenForLevel<dim, Number> material(base);
       std::ostringstream               description;
       description << "Ogden mu1=" << base.mu1 << " alpha1=" << base.alpha1 << " mu2=" << base.mu2
-                  << " alpha2=" << base.alpha2 << " kappa=" << base.kappa
-                  << " storage level " << ogden_level;
+                  << " alpha2=" << base.alpha2 << " kappa=" << base.kappa << " storage level "
+                  << ogden_level;
       if (options.periodic)
         return run_degree(PeriodicOgden<dim, Number>(
                             Portable::AffineGradientMaterial<dim, Number, OgdenStored<dim, Number>>(
