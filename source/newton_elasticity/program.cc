@@ -114,8 +114,9 @@
 // Newton then fails for gamma above ~4 on the small alveolar mesh). It needs
 // --time-step=dt: load step k is at time k dt, and --hold-steps=N appends N
 // steps at lambda = 1. Until --equilibration-time (default 1) gamma ramps
-// linearly to 22 (wiechert) or --surface-tension-value (constant, default 22)
-// and the history of each face is pinned to {Gamma = 1, S}; from then on
+// linearly to the equilibrium of the kinetics, 22.85 (wiechert), or to
+// --surface-tension-value (constant, default 22) and the history of each face
+// is pinned to that equilibrium, {Gamma = 0.9865, S}; from then on
 // wiechert takes gamma from the adsorption-limited model
 // (Portable::WiechertSurfactant) with the history of each face, updated
 // after each converged step, as SurfaceTension = Wiechert of ExaDG's
@@ -803,7 +804,7 @@ run(const Options &options, const Material &material, const std::string &materia
 
   // F = (v, (0, 0, -g)), zero on the constrained DoFs
   // --surface-tension: the operator on the faces, the history of each face
-  // ({1, S0} at the start) and the time of the current load step
+  // (the equilibrium of the kinetics at the start) and the time of the current load step
   std::unique_ptr<Portable::SurfaceTensionOperator<dim, Number>> surface;
   Kokkos::View<Portable::SurfactantState<Number> *, MemorySpace::Default::kokkos_space>
                                              surfactant_states;
@@ -812,7 +813,8 @@ run(const Options &options, const Material &material, const std::string &materia
   double                                     reference_area = 0.;
   double                                     time           = 0.;
   double                                     time_step      = options.time_step;
-  const double equilibrium_gamma = wiechert ? surfactant.gamma_eq : options.surface_tension_value;
+  const double                               equilibrium_gamma =
+    wiechert ? surfactant.equilibrium_surface_tension() : options.surface_tension_value;
   if (options.surface_tension != "none")
     {
       setup_part.emplace("setup: surface tension");

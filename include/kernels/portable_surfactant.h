@@ -60,14 +60,30 @@ namespace Portable
   struct WiechertSurfactant
   {
     Number gamma_ref         = 70.;   // water, Gamma = 0
-    Number gamma_eq          = 22.;   // Gamma = 1
+    Number gamma_eq          = 22.2;  // Gamma = 1 (gamma* of Otis)
     Number gamma_min         = 2.;    // Gamma = concentration_max
-    Number m1                = 48.;   // gamma_ref - gamma_eq
+    Number m1                = 47.8;  // gamma_ref - gamma_eq
     Number m2                = 81.3;  // slope of the second isotherm
     Number k1                = 1.6e5; // adsorption, mm^3 / mg / s
     Number k2                = 0.016; // desorption, 1 / s
     Number c                 = 7.3e-6;
-    Number concentration_max = 1. + (22. - 2.) / 81.3;
+    Number concentration_max = 1. + (22.2 - 2.) / 81.3;
+
+    // the fixed point of the Langmuir kinetics at constant area, below 1
+    // with desorption; the history starts there
+    DEAL_II_HOST_DEVICE Number
+    equilibrium_concentration() const
+    {
+      const Number rate = k1 * c + k2;
+      return rate > Number(0.) ? k1 * c / rate : Number(1.);
+    }
+
+    // gamma at equilibrium_concentration(), the end of the ramp
+    DEAL_II_HOST_DEVICE Number
+    equilibrium_surface_tension() const
+    {
+      return surface_tension(equilibrium_concentration());
+    }
 
     // Gamma_{n+1} for the area S_{n+1}
     DEAL_II_HOST_DEVICE Number

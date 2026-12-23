@@ -566,8 +566,8 @@ namespace Portable
     compute_areas(const VectorType &u) const;
 
     // the history after a converged step with the areas() of its last
-    // residual: pinned to {1, S_face} while equilibrating, else
-    // model.next_state()
+    // residual: pinned to {model.equilibrium_concentration(), S_face} while
+    // equilibrating, else model.next_state()
     void
     update_states(const Kokkos::View<SurfactantState<Number> *, DeviceSpace> &states,
                   const WiechertSurfactant<Number>                           &model,
@@ -987,8 +987,9 @@ namespace Portable
       "SurfaceTensionOperator::update_states",
       Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_faces()),
       KOKKOS_LAMBDA(const int f) {
-        states(f) = equilibrating ? SurfactantState<Number>{Number(1.), areas(f)} :
-                                    model.next_state(states(f), areas(f), dt);
+        states(f) = equilibrating ?
+                      SurfactantState<Number>{model.equilibrium_concentration(), areas(f)} :
+                      model.next_state(states(f), areas(f), dt);
       });
     Kokkos::fence();
   }
