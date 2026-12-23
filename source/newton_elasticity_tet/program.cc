@@ -195,6 +195,7 @@ struct Options
   // experiment: the surface tangent on the p-levels (1: fine, 2: all), in
   // the AMG matrix (1: all of it, 2: its positive part)
   unsigned int surface_pmg         = 0;
+  bool         surface_pmg_diagonal = true;
   unsigned int surface_amg         = 0;
   std::string  surface_amg_assembly = "device";
   bool         coarse_matrix_check = false;
@@ -719,6 +720,23 @@ run(const Options &options, const Material &material, const std::string &materia
     const Portable::SurfaceTensionOperator<dim, PMGNumber>           *op = nullptr;
     IndexSet                                                          prescribed;
     PMGVector                                                         mask, src, dst;
+
+    // mask: 0 on the prescribed DoFs
+    void
+    prepare(const PMGVector &v)
+    {
+      if (mask.size() == 0)
+        {
+          mask.reinit(v, true);
+          src.reinit(v, true);
+          dst.reinit(v, true);
+          const IndexSet                            owned = v.locally_owned_elements();
+          LinearAlgebra::ReadWriteVector<PMGNumber> rw(owned);
+          for (const auto i : owned)
+            rw(i) = prescribed.is_element(i) ? 0. : 1.;
+          mask.import_elements(rw, VectorOperation::insert);
+        }
+    }
   };
   std::vector<std::unique_ptr<PMGSurface>> pmg_surfaces;
   if (options.surface_pmg > 0)
@@ -754,17 +772,7 @@ run(const Options &options, const Material &material, const std::string &materia
             [&s](PMGVector &dst, const PMGVector &src)
             {
               const SolverTimings::Scope timing("CG: preconditioner: surface tension");
-              if (s.mask.size() == 0)
-                {
-                  s.mask.reinit(src, true);
-                  s.src.reinit(src, true);
-                  s.dst.reinit(src, true);
-                  const IndexSet                            owned = src.locally_owned_elements();
-                  LinearAlgebra::ReadWriteVector<PMGNumber> rw(owned);
-                  for (const auto i : owned)
-                    rw(i) = s.prescribed.is_element(i) ? 0. : 1.;
-                  s.mask.import_elements(rw, VectorOperation::insert);
-                }
+              s.prepare(src);
               s.src = src;
               s.src.scale(s.mask);
               s.dst = 0.;
@@ -772,7 +780,17 @@ run(const Options &options, const Material &material, const std::string &materia
               s.dst.scale(s.mask);
               dst += s.dst;
             },
-            linearize);
+            linearize,
+            options.surface_pmg_diagonal ? std::function<void(PMGVector &)>(
+                                             [&s](PMGVector &diagonal)
+                                             {
+                                               s.prepare(diagonal);
+                                               s.dst = 0.;
+                                               s.op->add_diagonal(s.dst);
+                                               s.dst.scale(s.mask);
+                                               diagonal += s.dst;
+                                             }) :
+                                           std::function<void(PMGVector &)>());
         }
       pcout << "surface tension tangent on " << pmg_surfaces.size() << " of " << n_levels
             << " p-levels (--surface-pmg)" << std::endl;
@@ -1498,6 +1516,8 @@ main(int argc, char *argv[])
         options.surface_pmg = 1;
       else if (a == "--surface-pmg=all")
         options.surface_pmg = 2;
+      else if (a == "--surface-pmg-diagonal=0")
+        options.surface_pmg_diagonal = false;
       else if (a.rfind("--surfactant-scaling=", 0) == 0)
         options.surfactant_scaling = std::stod(a.substr(21));
       else if (a.rfind("--time-step=", 0) == 0)

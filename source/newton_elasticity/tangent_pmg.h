@@ -45,6 +45,24 @@ enum class CoarseSolver
 
 
 
+// 1 / (1 / inverse + addition) where that is positive
+template <typename Number>
+struct AddToInverseDiagonal
+{
+  Number       *inverse;
+  const Number *addition;
+
+  KOKKOS_FUNCTION void
+  operator()(const unsigned int i) const
+  {
+    const Number diagonal = Number(1.) / inverse[i] + addition[i];
+    if (diagonal > Number(0.))
+      inverse[i] = Number(1.) / diagonal;
+  }
+};
+
+
+
 // The levels on hexahedra: FE_Q, degree p -> p / 2
 template <int dim, typename Number, typename Material>
 struct HexTangentLevels
@@ -124,13 +142,15 @@ public:
              const CoarseSolver               coarse_solver = CoarseSolver::cg);
 
   // experiment: dst += S src added to the operator of level l (0 the
-  // coarsest), in its smoother, level residual and coarse CG (not its
-  // diagonal, not the AMG), e.g. the surface tension tangent; before update().
-  // update() calls linearize(u of the level) before the smoothers see it
+  // coarsest), in its smoother, level residual and coarse CG (not the AMG),
+  // e.g. the surface tension tangent; before update(). update() calls
+  // linearize(u of the level) before the smoothers see it; add_diagonal
+  // (may be empty) adds the diagonal of S to that of the level
   void
   set_level_addition(const unsigned int                                    l,
                      std::function<void(VectorType &, const VectorType &)> vmult_add,
-                     std::function<void(const VectorType &)>               linearize);
+                     std::function<void(const VectorType &)>               linearize,
+                     std::function<void(VectorType &)>                     add_diagonal = {});
 
   // the surface tension tangent in the matrix of the AMG: gamma and dgamma/dS per face and H from
   // linearization, see TangentMueLu::SurfaceTerm
@@ -294,9 +314,11 @@ private:
   {
   public:
     AddedOperator(LevelMatrixType                                      &base,
-                  std::function<void(VectorType &, const VectorType &)> vmult_add)
+                  std::function<void(VectorType &, const VectorType &)> vmult_add,
+                  std::function<void(VectorType &)>                     add_diagonal)
       : base(base)
       , vmult_add(std::move(vmult_add))
+      , add_diagonal(std::move(add_diagonal))
     {}
 
     void
@@ -327,6 +349,18 @@ private:
     compute_diagonal() override
     {
       base.compute_diagonal();
+      if (!add_diagonal)
+        return;
+      VectorType &inverse = base.get_matrix_diagonal_inverse()->get_vector();
+      addition.reinit(inverse, true);
+      addition = 0.;
+      add_diagonal(addition);
+      Kokkos::parallel_for("TangentPMG: added diagonal",
+                           Kokkos::RangePolicy<MemorySpace::Default::kokkos_space::execution_space>(
+                             0, inverse.locally_owned_size()),
+                           AddToInverseDiagonal<Number>{inverse.get_values(),
+                                                        addition.get_values()});
+      Kokkos::fence();
     }
     std::shared_ptr<DiagonalMatrix<VectorType>>
     get_matrix_diagonal_inverse() const override
@@ -377,6 +411,8 @@ private:
   private:
     LevelMatrixType                                      &base;
     std::function<void(VectorType &, const VectorType &)> vmult_add;
+    std::function<void(VectorType &)>                     add_diagonal;
+    VectorType                                            addition;
   };
 
   std::vector<std::unique_ptr<AddedOperator>> added;
@@ -722,9 +758,12 @@ void
 TangentPMG<dim, Number, Material, Levels, AMGMaterial>::set_level_addition(
   const unsigned int                                    l,
   std::function<void(VectorType &, const VectorType &)> vmult_add,
-  std::function<void(const VectorType &)>               linearize)
+  std::function<void(const VectorType &)>               linearize,
+  std::function<void(VectorType &)>                     add_diagonal)
 {
-  added.push_back(std::make_unique<AddedOperator>(*levels[l].matrix, std::move(vmult_add)));
+  added.push_back(std::make_unique<AddedOperator>(*levels[l].matrix,
+                                                  std::move(vmult_add),
+                                                  std::move(add_diagonal)));
   levels[l].matrix             = added.back().get();
   levels[l].linearize_addition = std::move(linearize);
 }
