@@ -138,14 +138,16 @@ public:
   void
   set_coarse_surface_term(
     const types::boundary_id                                                    boundary_id,
-    std::function<void(std::vector<std::array<double, 2>> &, Tensor<2, dim> &)> linearization)
+    std::function<void(std::vector<std::array<double, 2>> &, Tensor<2, dim> &)> linearization,
+    const bool positive_part = false)
   {
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
     AssertThrow(coarse_amg, ExcMessage("The surface term in the AMG needs --coarse=amg(-cg)."));
     coarse_amg->surface_term = typename TangentMueLu<dim, Number, AMGMaterial>::SurfaceTerm{
       boundary_id,
       levels[0].matrix->get_dof_handler().get_fe().degree + 1,
-      std::move(linearization)};
+      std::move(linearization),
+      positive_part};
 #else
     (void)boundary_id;
     (void)linearization;

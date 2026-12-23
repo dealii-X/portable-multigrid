@@ -192,6 +192,11 @@ struct Options
   double             equilibration_time    = 1.;
   unsigned int       hold_steps            = 0;
   double             surfactant_scaling    = 1.;
+  // experiment: the surface tangent on the p-levels (1: fine, 2: all), in
+  // the AMG matrix (1: all of it, 2: its positive part)
+  unsigned int surface_pmg         = 0;
+  unsigned int surface_amg         = 0;
+  bool         coarse_matrix_check = false;
 
   bool                      periodic = false;
   Tensor<2, dim>            gradient;
@@ -705,6 +710,95 @@ run(const Options &options, const Material &material, const std::string &materia
       pcout << std::endl;
     }
 
+  // experiment (--surface-pmg): the surface tension tangent in the smoothers
+  // of the p-levels
+  struct PMGSurface
+  {
+    std::unique_ptr<Portable::SurfaceTensionOperator<dim, PMGNumber>> owned;
+    const Portable::SurfaceTensionOperator<dim, PMGNumber>           *op = nullptr;
+    IndexSet                                                          prescribed;
+    PMGVector                                                         mask, src, dst;
+  };
+  std::vector<std::unique_ptr<PMGSurface>> pmg_surfaces;
+  if (options.surface_pmg > 0)
+    {
+      AssertThrow(surface && pmg && options.surface_tangent,
+                  ExcMessage("--surface-pmg needs --surface-tension, --pmg and its tangent"));
+      const unsigned int n_levels = pmg->n_levels();
+      for (unsigned int l = (options.surface_pmg == 2 ? 0 : n_levels - 1); l < n_levels; ++l)
+        {
+          auto      &s    = *pmg_surfaces.emplace_back(std::make_unique<PMGSurface>());
+          const bool fine = (l + 1 == n_levels);
+          if constexpr (!mixed)
+            if (fine)
+              s.op = surface.get();
+          if (s.op == nullptr)
+            {
+              const DoFHandler<dim> &level_dofs = pmg->level_dof_handler(l);
+              s.owned = std::make_unique<Portable::SurfaceTensionOperator<dim, PMGNumber>>(
+                mapping,
+                level_dofs,
+                options.surface_tension_id,
+                level_dofs.get_fe().degree + 1,
+                &pmg->level_constraints(l));
+              s.op = s.owned.get();
+            }
+          s.prescribed = pmg->level_prescribed(l);
+          std::function<void(const PMGVector &)> linearize;
+          if (s.owned)
+            linearize = [&s, &surface](const PMGVector &u_level)
+            { s.owned->linearize_from(*surface, u_level); };
+          pmg->set_level_addition(
+            l,
+            [&s](PMGVector &dst, const PMGVector &src)
+            {
+              const SolverTimings::Scope timing("CG: preconditioner: surface tension");
+              if (s.mask.size() == 0)
+                {
+                  s.mask.reinit(src, true);
+                  s.src.reinit(src, true);
+                  s.dst.reinit(src, true);
+                  const IndexSet                            owned = src.locally_owned_elements();
+                  LinearAlgebra::ReadWriteVector<PMGNumber> rw(owned);
+                  for (const auto i : owned)
+                    rw(i) = s.prescribed.is_element(i) ? 0. : 1.;
+                  s.mask.import_elements(rw, VectorOperation::insert);
+                }
+              s.src = src;
+              s.src.scale(s.mask);
+              s.dst = 0.;
+              s.op->vmult_add(s.dst, s.src);
+              s.dst.scale(s.mask);
+              dst += s.dst;
+            },
+            linearize);
+        }
+      pcout << "surface tension tangent on " << pmg_surfaces.size() << " of " << n_levels
+            << " p-levels (--surface-pmg)" << std::endl;
+    }
+
+  // experiment (--surface-amg): gamma and dgamma/dS of the fine residual per face
+  if (options.surface_amg > 0)
+    {
+      AssertThrow(surface && pmg && options.surface_tangent,
+                  ExcMessage("--surface-amg needs --surface-tension, --pmg and its tangent"));
+      pmg->set_coarse_surface_term(
+        options.surface_tension_id,
+        [&surface](std::vector<std::array<double, 2>> &tension, Tensor<2, dim> &H)
+        {
+          const auto values =
+            Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                surface->linearization_tension_values());
+          tension.resize(values.extent(0));
+          for (unsigned int f = 0; f < tension.size(); ++f)
+            tension[f] = {{double(values(f, 0)), double(values(f, 1))}};
+          H = surface->get_macroscopic_gradient();
+        },
+        options.surface_amg == 2);
+      pcout << "surface tension tangent in the AMG matrix (--surface-amg"
+            << (options.surface_amg == 2 ? "=positive" : "") << ")" << std::endl;
+    }
+
   pcout << "Newton: " << material_description
         << " tetrahedra, mesh=" << (options.mesh_file.empty() ? "beam" : options.mesh_file)
         << " degree=" << degree << " cells=" << tria.n_global_active_cells()
@@ -1104,6 +1198,9 @@ run(const Options &options, const Material &material, const std::string &materia
                 else
                   pmg->update(u, rebuild_amg);
               }
+              if (options.coarse_matrix_check && rebuild_amg)
+                pcout << "  AMG matrix against the level 0 operator: relative difference "
+                      << pmg->coarse_matrix_difference() << std::endl;
               if (n_cg_total == 0)
                 SolverTimings::memory("after the first update of the preconditioner");
               if (rebuild_amg)
@@ -1386,6 +1483,16 @@ main(int argc, char *argv[])
         options.surface_tension_value = std::stod(a.substr(24));
       else if (a.rfind("--surface-tension-id=", 0) == 0)
         options.surface_tension_id = std::stoi(a.substr(21));
+      else if (a == "--surface-amg" || a == "--surface-amg=full")
+        options.surface_amg = 1;
+      else if (a == "--surface-amg=positive")
+        options.surface_amg = 2;
+      else if (a == "--coarse-matrix-check")
+        options.coarse_matrix_check = true;
+      else if (a == "--surface-pmg")
+        options.surface_pmg = 1;
+      else if (a == "--surface-pmg=all")
+        options.surface_pmg = 2;
       else if (a.rfind("--surfactant-scaling=", 0) == 0)
         options.surfactant_scaling = std::stod(a.substr(21));
       else if (a.rfind("--time-step=", 0) == 0)

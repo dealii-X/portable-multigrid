@@ -210,6 +210,10 @@ public:
     types::boundary_id                                                          boundary_id;
     unsigned int                                                                n_q_points_1d;
     std::function<void(std::vector<std::array<double, 2>> &, Tensor<2, dim> &)> linearization;
+    // only the positive semi-definite part: gamma int a w_i . w_j dS0 with
+    // w_i = (I - n (x) n) F^-T Grad phi_i^T n, and the dgamma/dS term (as the
+    // AMG matrix of ExaDG's alveolar_tissue)
+    bool positive_part = false;
   };
   std::optional<SurfaceTerm> surface_term;
 
@@ -470,7 +474,10 @@ TangentMueLu<dim, Number, Material>::add_surface_term_on_host(const VectorType &
   //        + dgamma/dS (int da/dF : Grad phi_i dS0) (int da/dF : Grad phi_j dS0)
   // per face, a = ||cof(F) N||, F = I + H + Grad u
   const FiniteElement<dim>        &fe = dof_handler.get_fe();
-  const QGauss<dim - 1>            face_quadrature(surface_term->n_q_points_1d);
+  const Quadrature<dim - 1>        face_quadrature =
+    fe.reference_cell().is_hyper_cube() ?
+             Quadrature<dim - 1>(QGauss<dim - 1>(surface_term->n_q_points_1d)) :
+             Quadrature<dim - 1>(QGaussSimplex<dim - 1>(surface_term->n_q_points_1d));
   FEFaceValues<dim>                fe_values(mapping,
                               fe,
                               face_quadrature,
@@ -483,6 +490,7 @@ TangentMueLu<dim, Number, Material>::add_surface_term_on_host(const VectorType &
   std::vector<Tensor<2, dim, double>>  grad_u(face_quadrature.size());
   std::vector<Tensor<2, dim, double>>  grad_phi(n);
   std::vector<double>                  d_area(n);
+  std::vector<Tensor<1, dim, double>>  w(n);
 
   unsigned int face = 0;
   for (const auto &cell : dof_handler.active_cell_iterators())
@@ -509,6 +517,26 @@ TangentMueLu<dim, Number, Material>::add_surface_term_on_host(const VectorType &
                 const Tensor<2, dim, double> P = Portable::area_ratio_derivative(grad, N);
                 for (unsigned int i = 0; i < n; ++i)
                   d_area[i] += scalar_product(P, grad_phi[i]) * dS0;
+                if (surface_term->positive_part)
+                  {
+                    Tensor<2, dim, double> F = grad;
+                    for (unsigned int d = 0; d < dim; ++d)
+                      F[d][d] += 1.;
+                    const Tensor<2, dim, double> F_inv_T = transpose(invert(F));
+                    const Tensor<1, dim, double> n_star  = determinant(F) * (F_inv_T * N);
+                    const double                 a       = n_star.norm();
+                    const Tensor<1, dim, double> normal  = n_star / a;
+                    for (unsigned int i = 0; i < n; ++i)
+                      {
+                        w[i] = F_inv_T * (transpose(grad_phi[i]) * normal);
+                        w[i] -= (w[i] * normal) * normal;
+                      }
+                    for (unsigned int j = 0; j < n; ++j)
+                      for (unsigned int i = 0; i < n; ++i)
+                        face_matrix(i, j) +=
+                          static_cast<AMGNumber>(gamma * a * dS0 * (w[i] * w[j]));
+                    continue;
+                  }
                 for (unsigned int j = 0; j < n; ++j)
                   {
                     const Tensor<2, dim, double> X =
