@@ -40,6 +40,14 @@
 // triangles on opposite faces have to match, as in a mesh of subdivided
 // hexahedra. Needs g = 0.
 //
+// --deformation-path=t0:F0;t1:F1;... with a mesh file replaces the load steps
+// and --stretch, as in source/newton_elasticity: F_k the diagonal of the
+// macroscopic deformation gradient (one value: the same in all directions),
+// F(t) linear between the waypoints, steps at t = k dt up to the last
+// waypoint, from F = I at t = 0; with --extrapolate the secant predictor of
+// that driver. Newton stops relative to the first nonzero |R_0| of a step.
+// Needs g = 0.
+//
 // The materials, the stopping criteria and the options of the solver: see
 // source/newton_elasticity (--macroscopic: P and the solid volume after
 // each load step, with --surface-tension the surface part, the alveolar area
@@ -189,11 +197,34 @@ struct Options
   Tensor<2, dim>            gradient;
   std::optional<Point<dim>> pinned_point;
 
+  // --deformation-path: times and diagonals of F
+  std::vector<double>         path_times;
+  std::vector<Tensor<1, dim>> path_deformations;
+
   // the Chebyshev smoothers; --amg-param in the order given
   unsigned int             smoother_eig_iterations = 15;
   double                   smoothing_range         = 15.;
   std::vector<std::string> amg_parameters;
 };
+
+
+
+// the diagonal of F(t) of --deformation-path
+Tensor<1, dim>
+path_deformation(const Options &options, const double t)
+{
+  const std::vector<double>         &times = options.path_times;
+  const std::vector<Tensor<1, dim>> &F     = options.path_deformations;
+  if (t <= times.front())
+    return F.front();
+  if (t >= times.back())
+    return F.back();
+  unsigned int k = 0;
+  while (t > times[k + 1])
+    ++k;
+  const double r = (t - times[k]) / (times[k + 1] - times[k]);
+  return F[k] + r * (F[k + 1] - F[k]);
+}
 
 
 
@@ -236,10 +267,16 @@ run(const Options &options, const Material &material, const std::string &materia
   const unsigned int    cg_monitor     = options.cg_monitor;
   const Tensor<1, dim> &stretch        = options.stretch;
 
-  // with --stretch: symmetry, the faces at the upper bounds are prescribed;
-  // with --mesh: symmetry
-  const bool has_stretch = stretch.norm() != 0. || options.gradient.norm() != 0.;
-  const bool symmetry    = has_stretch || !options.mesh_file.empty();
+  // with --stretch or --deformation-path: symmetry, the faces at the upper
+  // bounds are prescribed; with --mesh: symmetry
+  const bool has_path    = !options.path_times.empty();
+  const bool has_stretch = stretch.norm() != 0. || options.gradient.norm() != 0. || has_path;
+  AssertThrow(!has_path || (!periodic && !options.mesh_file.empty() && options.time_step > 0. &&
+                            stretch.norm() == 0. && options.hold_steps == 0 &&
+                            options.first_step >= 1. && options.g == 0.),
+              ExcMessage("--deformation-path needs --mesh, --time-step and g = 0, and replaces "
+                         "--stretch, --hold-steps, --first-step; not with --periodic"));
+  const bool symmetry = has_stretch || !options.mesh_file.empty();
 
   const MPI_Comm     comm = MPI_COMM_WORLD;
   ConditionalOStream pcout(std::cout, Utilities::MPI::this_mpi_process(comm) == 0);
@@ -553,8 +590,34 @@ run(const Options &options, const Material &material, const std::string &materia
   setup_part.emplace("setup: stretch field");
   VectorType stretch_increment;
   fine_level.initialize_dof_vector(stretch_increment);
+  // --deformation-path: the fields u_d = x_d - x_min,d, one per direction
+  std::array<VectorType, dim> path_fields;
+  if (has_path)
+    for (unsigned int d = 0; d < dim; ++d)
+      {
+        LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> host(locally_owned_dofs,
+                                                                           locally_relevant_dofs,
+                                                                           comm);
+        VectorTools::interpolate(mapping,
+                                 dof_handler,
+                                 VectorFunctionFromTensorFunctionObject<dim, Number>(
+                                   [&](const Point<dim> &x)
+                                   {
+                                     Tensor<1, dim, Number> value;
+                                     value[d] = x[d] - box.lower_bound(d);
+                                     return value;
+                                   }),
+                                 host);
+        constraints.set_zero(host);
+        LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
+        rw.import_elements(host, VectorOperation::insert);
+        fine_level.initialize_dof_vector(path_fields[d]);
+        path_fields[d].import_elements(rw, VectorOperation::insert);
+        if (!options.predictor)
+          path_fields[d].scale(stretch_direction);
+      }
   // --periodic: H has the homogeneous part
-  if (has_stretch && !periodic)
+  else if (has_stretch && !periodic)
     {
       Tensor<1, dim> slope;
       for (unsigned int d = 0; d < dim; ++d)
@@ -654,6 +717,14 @@ run(const Options &options, const Material &material, const std::string &materia
         << (options.extrapolate ? " (extrapolated guess)" : "") << " cg_tolerance=" << cg_tolerance
         << " cg_absolute=" << options.cg_absolute << " newton=" << options.newton_relative
         << " (relative), " << options.newton_absolute << " (absolute)" << std::endl;
+  if (has_path)
+    {
+      pcout << "deformation path (t: diagonal of F):";
+      for (unsigned int k = 0; k < options.path_times.size(); ++k)
+        pcout << (k > 0 ? ";" : "") << " " << options.path_times[k] << ": "
+              << options.path_deformations[k];
+      pcout << std::endl;
+    }
 
   const PreconditionIdentity identity;
 
@@ -725,11 +796,16 @@ run(const Options &options, const Material &material, const std::string &materia
       box_volume *= box.side_length(d);
     const std::streamsize precision = pcout.get_stream().precision();
     pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " F";
-    const Tensor<2, dim> H = macroscopic_gradient(load);
-    for (unsigned int d = 0; d < dim; ++d)
-      for (unsigned int e = 0; e < dim; ++e)
-        if (periodic || d == e)
-          pcout << " " << H[d][e] + (d == e ? 1. : 0.);
+    if (has_path)
+      pcout << " " << path_deformation(options, time);
+    else
+      {
+        const Tensor<2, dim> H = macroscopic_gradient(load);
+        for (unsigned int d = 0; d < dim; ++d)
+          for (unsigned int e = 0; e < dim; ++e)
+            if (periodic || d == e)
+              pcout << " " << H[d][e] + (d == e ? 1. : 0.);
+      }
     pcout << " P";
     for (unsigned int i = 0; i < dim * dim; ++i)
       pcout << " " << sums[i] / box_volume;
@@ -750,6 +826,15 @@ run(const Options &options, const Material &material, const std::string &materia
   // --hold-steps: lambda = 1 while the time goes on
   for (unsigned int step = 0; step < options.hold_steps; ++step)
     loads.push_back(1.);
+  // --deformation-path: steps at k dt up to the last waypoint, no body force
+  if (has_path)
+    loads.assign(static_cast<unsigned int>(
+                   std::ceil(options.path_times.back() / options.time_step - 1e-9)),
+                 1.);
+  Tensor<1, dim> path_applied;        // the diagonal of F in u
+  Tensor<1, dim> path_last_increment; // dF of the last step (--extrapolate)
+  for (unsigned int d = 0; d < dim; ++d)
+    path_applied[d] = 1.;
 
   // per load step, for the table at the end: the counters and times at its
   // start, closed at the start of the next step and after the last one
@@ -839,8 +924,12 @@ run(const Options &options, const Material &material, const std::string &materia
       if (step > 1)
         close_step();
       time       = step * options.time_step;
-      step_start = step_counters(load);
-      pcout << "load step " << step << ", lambda = " << load;
+      step_start = step_counters(has_path ? time : load);
+      pcout << "load step " << step;
+      if (has_path)
+        pcout << ", F = diag(" << path_deformation(options, time) << ")";
+      else
+        pcout << ", lambda = " << load;
       if (surface)
         pcout << ", t = " << time;
       pcout << std::endl;
@@ -853,7 +942,30 @@ run(const Options &options, const Material &material, const std::string &materia
       set_macroscopic_gradient(load);
       const double last_increment =
         (step > 1) ? loads[step - 2] - (step > 2 ? loads[step - 3] : 0.) : 0.;
-      if (options.extrapolate && step > 1 && load_increment > 0. && last_increment > 0.)
+      if (has_path)
+        {
+          // the homogeneous deformation of dF = F(t) - F(t_prev);
+          // --extrapolate: plus r (u_n - u_{n-1}), the homogeneous part then
+          // only for dF - r dF_old
+          const Tensor<1, dim> F  = path_deformation(options, time);
+          const Tensor<1, dim> dF = F - path_applied;
+          const double         r = (options.extrapolate && path_last_increment.norm_square() > 0.) ?
+                                     (dF * path_last_increment) / path_last_increment.norm_square() :
+                                     0.;
+          if (r != 0.)
+            {
+              du_step.sadd(-1., 1., u); // u_n - u_{n-1}
+              u_previous = u;
+              u.add(r, du_step);
+            }
+          else
+            u_previous = u;
+          for (unsigned int d = 0; d < dim; ++d)
+            u.add(dF[d] - r * path_last_increment[d], path_fields[d]);
+          path_applied        = F;
+          path_last_increment = dF;
+        }
+      else if (options.extrapolate && step > 1 && load_increment > 0. && last_increment > 0.)
         {
           du_step.sadd(-1., 1., u); // u_n - u_{n-1}
           u_previous = u;
@@ -879,6 +991,9 @@ run(const Options &options, const Material &material, const std::string &materia
       // a hold step (--hold-steps): the tolerance of the last load step
       if (load_increment == 0. && step > 1)
         reference_norm = last_reference_norm;
+      // --deformation-path: the first nonzero |R_0|, fixed
+      if (has_path)
+        reference_norm = (last_reference_norm > 0.) ? last_reference_norm : residual_norm;
       last_reference_norm = reference_norm;
 
       double       previous_norm = 0.;
@@ -1135,7 +1250,7 @@ run(const Options &options, const Material &material, const std::string &materia
       if (options.macroscopic)
         print_macroscopic(load);
       if (options.output)
-        writer.write(u_on_host(load), step, load);
+        writer.write(u_on_host(load), step, has_path ? time : load);
     }
   if (!loads.empty())
     close_step();
@@ -1279,6 +1394,36 @@ main(int argc, char *argv[])
         options.equilibration_time = std::stod(a.substr(21));
       else if (a.rfind("--hold-steps=", 0) == 0)
         options.hold_steps = std::stoi(a.substr(13));
+      else if (a.rfind("--deformation-path=", 0) == 0)
+        {
+          // t:F;t:F;... with F one value or the diagonal
+          std::stringstream waypoints(a.substr(19));
+          for (std::string waypoint; std::getline(waypoints, waypoint, ';');)
+            {
+              const auto colon = waypoint.find(':');
+              AssertThrow(colon != std::string::npos,
+                          ExcMessage("--deformation-path: waypoints t:F separated by ';'"));
+              std::vector<double> F;
+              std::stringstream   stream(waypoint.substr(colon + 1));
+              for (std::string item; std::getline(stream, item, ',');)
+                F.push_back(std::stod(item));
+              AssertThrow(F.size() == 1 || F.size() == dim,
+                          ExcMessage("--deformation-path: 1 or 3 values of F per waypoint"));
+              Tensor<1, dim> deformation;
+              for (unsigned int d = 0; d < dim; ++d)
+                {
+                  deformation[d] = F[F.size() == 1 ? 0 : d];
+                  AssertThrow(deformation[d] > 0., ExcMessage("--deformation-path: F_dd > 0"));
+                }
+              const double t = std::stod(waypoint.substr(0, colon));
+              AssertThrow(options.path_times.empty() || t > options.path_times.back(),
+                          ExcMessage("--deformation-path: increasing times"));
+              options.path_times.push_back(t);
+              options.path_deformations.push_back(deformation);
+            }
+          AssertThrow(options.path_times.size() >= 2,
+                      ExcMessage("--deformation-path: at least two waypoints"));
+        }
       else if (a == "--coarse=cg")
         options.coarse_solver = CoarseSolver::cg;
       else if (a == "--coarse=amg-cg")
@@ -1377,8 +1522,8 @@ main(int argc, char *argv[])
                 << " [--surface-tension=none|constant|wiechert] [--surface-tension-value=gamma]"
                 << " [--surface-tension-id=id] [--surface-tension-tangent=consistent|dead]"
                 << " [--surfactant-scaling=s] [--time-step=dt] [--equilibration-time=t]"
-                << " [--hold-steps=N] [--periodic] [--gradient=H11,H12,...,H33]"
-                << " [--pinned-point=x,y,z]" << std::endl;
+                << " [--hold-steps=N] [--deformation-path=t0:F0;t1:F1;...] [--periodic]"
+                << " [--gradient=H11,H12,...,H33] [--pinned-point=x,y,z]" << std::endl;
     return 1;
   };
 
