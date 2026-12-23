@@ -294,19 +294,35 @@ namespace multigrid
       fence();
       timings[level][5] += time.wall_time();
 
-      fence();
-      time.restart();
-      (matrix)[level]->vmult(t[level], solution[level]);
-      t[level].sadd(-1.0, 1.0, defect[level]);
-      fence();
-      timings[level][0] += time.wall_time();
+      if ((matrix)[level]->supports_residual_restriction())
+        {
+          // residual and restriction in one pass of the level operator,
+          // timed as restriction
+          fence();
+          time.restart();
+          defect[level - 1] = 0;
+          (matrix)[level]->vmult_residual_and_restrict(defect[level - 1],
+                                                       defect[level],
+                                                       solution[level]);
+          fence();
+          timings[level][1] += time.wall_time();
+        }
+      else
+        {
+          fence();
+          time.restart();
+          (matrix)[level]->vmult(t[level], solution[level]);
+          t[level].sadd(-1.0, 1.0, defect[level]);
+          fence();
+          timings[level][0] += time.wall_time();
 
-      fence();
-      time.restart();
-      defect[level - 1] = 0;
-      transfer[level]->restrict_and_add(defect[level - 1], t[level]);
-      fence();
-      timings[level][1] += time.wall_time();
+          fence();
+          time.restart();
+          defect[level - 1] = 0;
+          transfer[level]->restrict_and_add(defect[level - 1], t[level]);
+          fence();
+          timings[level][1] += time.wall_time();
+        }
 
       // std::cout << "After restrict_and_add " << level << std::endl;
 
