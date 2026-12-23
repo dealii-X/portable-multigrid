@@ -205,7 +205,6 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -220,6 +219,7 @@
 #include "operators/portable_elasticity_operator.h"
 #include "operators/portable_elasticity_tangent_level_operator.h"
 #include "operators/portable_surface_tension_operator.h"
+#include "pinned_vertex.h"
 #include "solution_writer.h"
 #include "tangent_pmg.h"
 
@@ -510,42 +510,9 @@ run(const Options &options, const Material &material, const std::string &materia
   Point<dim> pinned_vertex;
   if (periodic)
     {
-      // the closest of all ranks, the first one in x, y, z among equal ones
-      const Point<dim> point    = options.pinned_point ? *options.pinned_point : box.center();
-      double           distance = std::numeric_limits<double>::max();
-      const auto       for_each_vertex = [&](const auto &f)
-      {
-        for (const auto &cell : tria.active_cell_iterators())
-          if (cell->is_locally_owned())
-            for (const unsigned int v : cell->vertex_indices())
-              f(cell->vertex(v));
-      };
-      for_each_vertex([&](const Point<dim> &x)
-                      { distance = std::min(distance, x.distance(point)); });
-      distance = Utilities::MPI::min(distance, comm) + 1e-8 * box.side_length(0);
-
-      std::array<double, dim> closest;
-      closest.fill(std::numeric_limits<double>::max());
-      for_each_vertex(
-        [&](const Point<dim> &x)
-        {
-          std::array<double, dim> candidate;
-          for (unsigned int d = 0; d < dim; ++d)
-            candidate[d] = x[d];
-          if (x.distance(point) <= distance)
-            closest = std::min(closest, candidate);
-        });
-      for (const auto &candidate : Utilities::MPI::all_gather(comm, closest))
-        closest = std::min(closest, candidate);
-      for (unsigned int d = 0; d < dim; ++d)
-        pinned_vertex[d] = closest[d];
-
-      const Point<dim> &x = pinned_vertex;
-      for (unsigned int d = 0; d < dim; ++d)
-        AssertThrow(std::min(x[d] - box.lower_bound(d), box.upper_bound(d) - x[d]) >
-                      1e-8 * box.side_length(d),
-                    ExcMessage("--pinned-point: the closest vertex lies on the box"));
-      pcout << "periodic: w = 0 at the vertex " << x << std::endl;
+      pinned_vertex =
+        find_pinned_vertex(tria, box, options.pinned_point ? *options.pinned_point : box.center());
+      pcout << "periodic: w = 0 at the vertex " << pinned_vertex << std::endl;
     }
 
   setup_part.emplace("setup: DoFs and constraints");
@@ -574,13 +541,7 @@ run(const Options &options, const Material &material, const std::string &materia
     if (periodic)
       {
         Portable::make_periodicity_constraints(level_dof_handler, level_constraints);
-        for (const auto &cell : level_dof_handler.active_cell_iterators())
-          if (!cell->is_artificial())
-            for (const unsigned int v : cell->vertex_indices())
-              if (cell->vertex(v).distance(pinned_vertex) < 1e-10 * box.side_length(0))
-                for (unsigned int c = 0; c < dim; ++c)
-                  if (!level_constraints.is_constrained(cell->vertex_dof_index(v, c)))
-                    level_constraints.add_line(cell->vertex_dof_index(v, c));
+        constrain_pinned_vertex(level_dof_handler, box, pinned_vertex, level_constraints);
       }
     else if (mesh_file.empty())
       VectorTools::interpolate_boundary_values(level_mapping,
@@ -951,35 +912,16 @@ run(const Options &options, const Material &material, const std::string &materia
     return norm;
   };
 
-  // u on the host with its constrained and ghost values; --periodic: H X + w,
-  // X from the lower corner of the box
-  const auto displacement_on_host = [&]()
+  // --periodic: H X + w
+  const auto u_on_host = [&]()
   {
-    LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
-    rw.import_elements(u, VectorOperation::insert);
-    LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> u_host(locally_owned_dofs,
-                                                                         locally_relevant_dofs,
-                                                                         comm);
-    u_host.import_elements(rw, VectorOperation::insert);
-    constraints.distribute(u_host);
-    if (periodic)
-      {
-        LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> affine(u_host);
-        VectorTools::interpolate(mapping,
-                                 dof_handler,
-                                 VectorFunctionFromTensorFunctionObject<dim, Number>(
-                                   [&](const Point<dim> &x) -> Tensor<1, dim, Number>
-                                   { return H * (x - box.get_boundary_points().first); }),
-                                 affine);
-        u_host += affine;
-      }
-    u_host.update_ghost_values();
-    return u_host;
+    return displacement_on_host(
+      dof_handler, mapping, constraints, u, periodic, H, box.get_boundary_points().first);
   };
 
-  SolutionWriter<dim, Number> writer(dof_handler, mapping, constraints);
+  SolutionWriter<dim, Number> writer(dof_handler, mapping);
   if (output)
-    writer.write_host(displacement_on_host(), 0, 0.);
+    writer.write(u_on_host(), 0, 0.);
 
   // --macroscopic: the first Piola-Kirchhoff stress integrated over the solid
   // and divided by the volume of the bounding box, and the reference and
@@ -1612,12 +1554,12 @@ run(const Options &options, const Material &material, const std::string &materia
       if (options.macroscopic)
         print_macroscopic(load);
       if (output)
-        writer.write_host(displacement_on_host(), step, has_path ? time : load);
+        writer.write(u_on_host(), step, has_path ? time : load);
     }
   if (!loads.empty())
     close_step();
 
-  pcout << "max |u| = " << (periodic ? displacement_on_host().linfty_norm() : u.linfty_norm())
+  pcout << "max |u| = " << (periodic ? u_on_host().linfty_norm() : u.linfty_norm())
         << ", Newton iterations " << n_newton_total << ", CG iterations " << n_cg_total;
   if (pmg)
     pcout << ", coarse CG iterations " << n_coarse_total;

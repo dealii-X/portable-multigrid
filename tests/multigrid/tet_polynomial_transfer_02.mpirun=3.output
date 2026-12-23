@@ -1,0 +1,16 @@
+
+DEAL::p_coarse = 1, p_fine = 2
+DEAL::dofs coarse = 375, fine = 1995, constrained coarse = 186, fine = 654, with prescribed coarse = 202, fine = 775
+DEAL::prolongate_and_add OK
+DEAL::restrict_and_add OK
+DEAL::interpolate OK
+DEAL::p_coarse = 2, p_fine = 3
+DEAL::dofs coarse = 1995, fine = 5823, constrained coarse = 654, fine = 1410, with prescribed coarse = 775, fine = 1812
+DEAL::prolongate_and_add OK
+DEAL::restrict_and_add OK
+DEAL::interpolate OK
+DEAL::p_coarse = 1, p_fine = 3
+DEAL::dofs coarse = 375, fine = 5823, constrained coarse = 186, fine = 1410, with prescribed coarse = 202, fine = 1812
+DEAL::prolongate_and_add OK
+DEAL::restrict_and_add OK
+DEAL::interpolate OK

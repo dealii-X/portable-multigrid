@@ -2,8 +2,11 @@
 #define newton_elasticity_solution_writer_h
 
 #include <deal.II/base/data_out_base.h>
+#include <deal.II/base/function.h>
 #include <deal.II/base/index_set.h>
 #include <deal.II/base/mpi.h>
+#include <deal.II/base/point.h>
+#include <deal.II/base/tensor.h>
 
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_tools.h>
@@ -15,11 +18,52 @@
 #include <deal.II/lac/read_write_vector.h>
 
 #include <deal.II/numerics/data_out.h>
+#include <deal.II/numerics/vector_tools_interpolate.h>
 
 #include <fstream>
 #include <string>
 #include <utility>
 #include <vector>
+
+// u on the host with its constrained and ghost values. --periodic: H X + u,
+// X from origin, the lower corner of the box.
+template <int dim, typename Number, typename VectorType>
+dealii::LinearAlgebra::distributed::Vector<Number, dealii::MemorySpace::Host>
+displacement_on_host(const dealii::DoFHandler<dim>           &dof_handler,
+                     const dealii::Mapping<dim>              &mapping,
+                     const dealii::AffineConstraints<Number> &constraints,
+                     const VectorType                        &u,
+                     const bool                               periodic,
+                     const dealii::Tensor<2, dim>            &H,
+                     const dealii::Point<dim>                &origin)
+{
+  using namespace dealii;
+
+  const IndexSet                        &owned = dof_handler.locally_owned_dofs();
+  LinearAlgebra::ReadWriteVector<Number> rw(owned);
+  rw.import_elements(u, VectorOperation::insert);
+  LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> u_host(
+    owned,
+    DoFTools::extract_locally_relevant_dofs(dof_handler),
+    dof_handler.get_mpi_communicator());
+  u_host.import_elements(rw, VectorOperation::insert);
+  constraints.distribute(u_host);
+  if (periodic)
+    {
+      LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> affine(u_host);
+      VectorTools::interpolate(mapping,
+                               dof_handler,
+                               VectorFunctionFromTensorFunctionObject<dim, Number>(
+                                 [&](const Point<dim> &x) -> Tensor<1, dim, Number>
+                                 { return H * (x - origin); }),
+                               affine);
+      u_host += affine;
+    }
+  u_host.update_ghost_values();
+  return u_host;
+}
+
+
 
 // The displacement u of a Newton driver for ParaView ("Warp By Vector" on
 // u): solution_<step>.pvtu in the working directory, with higher-order cells,
@@ -28,37 +72,16 @@ template <int dim, typename Number>
 class SolutionWriter
 {
 public:
-  SolutionWriter(const dealii::DoFHandler<dim>           &dof_handler,
-                 const dealii::Mapping<dim>              &mapping,
-                 const dealii::AffineConstraints<Number> &constraints)
+  SolutionWriter(const dealii::DoFHandler<dim> &dof_handler, const dealii::Mapping<dim> &mapping)
     : dof_handler(dof_handler)
     , mapping(mapping)
-    , constraints(constraints)
   {}
-
-  template <typename VectorType>
-  void
-  write(const VectorType &u, const unsigned int step, const double time)
-  {
-    using namespace dealii;
-
-    const MPI_Comm                         comm               = dof_handler.get_mpi_communicator();
-    const IndexSet                        &locally_owned_dofs = dof_handler.locally_owned_dofs();
-    LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
-    rw.import_elements(u, VectorOperation::insert);
-    LinearAlgebra::distributed::Vector<Number, MemorySpace::Host> u_host(
-      locally_owned_dofs, DoFTools::extract_locally_relevant_dofs(dof_handler), comm);
-    u_host.import_elements(rw, VectorOperation::insert);
-    constraints.distribute(u_host);
-    u_host.update_ghost_values();
-    write_host(u_host, step, time);
-  }
 
   // u with the values of the constrained and the ghost DoFs
   void
-  write_host(const dealii::LinearAlgebra::distributed::Vector<Number, dealii::MemorySpace::Host> &u,
-             const unsigned int step,
-             const double       time)
+  write(const dealii::LinearAlgebra::distributed::Vector<Number, dealii::MemorySpace::Host> &u,
+        const unsigned int                                                                   step,
+        const double                                                                         time)
   {
     using namespace dealii;
 
@@ -87,7 +110,6 @@ public:
 private:
   const dealii::DoFHandler<dim>              &dof_handler;
   const dealii::Mapping<dim>                 &mapping;
-  const dealii::AffineConstraints<Number>    &constraints;
   std::vector<std::pair<double, std::string>> records;
 };
 

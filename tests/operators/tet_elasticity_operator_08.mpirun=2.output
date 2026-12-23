@@ -1,0 +1,43 @@
+
+DEAL::svk, degree = 1, cells = 320, dofs = 375, slaves = 183, constrained = 186, prescribed = 16
+DEAL::residual OK
+DEAL::residual and linearize OK
+DEAL::linearized OK
+DEAL::diagonal OK
+DEAL::stress integrals OK
+DEAL::svk, degree = 2, cells = 320, dofs = 1995, slaves = 651, constrained = 654, prescribed = 121
+DEAL::residual OK
+DEAL::residual and linearize OK
+DEAL::linearized OK
+DEAL::diagonal OK
+DEAL::stress integrals OK
+DEAL::svk, degree = 3, cells = 320, dofs = 5823, slaves = 1407, constrained = 1410, prescribed = 402
+DEAL::residual OK
+DEAL::residual and linearize OK
+DEAL::linearized OK
+DEAL::diagonal OK
+DEAL::stress integrals OK
+DEAL::svk level 0, degree = 2, cells = 320, dofs = 1995, slaves = 651, constrained = 654, prescribed = 121
+DEAL::residual OK
+DEAL::residual and linearize OK
+DEAL::linearized OK
+DEAL::diagonal OK
+DEAL::stress integrals OK
+DEAL::ogden folded, degree = 1, cells = 320, dofs = 375, slaves = 183, constrained = 186, prescribed = 16
+DEAL::residual OK
+DEAL::residual and linearize OK
+DEAL::linearized OK
+DEAL::diagonal OK
+DEAL::stress integrals OK
+DEAL::ogden folded, degree = 2, cells = 320, dofs = 1995, slaves = 651, constrained = 654, prescribed = 121
+DEAL::residual OK
+DEAL::residual and linearize OK
+DEAL::linearized OK
+DEAL::diagonal OK
+DEAL::stress integrals OK
+DEAL::ogden folded, degree = 3, cells = 320, dofs = 5823, slaves = 1407, constrained = 1410, prescribed = 402
+DEAL::residual OK
+DEAL::residual and linearize OK
+DEAL::linearized OK
+DEAL::diagonal OK
+DEAL::stress integrals OK

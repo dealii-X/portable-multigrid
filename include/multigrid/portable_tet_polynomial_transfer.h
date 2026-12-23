@@ -30,9 +30,10 @@ DEAL_II_NAMESPACE_OPEN
 
 namespace Portable
 {
-  // The constraints may only fix DoFs (Dirichlet): prolongate_and_add() and
+  // The constraints may fix DoFs (Dirichlet): prolongate_and_add() and
   // restrict_and_add() take the constrained DoFs as zero and do not write
-  // them, interpolate() treats them as any other DoF.
+  // them, interpolate() treats them as any other DoF. Periodic slaves are
+  // replaced by the masters of the operators: in src they are not read.
   template <int p_coarse, int p_fine, typename number>
   class TetPolynomialTransfer : public MGTransferBase<3, number>
   {
@@ -124,7 +125,8 @@ namespace Portable
           for (unsigned int c = 0; c < dim; ++c)
             for (unsigned int i = 0; i < n; ++i)
               {
-                const types::global_dof_index index = indices[fe.component_to_system_index(c, i)];
+                const types::global_dof_index index =
+                  op.get_periodic_master(indices[fe.component_to_system_index(c, i)]);
                 unsigned int entry = partitioner ? partitioner->global_to_local(index) : index;
                 if (entry < n_owned && !has_writer[entry])
                   has_writer[entry] = true;
@@ -140,8 +142,13 @@ namespace Portable
                 host((dim * cell + c) * n + i) = entry;
               }
         }
+      const auto is_periodic_slave = [&](const types::global_dof_index i)
+      {
+        const types::global_dof_index global = partitioner ? partitioner->local_to_global(i) : i;
+        return op.get_periodic_master(global) != global;
+      };
       for (types::global_dof_index i = 0; i < n_owned; ++i)
-        AssertThrow(has_writer[i],
+        AssertThrow(has_writer[i] || is_periodic_slave(i),
                     ExcMessage("TetPolynomialTransfer: a locally owned DoF without a locally "
                                "owned cell"));
       Kokkos::deep_copy(dofs, host);

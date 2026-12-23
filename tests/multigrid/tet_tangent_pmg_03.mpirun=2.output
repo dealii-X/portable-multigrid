@@ -1,0 +1,7 @@
+
+DEAL::degrees 2 1, cells = 320, dofs = 1995
+DEAL::iterations OK
+DEAL::solution OK
+DEAL::degrees 3 2 1, cells = 320, dofs = 5823
+DEAL::iterations OK
+DEAL::solution OK
