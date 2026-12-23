@@ -30,6 +30,15 @@
 //   1          transfer degree (optional): degree k of the Chebyshev polynomial
 //                                   T_l in the smoothed transfer of mj and ms,
 //                                   k = 1 is damped Jacobi (see transfer_degree)
+//   0          cell-centric (optional): 0 evaluates the DG operators with the
+//                                   cell, face and distribute kernels, n > 0 with
+//                                   the single cell-centric kernel and n cells per
+//                                   team (see cell_centric_batch)
+//   0          threads per cell (optional): of the cell-centric kernel, 0
+//                                   selects n_q_points_1d^2
+//   0          cell-centric outer (optional): 1 also uses the cell-centric
+//                                   kernel for the outer operator in full_number
+//                                   (see cell_centric_outer)
 
 #include <deal.II/base/conditional_ostream.h>
 #include <deal.II/base/convergence_table.h>
@@ -52,6 +61,7 @@
 
 #include <deal.II/lac/affine_constraints.h>
 #include <deal.II/lac/la_parallel_vector.h>
+#include <deal.II/lac/read_write_vector.h>
 #include <deal.II/lac/precondition.h>
 #include <deal.II/lac/solver_cg.h>
 
@@ -63,6 +73,7 @@
 #include <deal.II/numerics/vector_tools.h>
 
 #include <fstream>
+#include <random>
 #include <iostream>
 #include <memory>
 
@@ -142,6 +153,52 @@ namespace multigrid
   // range 15 of the smoother S_l, so k = n_pre_smooth gives T_l = S_l (mj then
   // reproduces mx, check).
   unsigned int transfer_degree = 1;
+
+  // Evaluate the DG operators (outer operator and DG level) with the single
+  // cell-centric kernel, LaplaceOperatorDG::set_cell_centric(), with this
+  // many cells per team; 0 uses the separate cell, face and distribute
+  // kernels. The twelfth command line argument. Serial runs only.
+  unsigned int cell_centric_batch = 0;
+
+  // Threads per cell of the cell-centric kernel, the thirteenth command
+  // line argument; 0 selects n_q_points_1d^2
+  unsigned int cell_centric_threads = 0;
+
+  // Also evaluate the outer operator in full_number with the cell-centric
+  // kernel, the fourteenth command line argument (0 or 1). Default 0: the
+  // cell-centric kernel is slower than the separate kernels in double
+  // precision on GPUs with a low double-precision throughput, so only the
+  // V-cycle operator in vcycle_number uses it.
+  bool cell_centric_outer = false;
+
+  // Relative l2 difference between the cell-centric and the default vmult
+  // of a DG operator, for a random vector
+  template <typename Operator, typename Number>
+  double
+  check_cell_centric(Operator &op, const unsigned int batch)
+  {
+    LinearAlgebra::distributed::Vector<Number, MemorySpace::Default> src, dst_ref, dst;
+    op.initialize_dof_vector(src);
+    dst_ref.reinit(src);
+    dst.reinit(src);
+
+    LinearAlgebra::ReadWriteVector<Number> rw(src.locally_owned_elements());
+    std::mt19937                           gen(42);
+    std::uniform_real_distribution<double> dist(-1., 1.);
+    for (const auto i : src.locally_owned_elements())
+      rw[i] = dist(gen);
+    src.import_elements(rw, VectorOperation::insert);
+
+    op.set_cell_centric(false);
+    op.vmult(dst_ref, src);
+    op.set_cell_centric(true, batch, cell_centric_threads);
+    op.vmult(dst, src);
+    Kokkos::fence();
+
+    const double norm = dst_ref.l2_norm();
+    dst -= dst_ref;
+    return dst.l2_norm() / norm;
+  }
 
 
 
@@ -524,8 +581,17 @@ namespace multigrid
 
             auto fine_operator = std::make_unique<FineOperator>(
               mapping, level_dof_handlers[level], fine_level_constraints, colored, additional_data);
-            // the V-cycle operator below takes the setting over in reinit()
+            // the V-cycle operator below takes the settings over in reinit()
             fine_operator->set_overlap_in_vmult(overlap_in_vmult);
+            if (cell_centric_batch > 0)
+              {
+                const double diff =
+                  check_cell_centric<FineOperator, full_number>(*fine_operator, cell_centric_batch);
+                pcout << "Cell-centric DG vmult, " << cell_centric_batch
+                      << " cells per team: relative difference to the face kernels ("
+                      << (std::is_same_v<full_number, double> ? "double" : "float")
+                      << ") = " << diff << std::endl;
+              }
             fine_dg = fine_operator.get();
 
             if constexpr (std::is_same_v<full_number, vcycle_number>)
@@ -536,6 +602,23 @@ namespace multigrid
                 auto vcycle_operator = std::make_unique<
                   Portable::LaplaceOperatorDG<dim, fe_degree, fe_degree + 1, vcycle_number>>();
                 vcycle_operator->reinit(*fine_operator);
+                if (cell_centric_batch > 0)
+                  {
+                    const double diff =
+                      check_cell_centric<std::remove_reference_t<decltype(*vcycle_operator)>,
+                                         vcycle_number>(*vcycle_operator, cell_centric_batch);
+                    pcout << "Cell-centric DG vmult, " << cell_centric_batch
+                          << " cells per team: relative difference to the face kernels ("
+                          << (std::is_same_v<vcycle_number, double> ? "double" : "float")
+                          << ") = " << diff << std::endl;
+                  }
+                if (cell_centric_batch > 0 && !cell_centric_outer)
+                  fine_operator->set_cell_centric(false);
+                if (cell_centric_batch > 0)
+                  pcout << "Cell-centric DG vmult used for: V-cycle ("
+                        << (std::is_same_v<vcycle_number, double> ? "double" : "float") << ")"
+                        << (fine_operator->get_cell_centric() ? ", outer operator" : "")
+                        << std::endl;
                 level_matrices[level] = std::move(vcycle_operator);
                 fine_level_matrix     = std::move(fine_operator);
               }
@@ -1156,7 +1239,7 @@ main(int argc, char *argv[])
                       << "Usage:" << std::endl
                       << "./program degree minsize maxsize n_pre_smooth n_post_smooth doubling "
                       << "coarse_granularity overlap overlap_min_dofs_per_rank [cycle] "
-                      << "[transfer_degree]" << std::endl
+                      << "[transfer_degree] [cell_centric]" << std::endl
                       << "The parameters degree to n_post_smooth are integers, "
                       << "doubling selects between a square mesh or a doubling mesh, "
                       << "coarse_granularity is the minimal number of cells per rank "
@@ -1188,6 +1271,12 @@ main(int argc, char *argv[])
         mg_cycle = argv[10];
       if (argc > 11)
         transfer_degree = std::atoi(argv[11]);
+      if (argc > 12)
+        cell_centric_batch = std::atoi(argv[12]);
+      if (argc > 13)
+        cell_centric_threads = std::atoi(argv[13]);
+      if (argc > 14)
+        cell_centric_outer = std::atoi(argv[14]) == 1;
 
       AssertThrow(coarse_granularity > 0, ExcMessage("coarse_granularity must be positive."));
       AssertThrow(mg_cycle == "v" || mg_cycle == "mx" || mg_cycle == "mj" || mg_cycle == "ms" ||
@@ -1210,6 +1299,9 @@ main(int argc, char *argv[])
                   << "Overlap min DoFs per rank:      " << overlap_min_dofs_per_rank << std::endl
                   << "Multigrid cycle:                " << mg_cycle << std::endl
                   << "Transfer smoother degree:       " << transfer_degree << std::endl
+                  << "Cell-centric DG (cells/team):   " << cell_centric_batch << std::endl
+                  << "Cell-centric threads per cell:  " << cell_centric_threads << std::endl
+                  << "Cell-centric outer operator:    " << cell_centric_outer << std::endl
                   << std::endl;
 
       LaplaceRunTime<dimension, minimal_degree, maximal_degree> run(
