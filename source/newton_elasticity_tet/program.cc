@@ -44,11 +44,12 @@
 //
 // --deformation-path=t0:F0;t1:F1;... with a mesh file replaces the load steps
 // and --stretch, as in source/newton_elasticity: F_k the diagonal of the
-// macroscopic deformation gradient (one value: the same in all directions),
-// F(t) linear between the waypoints, steps at t = k dt up to the last
-// waypoint, from F = I at t = 0; with --extrapolate the secant predictor of
-// that driver. Newton stops relative to the first nonzero |R_0| of a step.
-// Needs g = 0. With --periodic: H(t) = F(t) - I, nothing prescribed.
+// macroscopic deformation gradient (one value: the same in all directions)
+// or, with --periodic, all of it (F11,F12,...,F33, row-major), F(t) linear
+// between the waypoints, steps at t = k dt up to the last waypoint, from
+// F = I at t = 0; with --extrapolate the secant predictor of that driver.
+// Newton stops relative to the first nonzero |R_0| of a step. Needs g = 0.
+// With --periodic: H(t) = F(t) - I, nothing prescribed.
 //
 // The materials, the stopping criteria and the options of the solver: see
 // source/newton_elasticity (--macroscopic: P and the solid volume after
@@ -198,9 +199,10 @@ struct Options
   Tensor<2, dim>            gradient;
   std::optional<Point<dim>> pinned_point;
 
-  // --deformation-path: times and diagonals of F
+  // --deformation-path: waypoints t_k and F_k
   std::vector<double>         path_times;
-  std::vector<Tensor<1, dim>> path_deformations;
+  std::vector<Tensor<2, dim>> path_deformations;
+  bool                        path_is_diagonal = true;
 
   // the Chebyshev smoothers; --amg-param in the order given
   unsigned int             smoother_eig_iterations = 15;
@@ -210,12 +212,12 @@ struct Options
 
 
 
-// the diagonal of F(t) of --deformation-path
-Tensor<1, dim>
+// F(t) of --deformation-path
+Tensor<2, dim>
 path_deformation(const Options &options, const double t)
 {
   const std::vector<double>         &times = options.path_times;
-  const std::vector<Tensor<1, dim>> &F     = options.path_deformations;
+  const std::vector<Tensor<2, dim>> &F     = options.path_deformations;
   if (t <= times.front())
     return F.front();
   if (t >= times.back())
@@ -225,6 +227,15 @@ path_deformation(const Options &options, const double t)
     ++k;
   const double r = (t - times[k]) / (times[k + 1] - times[k]);
   return F[k] + r * (F[k + 1] - F[k]);
+}
+
+Tensor<1, dim>
+diagonal(const Tensor<2, dim> &F)
+{
+  Tensor<1, dim> result;
+  for (unsigned int d = 0; d < dim; ++d)
+    result[d] = F[d][d];
+  return result;
 }
 
 
@@ -270,6 +281,8 @@ run(const Options &options, const Material &material, const std::string &materia
   // bounds are prescribed; with --mesh: symmetry
   const bool has_path    = !options.path_times.empty();
   const bool has_stretch = stretch.norm() != 0. || options.gradient.norm() != 0. || has_path;
+  AssertThrow(periodic || options.path_is_diagonal,
+              ExcMessage("--deformation-path: an F off the diagonal needs --periodic"));
   AssertThrow(!has_path || (!options.mesh_file.empty() && options.time_step > 0. &&
                             stretch.norm() == 0. && options.gradient.norm() == 0. &&
                             options.hold_steps == 0 && options.first_step >= 1. && options.g == 0.),
@@ -562,9 +575,10 @@ run(const Options &options, const Material &material, const std::string &materia
   const auto macroscopic_gradient = [&](const double load, const double t)
   {
     Tensor<2, dim> H = load * options.gradient;
+    if (has_path)
+      H += path_deformation(options, t);
     for (unsigned int d = 0; d < dim; ++d)
-      H[d][d] +=
-        has_path ? path_deformation(options, t)[d] - 1. : load * stretch[d] / box.side_length(d);
+      H[d][d] += has_path ? -1. : load * stretch[d] / box.side_length(d);
     return H;
   };
   Tensor<2, dim> H; // --periodic: of the current load step, of the material on all levels
@@ -719,10 +733,16 @@ run(const Options &options, const Material &material, const std::string &materia
         << " (relative), " << options.newton_absolute << " (absolute)" << std::endl;
   if (has_path)
     {
-      pcout << "deformation path (t: diagonal of F):";
+      pcout << "deformation path (t: " << (options.path_is_diagonal ? "diagonal of F" : "F")
+            << "):";
       for (unsigned int k = 0; k < options.path_times.size(); ++k)
-        pcout << (k > 0 ? ";" : "") << " " << options.path_times[k] << ": "
-              << options.path_deformations[k];
+        {
+          pcout << (k > 0 ? ";" : "") << " " << options.path_times[k] << ": ";
+          if (options.path_is_diagonal)
+            pcout << diagonal(options.path_deformations[k]);
+          else
+            pcout << options.path_deformations[k];
+        }
       pcout << std::endl;
     }
 
@@ -798,7 +818,7 @@ run(const Options &options, const Material &material, const std::string &materia
     const std::streamsize precision = pcout.get_stream().precision();
     pcout << "  macroscopic: load " << std::scientific << std::setprecision(10) << load << " F";
     if (has_path && !periodic)
-      pcout << " " << path_deformation(options, time);
+      pcout << " " << diagonal(path_deformation(options, time));
     else
       {
         const Tensor<2, dim> H = macroscopic_gradient(load, time);
@@ -832,10 +852,8 @@ run(const Options &options, const Material &material, const std::string &materia
     loads.assign(static_cast<unsigned int>(
                    std::ceil(options.path_times.back() / options.time_step - 1e-9)),
                  1.);
-  Tensor<1, dim> path_applied;        // the diagonal of F in u
-  Tensor<1, dim> path_last_increment; // dF of the last step (--extrapolate)
-  for (unsigned int d = 0; d < dim; ++d)
-    path_applied[d] = 1.;
+  Tensor<2, dim> path_applied = unit_symmetric_tensor<dim>(); // F in u
+  Tensor<2, dim> path_last_increment;                         // dF of the last step (--extrapolate)
 
   // per load step, for the table at the end: the counters and times at its
   // start, closed at the start of the next step and after the last one
@@ -927,8 +945,10 @@ run(const Options &options, const Material &material, const std::string &materia
       time       = step * options.time_step;
       step_start = step_counters(has_path ? time : load);
       pcout << "load step " << step;
-      if (has_path)
-        pcout << ", F = diag(" << path_deformation(options, time) << ")";
+      if (has_path && options.path_is_diagonal)
+        pcout << ", F = diag(" << diagonal(path_deformation(options, time)) << ")";
+      else if (has_path)
+        pcout << ", F = (" << path_deformation(options, time) << ")";
       else
         pcout << ", lambda = " << load;
       if (surface)
@@ -948,11 +968,14 @@ run(const Options &options, const Material &material, const std::string &materia
           // the homogeneous deformation of dF = F(t) - F(t_prev);
           // --extrapolate: plus r (u_n - u_{n-1}), the homogeneous part then
           // only for dF - r dF_old
-          const Tensor<1, dim> F  = path_deformation(options, time);
-          const Tensor<1, dim> dF = F - path_applied;
-          const double         r = (options.extrapolate && path_last_increment.norm_square() > 0.) ?
-                                     (dF * path_last_increment) / path_last_increment.norm_square() :
+          const Tensor<2, dim> F  = path_deformation(options, time);
+          const Tensor<2, dim> dF = F - path_applied;
+          double               r = (options.extrapolate && path_last_increment.norm_square() > 0.) ?
+                                     scalar_product(dF, path_last_increment) / path_last_increment.norm_square() :
                                      0.;
+          // no extrapolation over a last increment of round-off size
+          if (!(std::abs(r) <= 100.))
+            r = 0.;
           if (r != 0.)
             {
               du_step.sadd(-1., 1., u); // u_n - u_{n-1}
@@ -963,7 +986,7 @@ run(const Options &options, const Material &material, const std::string &materia
             u_previous = u;
           if (!periodic)
             for (unsigned int d = 0; d < dim; ++d)
-              u.add(dF[d] - r * path_last_increment[d], path_fields[d]);
+              u.add(dF[d][d] - r * path_last_increment[d][d], path_fields[d]);
           path_applied        = F;
           path_last_increment = dF;
         }
@@ -1398,7 +1421,7 @@ main(int argc, char *argv[])
         options.hold_steps = std::stoi(a.substr(13));
       else if (a.rfind("--deformation-path=", 0) == 0)
         {
-          // t:F;t:F;... with F one value or the diagonal
+          // t:F;t:F;... with F one value, the diagonal or all of it
           std::stringstream waypoints(a.substr(19));
           for (std::string waypoint; std::getline(waypoints, waypoint, ';');)
             {
@@ -1409,14 +1432,24 @@ main(int argc, char *argv[])
               std::stringstream   stream(waypoint.substr(colon + 1));
               for (std::string item; std::getline(stream, item, ',');)
                 F.push_back(std::stod(item));
-              AssertThrow(F.size() == 1 || F.size() == dim,
-                          ExcMessage("--deformation-path: 1 or 3 values of F per waypoint"));
-              Tensor<1, dim> deformation;
+              AssertThrow(F.size() == 1 || F.size() == dim || F.size() == dim * dim,
+                          ExcMessage("--deformation-path: 1, 3 or 9 values of F per waypoint"));
+              Tensor<2, dim> deformation;
               for (unsigned int d = 0; d < dim; ++d)
-                {
-                  deformation[d] = F[F.size() == 1 ? 0 : d];
-                  AssertThrow(deformation[d] > 0., ExcMessage("--deformation-path: F_dd > 0"));
-                }
+                for (unsigned int e = 0; e < dim; ++e)
+                  if (F.size() == dim * dim)
+                    deformation[d][e] = F[d * dim + e];
+                  else if (d == e)
+                    deformation[d][e] = F[F.size() == 1 ? 0 : d];
+              for (unsigned int d = 0; d < dim; ++d)
+                for (unsigned int e = 0; e < dim; ++e)
+                  if (d != e && deformation[d][e] != 0.)
+                    options.path_is_diagonal = false;
+              for (unsigned int d = 0; d < dim; ++d)
+                AssertThrow(F.size() == dim * dim || deformation[d][d] > 0.,
+                            ExcMessage("--deformation-path: F_dd > 0"));
+              AssertThrow(determinant(deformation) > 0.,
+                          ExcMessage("--deformation-path: det F > 0"));
               const double t = std::stod(waypoint.substr(0, colon));
               AssertThrow(options.path_times.empty() || t > options.path_times.back(),
                           ExcMessage("--deformation-path: increasing times"));
