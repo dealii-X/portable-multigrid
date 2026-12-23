@@ -41,14 +41,17 @@
 #  include <Teuchos_TimeMonitor.hpp>
 #  include <Teuchos_oblackholestream.hpp>
 
+#  include <array>
 #  include <cstdlib>
 #  include <functional>
 #  include <memory>
+#  include <optional>
 #  include <string>
 #  include <utility>
 #  include <vector>
 
 #  include "base/portable_operator_info_base.h"
+#  include "kernels/portable_surfactant.h"
 #  include "solver_timings.h"
 
 DEAL_II_NAMESPACE_OPEN
@@ -198,6 +201,18 @@ public:
   std::function<void(const CellAccess &)>            cell_assembler;
   std::shared_ptr<const Utilities::MPI::Partitioner> cell_partitioner;
 
+  // the surface tension tangent on the faces of a boundary id, added on the
+  // host (FEFaceValues) after either assembly. linearization(tension, H):
+  // gamma and dgamma/dS of the locally owned faces, in the order of the cells
+  // and their faces, and H
+  struct SurfaceTerm
+  {
+    types::boundary_id                                                          boundary_id;
+    unsigned int                                                                n_q_points_1d;
+    std::function<void(std::vector<std::array<double, 2>> &, Tensor<2, dim> &)> linearization;
+  };
+  std::optional<SurfaceTerm> surface_term;
+
   // level: the operator on degree 1, for its DoFHandler and periodicity
   // constraints: those of the level and the prescribed DoFs, all homogeneous
   // mapping, quadrature: of the assembly on the host
@@ -236,6 +251,17 @@ public:
   // matrix-free operator)
   void
   vmult(VectorType &dst, const VectorType &src) const;
+
+  // the assembled matrix applied on the free DoFs (0 on the others), for
+  // checks against the matrix-free level operator
+  void
+  matrix_vmult(VectorType &dst, const VectorType &src) const;
+
+  void
+  mask_constrained(VectorType &v) const
+  {
+    v.scale(free_mask);
+  }
 
   double t_assemble = 0., t_setup = 0.;
 
@@ -279,8 +305,15 @@ private:
   VectorType         free_mask;
   mutable VectorType masked_src;
 
+  // u in double with ghost values on the host, slaves set to their masters
+  LinearAlgebra::distributed::Vector<double, MemorySpace::Host>
+  host_state(const VectorType &u) const;
+
   void
   assemble_on_host(const VectorType &u);
+
+  void
+  add_surface_term_on_host(const VectorType &u);
 
   // the index tables of CellAccess and the diagonal entries of the
   // constrained rows, once
@@ -351,10 +384,9 @@ TangentMueLu<dim, Number, Material>::TangentMueLu(const Portable::OperatorInfoBa
 
 
 template <int dim, typename Number, typename Material>
-void
-TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
+LinearAlgebra::distributed::Vector<double, MemorySpace::Host>
+TangentMueLu<dim, Number, Material>::host_state(const VectorType &u) const
 {
-  // 1. u with ghost values on the host
   LinearAlgebra::ReadWriteVector<Number> rw(locally_owned_dofs);
   rw.import_elements(u, VectorOperation::insert);
   // in double, as the material, whatever the number type of the level
@@ -375,8 +407,18 @@ TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
         u_host(periodic_pairs[i].first) = values[i];
       u_host.update_ghost_values();
     }
+  return u_host;
+}
 
-  // 2. K_ij = (grad phi_i, dP(grad u; grad phi_j))
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
+{
+  const auto u_host = host_state(u);
+
+  // K_ij = (grad phi_i, dP(grad u; grad phi_j))
   const FiniteElement<dim> &fe = dof_handler.get_fe();
   FEValues<dim> fe_values(mapping, fe, quadrature, update_gradients | update_JxW_values);
   const FEValuesExtractors::Vector displacement(0);
@@ -409,6 +451,81 @@ TangentMueLu<dim, Number, Material>::assemble_on_host(const VectorType &u)
         cell->get_dof_indices(dof_indices);
         constraints.distribute_local_to_global(cell_matrix, dof_indices, matrix);
       }
+  matrix.compress(VectorOperation::add);
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::add_surface_term_on_host(const VectorType &u)
+{
+  const auto u_host = host_state(u);
+
+  std::vector<std::array<double, 2>> tension;
+  Tensor<2, dim>                     H;
+  surface_term->linearization(tension, H);
+
+  // K_ij = int gamma (Grad phi_i, d2a/dF2 [Grad phi_j]) dS0
+  //        + dgamma/dS (int da/dF : Grad phi_i dS0) (int da/dF : Grad phi_j dS0)
+  // per face, a = ||cof(F) N||, F = I + H + Grad u
+  const FiniteElement<dim>        &fe = dof_handler.get_fe();
+  const QGauss<dim - 1>            face_quadrature(surface_term->n_q_points_1d);
+  FEFaceValues<dim>                fe_values(mapping,
+                              fe,
+                              face_quadrature,
+                              update_gradients | update_JxW_values | update_normal_vectors);
+  const FEValuesExtractors::Vector displacement(0);
+
+  const unsigned int                   n = fe.n_dofs_per_cell();
+  FullMatrix<AMGNumber>                face_matrix(n, n);
+  std::vector<types::global_dof_index> dof_indices(n);
+  std::vector<Tensor<2, dim, double>>  grad_u(face_quadrature.size());
+  std::vector<Tensor<2, dim, double>>  grad_phi(n);
+  std::vector<double>                  d_area(n);
+
+  unsigned int face = 0;
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    if (cell->is_locally_owned())
+      for (const unsigned int f : cell->face_indices())
+        if (cell->face(f)->at_boundary() &&
+            cell->face(f)->boundary_id() == surface_term->boundary_id)
+          {
+            AssertThrow(face < tension.size(), ExcInternalError());
+            const double gamma = tension[face][0], d_gamma = tension[face][1];
+            ++face;
+
+            fe_values.reinit(cell, f);
+            fe_values[displacement].get_function_gradients(u_host, grad_u);
+            face_matrix = 0.;
+            std::fill(d_area.begin(), d_area.end(), 0.);
+            for (const unsigned int q : fe_values.quadrature_point_indices())
+              {
+                const Tensor<2, dim, double> grad = H + grad_u[q];
+                const Tensor<1, dim, double> N    = fe_values.normal_vector(q);
+                const double                 dS0  = fe_values.JxW(q);
+                for (unsigned int i = 0; i < n; ++i)
+                  grad_phi[i] = fe_values[displacement].gradient(i, q);
+                const Tensor<2, dim, double> P = Portable::area_ratio_derivative(grad, N);
+                for (unsigned int i = 0; i < n; ++i)
+                  d_area[i] += scalar_product(P, grad_phi[i]) * dS0;
+                for (unsigned int j = 0; j < n; ++j)
+                  {
+                    const Tensor<2, dim, double> X =
+                      (gamma * dS0) * Portable::area_ratio_second_derivative(grad, N, grad_phi[j]);
+                    for (unsigned int i = 0; i < n; ++i)
+                      face_matrix(i, j) += static_cast<AMGNumber>(scalar_product(grad_phi[i], X));
+                  }
+              }
+            if (d_gamma != 0.)
+              for (unsigned int i = 0; i < n; ++i)
+                for (unsigned int j = 0; j < n; ++j)
+                  face_matrix(i, j) += static_cast<AMGNumber>(d_gamma * d_area[i] * d_area[j]);
+
+            cell->get_dof_indices(dof_indices);
+            constraints.distribute_local_to_global(face_matrix, dof_indices, matrix);
+          }
+  AssertThrow(face == tension.size(), ExcInternalError());
   matrix.compress(VectorOperation::add);
 }
 
@@ -622,6 +739,11 @@ TangentMueLu<dim, Number, Material>::rebuild(const VectorType &u)
                       << " constrained rows left out)" << std::endl;
         }
     }
+  if (surface_term)
+    {
+      const SolverTimings::Scope timing("update: AMG assembly (surface, host)");
+      add_surface_term_on_host(u);
+    }
   t_assemble += timer.wall_time();
 
   // initialize() keeps the old hierarchy until the new one is built: free it
@@ -751,6 +873,39 @@ TangentMueLu<dim, Number, Material>::vmult(VectorType &dst, const VectorType &sr
   dst.scale(free_mask);
   dst += src;
   dst -= masked_src;
+}
+
+
+
+template <int dim, typename Number, typename Material>
+void
+TangentMueLu<dim, Number, Material>::matrix_vmult(VectorType &dst, const VectorType &src) const
+{
+  const unsigned int n = src.locally_owned_size();
+  masked_src           = src;
+  masked_src.scale(free_mask);
+
+  using ExecutionSpace = DeviceSpace::execution_space;
+  {
+    const Number *in = masked_src.get_values();
+    auto out = src_tpetra.trilinos_vector().getLocalViewDevice(Tpetra::Access::OverwriteAll);
+    Kokkos::parallel_for(
+      "TangentMueLu: matrix src",
+      Kokkos::RangePolicy<ExecutionSpace>(0, n),
+      KOKKOS_LAMBDA(const int i) { out(i, 0) = in[i]; });
+    Kokkos::fence();
+  }
+  matrix.vmult(dst_tpetra, src_tpetra);
+  {
+    auto    in  = dst_tpetra.trilinos_vector().getLocalViewDevice(Tpetra::Access::ReadOnly);
+    Number *out = dst.get_values();
+    Kokkos::parallel_for(
+      "TangentMueLu: matrix dst",
+      Kokkos::RangePolicy<ExecutionSpace>(0, n),
+      KOKKOS_LAMBDA(const int i) { out[i] = static_cast<Number>(in(i, 0)); });
+    Kokkos::fence();
+  }
+  dst.scale(free_mask);
 }
 
 DEAL_II_NAMESPACE_CLOSE

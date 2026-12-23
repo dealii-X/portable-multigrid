@@ -543,6 +543,38 @@ namespace Portable
     void
     vmult_add(VectorType &dst, const VectorType &src) const;
 
+    // the linearization of another's last add_residual() at u (that rounded
+    // to Number), e.g. a float tangent for a preconditioner
+    template <typename OtherNumber>
+    void
+    linearize_from(const SurfaceTensionOperator<dim, OtherNumber> &other, const VectorType &u) const
+    {
+      AssertDimension(other.n_faces(), n_faces());
+      const auto source = other.linearization_tension_values();
+      const auto target = tension_values;
+      Kokkos::parallel_for(
+        "SurfaceTensionOperator::linearize_from",
+        Kokkos::RangePolicy<DeviceSpace::execution_space>(0, n_faces()),
+        KOKKOS_LAMBDA(const int f) {
+          target(f, 0) = source(f, 0);
+          target(f, 1) = source(f, 1);
+        });
+      Kokkos::fence();
+      macroscopic_gradient = other.get_macroscopic_gradient();
+      u_local.copy_locally_owned_data_from(u);
+      u_local.update_ghost_values();
+      linearized = true;
+    }
+
+    // gamma and dgamma/dS of the last add_residual()
+    Kokkos::View<const Number *[2], DeviceSpace>
+    linearization_tension_values() const { return tension_values; }
+
+    Tensor<2, dim> get_macroscopic_gradient() const
+    {
+      return macroscopic_gradient;
+    }
+
     // dst += scale int N . v dS0 with the reference normal N: the dead load
     // t_0 = -p N of a pressure p is add_normal_load(dst, p) in the residual
     void
@@ -641,7 +673,7 @@ namespace Portable
     unsigned int n_base;
     unsigned int n_q;
 
-    Tensor<2, dim, Number> macroscopic_gradient;
+    mutable Tensor<2, dim, Number> macroscopic_gradient;
 
     std::shared_ptr<const Utilities::MPI::Partitioner> partitioner;
 

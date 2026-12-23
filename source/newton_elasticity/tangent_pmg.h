@@ -123,6 +123,82 @@ public:
              const double                     coarse_tolerance,
              const CoarseSolver               coarse_solver = CoarseSolver::cg);
 
+  // experiment: dst += S src added to the operator of level l (0 the
+  // coarsest), in its smoother, level residual and coarse CG (not its
+  // diagonal, not the AMG), e.g. the surface tension tangent; before update().
+  // update() calls linearize(u of the level) before the smoothers see it
+  void
+  set_level_addition(const unsigned int                                    l,
+                     std::function<void(VectorType &, const VectorType &)> vmult_add,
+                     std::function<void(const VectorType &)>               linearize);
+
+  // the surface tension tangent in the matrix of the AMG (assembled on the
+  // host): gamma and dgamma/dS per face and H from linearization, see
+  // TangentMueLu::SurfaceTerm
+  void
+  set_coarse_surface_term(
+    const types::boundary_id                                                    boundary_id,
+    std::function<void(std::vector<std::array<double, 2>> &, Tensor<2, dim> &)> linearization)
+  {
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+    AssertThrow(coarse_amg, ExcMessage("The surface term in the AMG needs --coarse=amg(-cg)."));
+    coarse_amg->surface_term = typename TangentMueLu<dim, Number, AMGMaterial>::SurfaceTerm{
+      boundary_id,
+      levels[0].matrix->get_dof_handler().get_fe().degree + 1,
+      std::move(linearization)};
+#else
+    (void)boundary_id;
+    (void)linearization;
+    AssertThrow(false, ExcMessage("The surface term in the AMG needs MueLu."));
+#endif
+  }
+
+  // |A v - K_0 v| / |K_0 v| on the free DoFs for a pseudo-random v: the
+  // matrix of the AMG against the level 0 operator (with its addition)
+  double
+  coarse_matrix_difference() const
+  {
+#ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
+    AssertThrow(coarse_amg, ExcMessage("No AMG."));
+    VectorType v, y_matrix, y_level;
+    v.reinit(solution[0], true);
+    y_matrix.reinit(solution[0], true);
+    y_level.reinit(solution[0], true);
+    {
+      const IndexSet                         owned = v.locally_owned_elements();
+      LinearAlgebra::ReadWriteVector<Number> rw(owned);
+      for (const auto i : owned)
+        rw(i) = Number(std::sin(0.7 * double(i) + 0.3) + 0.5 * std::cos(1.3 * double(i)));
+      v.import_elements(rw, VectorOperation::insert);
+    }
+    coarse_amg->mask_constrained(v);
+    coarse_amg->matrix_vmult(y_matrix, v);
+    levels[0].matrix->vmult(y_level, v);
+    coarse_amg->mask_constrained(y_level);
+    const double norm = y_level.l2_norm();
+    y_matrix -= y_level;
+    return y_matrix.l2_norm() / norm;
+#else
+    return 0.;
+#endif
+  }
+
+  const DoFHandler<dim> &
+  level_dof_handler(const unsigned int l) const
+  {
+    return levels[l].matrix->get_dof_handler();
+  }
+  const AffineConstraints<Number> &
+  level_constraints(const unsigned int l) const
+  {
+    return *levels[l].constraints;
+  }
+  const IndexSet &
+  level_prescribed(const unsigned int l) const
+  {
+    return levels[l].prescribed;
+  }
+
   // for an AffineGradientMaterial, before update(): H of the coarser levels
   // and of the AMG; that of the fine level is set by the caller
   void
@@ -195,6 +271,98 @@ public:
   coarse_setup_time() const;
 
 private:
+  // a level operator plus vmult_add, the rest of the base operator
+  class AddedOperator : public LevelMatrixType
+  {
+  public:
+    AddedOperator(LevelMatrixType                                      &base,
+                  std::function<void(VectorType &, const VectorType &)> vmult_add)
+      : base(base)
+      , vmult_add(std::move(vmult_add))
+    {}
+
+    void
+    vmult(VectorType &dst, const VectorType &src) const override
+    {
+      base.vmult(dst, src);
+      vmult_add(dst, src);
+    }
+    void
+    vmult_dummy(VectorType       &dst,
+                const VectorType &src,
+                const bool        ghost_exchange_on,
+                const bool        computation_on) const override
+    {
+      base.vmult_dummy(dst, src, ghost_exchange_on, computation_on);
+    }
+    void
+    Tvmult(VectorType &dst, const VectorType &src) const override
+    {
+      vmult(dst, src);
+    }
+    void
+    initialize_dof_vector(VectorType &vec) const override
+    {
+      base.initialize_dof_vector(vec);
+    }
+    void
+    compute_diagonal() override
+    {
+      base.compute_diagonal();
+    }
+    std::shared_ptr<DiagonalMatrix<VectorType>>
+    get_matrix_diagonal_inverse() const override
+    {
+      return base.get_matrix_diagonal_inverse();
+    }
+    types::global_dof_index
+    m() const override
+    {
+      return base.m();
+    }
+    types::global_dof_index
+    n() const override
+    {
+      return base.n();
+    }
+    typename LevelMatrixType::value_type
+    el(const types::global_dof_index row, const types::global_dof_index col) const override
+    {
+      return base.el(row, col);
+    }
+    const DoFHandler<dim> &
+    get_dof_handler() const override
+    {
+      return base.get_dof_handler();
+    }
+    const typename LevelMatrixType::ColoredGraph &
+    get_colored_graph() const override
+    {
+      return base.get_colored_graph();
+    }
+    const std::shared_ptr<const Utilities::MPI::Partitioner> &
+    get_vector_partitioner() const override
+    {
+      return base.get_vector_partitioner();
+    }
+    bool
+    use_overlap_communication_computation() const override
+    {
+      return base.use_overlap_communication_computation();
+    }
+    types::global_dof_index
+    get_periodic_master(const types::global_dof_index dof) const override
+    {
+      return base.get_periodic_master(dof);
+    }
+
+  private:
+    LevelMatrixType                                      &base;
+    std::function<void(VectorType &, const VectorType &)> vmult_add;
+  };
+
+  std::vector<std::unique_ptr<AddedOperator>> added;
+
   struct Level
   {
     unsigned int                     degree = 0;
@@ -207,6 +375,7 @@ private:
     std::unique_ptr<LevelMatrixType>           owned_matrix;
     LevelMatrixType                           *matrix = nullptr;
     std::function<void(const VectorType &)>    linearize;
+    std::function<void(const VectorType &)>    linearize_addition; // may be empty
     // empty without a macroscopic gradient in the material
     std::function<void(const Tensor<2, dim> &)> set_macroscopic_gradient;
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
@@ -327,12 +496,12 @@ TangentPMG<dim, Number, Material, Levels, AMGMaterial>::TangentPMG(
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU
       AssertThrow(levels[0].degree == 1,
                   ExcMessage("The AMG coarse solver needs a level of degree 1."));
-      coarse_amg = std::make_unique<TangentMueLu<dim, Number, AMGMaterial>>(
-        *levels[0].matrix,
-        *levels[0].transfer_constraints,
-        amg_material,
-        *Levels::make_mapping(),
-        Levels::make_quadrature());
+      coarse_amg =
+        std::make_unique<TangentMueLu<dim, Number, AMGMaterial>>(*levels[0].matrix,
+                                                                 *levels[0].transfer_constraints,
+                                                                 amg_material,
+                                                                 *Levels::make_mapping(),
+                                                                 Levels::make_quadrature());
       if (Levels::cell_assembly)
         {
           coarse_amg->cell_assembler   = levels[0].assemble_cells;
@@ -532,16 +701,34 @@ TangentPMG<dim, Number, Material, Levels, AMGMaterial>::set_macroscopic_gradient
 
 template <int dim, typename Number, typename Material, typename Levels, typename AMGMaterial>
 void
+TangentPMG<dim, Number, Material, Levels, AMGMaterial>::set_level_addition(
+  const unsigned int                                    l,
+  std::function<void(VectorType &, const VectorType &)> vmult_add,
+  std::function<void(const VectorType &)>               linearize)
+{
+  added.push_back(std::make_unique<AddedOperator>(*levels[l].matrix, std::move(vmult_add)));
+  levels[l].matrix             = added.back().get();
+  levels[l].linearize_addition = std::move(linearize);
+}
+
+
+
+template <int dim, typename Number, typename Material, typename Levels, typename AMGMaterial>
+void
 TangentPMG<dim, Number, Material, Levels, AMGMaterial>::update(const VectorType &u_fine,
                                                                const bool        rebuild_coarse_amg)
 {
   const unsigned int n = levels.size();
+  if (levels.back().linearize_addition)
+    levels.back().linearize_addition(u_fine);
   for (unsigned int l = n - 1; l-- > 0;)
     {
       const SolverTimings::Scope timing("update: coarser levels, state + linearize");
       const VectorType          &u_above = (l + 1 == n - 1) ? u_fine : levels[l + 1].state;
       levels[l].transfer->interpolate(levels[l].state, u_above);
       levels[l].linearize(levels[l].state);
+      if (levels[l].linearize_addition)
+        levels[l].linearize_addition(levels[l].state);
     }
 
 #ifdef DEAL_II_TRILINOS_WITH_TPETRA_MUELU

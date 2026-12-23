@@ -334,8 +334,13 @@ struct Options
   unsigned int   newton_max           = 30;
 
   // --surface-tension: none, constant or wiechert; time of load step k: k dt
-  std::string        surface_tension       = "none";
-  bool               surface_tangent       = true;
+  std::string surface_tension = "none";
+  bool        surface_tangent = true;
+  // experiment: the surface tension tangent also on the finest p-level
+  // 1: the finest only, 2 (=all): every p-level
+  unsigned int       surface_pmg           = 0;
+  bool               surface_amg           = false;
+  bool               coarse_matrix_check   = false;
   double             surface_tension_value = 22.;
   types::boundary_id surface_tension_id    = 6;
   double             time_step             = 0.;
@@ -800,6 +805,97 @@ run(const Options &options, const Material &material, const std::string &materia
         pcout << "alveolar pressure: " << options.pressure_baseline << " + "
               << options.pressure_amplitude << " sin(2 pi (t - " << options.equilibration_time
               << ") / " << options.pressure_period << "), ramped from 0 before" << std::endl;
+    }
+
+  // --surface-pmg[=all]: the surface tangent in PMGNumber on the free DoFs,
+  // added to the finest p-level or to all of them (the AMG does not see it),
+  // linearized in pmg->update(): gamma and dgamma/dS of the fine residual, u
+  // of the level
+  struct PMGSurface
+  {
+    std::unique_ptr<Portable::SurfaceTensionOperator<dim, PMGNumber>> owned;
+    const Portable::SurfaceTensionOperator<dim, PMGNumber>           *op = nullptr;
+    IndexSet                                                          prescribed;
+    PMGVector                                                         mask, src, dst;
+  };
+  std::vector<std::unique_ptr<PMGSurface>> pmg_surfaces;
+  if (options.surface_pmg > 0)
+    {
+      AssertThrow(surface && pmg && options.surface_tangent,
+                  ExcMessage("--surface-pmg needs --surface-tension, --pmg and its tangent"));
+      const unsigned int n_levels = pmg->n_levels();
+      for (unsigned int l = (options.surface_pmg == 2 ? 0 : n_levels - 1); l < n_levels; ++l)
+        {
+          auto      &s    = *pmg_surfaces.emplace_back(std::make_unique<PMGSurface>());
+          const bool fine = (l + 1 == n_levels);
+          if constexpr (!mixed)
+            if (fine)
+              s.op = surface.get();
+          if (s.op == nullptr)
+            {
+              const DoFHandler<dim> &level_dofs = pmg->level_dof_handler(l);
+              s.owned = std::make_unique<Portable::SurfaceTensionOperator<dim, PMGNumber>>(
+                mapping,
+                level_dofs,
+                options.surface_tension_id,
+                level_dofs.get_fe().degree + 1,
+                &pmg->level_constraints(l));
+              s.op = s.owned.get();
+            }
+          s.prescribed = pmg->level_prescribed(l);
+          std::function<void(const PMGVector &)> linearize;
+          if (s.owned)
+            linearize = [&s, &surface](const PMGVector &u_level)
+            { s.owned->linearize_from(*surface, u_level); };
+          pmg->set_level_addition(
+            l,
+            [&s](PMGVector &dst, const PMGVector &src)
+            {
+              const SolverTimings::Scope timing("CG: preconditioner: surface tension");
+              if (s.mask.size() == 0)
+                {
+                  // 0 on the prescribed DoFs; the operator skips the
+                  // constrained ones
+                  s.mask.reinit(src, true);
+                  s.src.reinit(src, true);
+                  s.dst.reinit(src, true);
+                  const IndexSet                            owned = src.locally_owned_elements();
+                  LinearAlgebra::ReadWriteVector<PMGNumber> rw(owned);
+                  for (const auto i : owned)
+                    rw(i) = s.prescribed.is_element(i) ? 0. : 1.;
+                  s.mask.import_elements(rw, VectorOperation::insert);
+                }
+              s.src = src;
+              s.src.scale(s.mask);
+              s.dst = 0.;
+              s.op->vmult_add(s.dst, s.src);
+              s.dst.scale(s.mask);
+              dst += s.dst;
+            },
+            linearize);
+        }
+      pcout << "surface tension tangent on " << pmg_surfaces.size() << " of " << n_levels
+            << " p-levels (--surface-pmg)" << std::endl;
+    }
+
+  // --surface-amg: gamma and dgamma/dS of the fine residual per face
+  if (options.surface_amg)
+    {
+      AssertThrow(surface && pmg && options.surface_tangent,
+                  ExcMessage("--surface-amg needs --surface-tension, --pmg and its tangent"));
+      pmg->set_coarse_surface_term(
+        options.surface_tension_id,
+        [&surface](std::vector<std::array<double, 2>> &tension, Tensor<2, dim> &H)
+        {
+          const auto values =
+            Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                surface->linearization_tension_values());
+          tension.resize(values.extent(0));
+          for (unsigned int f = 0; f < tension.size(); ++f)
+            tension[f] = {{double(values(f, 0)), double(values(f, 1))}};
+          H = surface->get_macroscopic_gradient();
+        });
+      pcout << "surface tension tangent in the AMG matrix (--surface-amg)" << std::endl;
     }
 
   setup_part.emplace("setup: body force");
@@ -1333,6 +1429,9 @@ run(const Options &options, const Material &material, const std::string &materia
                 else
                   pmg->update(u, rebuild_amg);
               }
+              if (options.coarse_matrix_check && rebuild_amg)
+                pcout << "  AMG matrix against the level 0 operator: relative difference "
+                      << pmg->coarse_matrix_difference() << std::endl;
               if (n_cg_total == 0)
                 SolverTimings::memory("after the first update of the preconditioner");
               if (rebuild_amg)
@@ -1742,6 +1841,14 @@ main(int argc, char *argv[])
                         options.surface_tension == "wiechert",
                       ExcMessage("--surface-tension: none, constant or wiechert"));
         }
+      else if (a == "--surface-amg")
+        options.surface_amg = true;
+      else if (a == "--coarse-matrix-check")
+        options.coarse_matrix_check = true;
+      else if (a == "--surface-pmg")
+        options.surface_pmg = 1;
+      else if (a == "--surface-pmg=all")
+        options.surface_pmg = 2;
       else if (a.rfind("--surface-tension-tangent=", 0) == 0)
         {
           const std::string value = a.substr(26);
