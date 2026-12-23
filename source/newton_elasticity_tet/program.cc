@@ -877,7 +877,7 @@ run(const Options &options, const Material &material, const std::string &materia
         surface->update_states(surfactant_states,
                                surfactant,
                                options.time_step,
-                               time <= options.equilibration_time);
+                               equilibrating);
         const auto summary = surface->summary(surfactant_states, surfactant);
         if (equilibrating)
           pcout << ", gamma " << ramped_gamma() << " (equilibrating)";
