@@ -53,10 +53,10 @@
 //
 // Newton steps are damped as in that driver (--no-damping: J > 0 only); with
 // damping --cg-abs counts only up to 0.1 of Newton's tolerance. A step that
-// fails (J <= 0, no admissible Newton step, Newton not converged) is repeated
-// as 2, 4, ... substeps, at most --time-step-halvings=N times (default 6), as
-// there. --amg-adaptive also rebuilds after a linear solve of 20 or more
-// iterations that is slower than f times the reference.
+// fails (J <= 0, no admissible Newton step, Newton not converged, a linear
+// solve of --cg-max=N iterations, default 100000) is repeated as 2, 4, ...
+// substeps, at most --time-step-halvings=N times (default 6), as there. --amg-adaptive also
+// rebuilds after a linear solve of 20 or more iterations that is slower than f times the reference.
 //
 // The materials, the stopping criteria and the options of the solver: see
 // source/newton_elasticity (--macroscopic: P and the solid volume after
@@ -182,6 +182,7 @@ struct Options
   bool           extrapolate          = false;
   bool           damping              = true;
   unsigned int   time_step_halvings   = 6;
+  unsigned int   cg_max               = 100000;
   bool           macroscopic          = false;
   bool           output               = false;
   double         amg_adaptive         = 0.;
@@ -1081,7 +1082,22 @@ run(const Options &options, const Material &material, const std::string &materia
                                         std::min(options.cg_absolute, 0.1 * newton_target) :
                                         options.cg_absolute;
           SolverControl control(
-            100000, std::max({cg_tolerance * residual_norm, cg_absolute, 0.1 * newton_target}));
+            options.cg_max,
+            std::max({cg_tolerance * residual_norm, cg_absolute, 0.1 * newton_target}));
+          // a solve that reaches --cg-max fails the step
+          const auto attempt = [&](const auto &solve_call)
+          {
+            try
+              {
+                solve_call();
+              }
+            catch (const SolverControl::NoConvergence &)
+              {
+                if (!can_halve)
+                  throw;
+                failed = true;
+              }
+          };
           SolverCG<VectorType>         cg(control);
           SolverFlexibleCG<VectorType> fcg(control);
           SolverGMRES<VectorType>      gmres(
@@ -1236,23 +1252,29 @@ run(const Options &options, const Material &material, const std::string &materia
               if constexpr (mixed)
                 {
                   if (options.float_tangent)
-                    solve_float();
+                    attempt(solve_float);
                   else
-                    solve(MixedPreconditioner{*pmg, src_pmg, dst_pmg});
+                    attempt([&]() { solve(MixedPreconditioner{*pmg, src_pmg, dst_pmg}); });
                 }
               else
-                solve(*pmg);
+                attempt([&]() { solve(*pmg); });
             }
           else
             {
               const SolverTimings::Scope timing("CG");
               if (options.gmres)
-                gmres.solve(timed_tangent, du, residual, identity);
+                attempt([&]() { gmres.solve(timed_tangent, du, residual, identity); });
               else
-                cg.solve(timed_tangent, du, residual, identity);
+                attempt([&]() { cg.solve(timed_tangent, du, residual, identity); });
             }
           Kokkos::fence();
           time_cg += timer.wall_time();
+          if (failed)
+            {
+              pcout << "  CG: no convergence in " << options.cg_max << " iterations" << std::endl;
+              n_cg_total += control.last_step();
+              break;
+            }
 
           pcout << "  CG " << control.last_step();
           if (pmg && options.amg_adaptive > 0.)
@@ -1468,6 +1490,8 @@ main(int argc, char *argv[])
         }
       else if (a.rfind("--gmres-basis=", 0) == 0)
         options.gmres_basis = std::stoi(a.substr(14));
+      else if (a.rfind("--cg-max=", 0) == 0)
+        options.cg_max = std::stoi(a.substr(9));
       else if (a.rfind("--newton-max=", 0) == 0)
         options.newton_max = std::stoi(a.substr(13));
       else if (a.rfind("--mesh-scale=", 0) == 0)
@@ -1633,7 +1657,7 @@ main(int argc, char *argv[])
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
                 << " [--macroscopic] [--output] [--mesh-scale=s] [--newton-max=N] [--no-damping]"
-                << " [--time-step-halvings=N]"
+                << " [--time-step-halvings=N] [--cg-max=N]"
                 << " [--surface-tension=none|constant|wiechert] [--surface-tension-value=gamma]"
                 << " [--surface-tension-id=id] [--surface-tension-tangent=consistent|dead]"
                 << " [--surfactant-scaling=s] [--time-step=dt] [--equilibration-time=t]"
