@@ -9,7 +9,7 @@
 # newton_elasticity_tet on ExaDG's 32 periodic runs with the Wiechert
 # surfactant (tkd_campaign, stage 2, alveolar_tet_small.msh) on one A100:
 # equilibration at the operating point, then the deformation path of the run.
-# Builds the driver (levels and AMG in float) from COMMIT.
+# Builds the driver (levels and AMG in NUMBER) from COMMIT.
 # The last line is "failed: 0" if all runs finished; the results are compared
 # with ExaDG afterwards, from the logs (P, alveolar area, mean gamma per step).
 #
@@ -21,6 +21,8 @@
 #   MESHES=$HOME/codes/lung_application/meshes
 #   RUN_TIMEOUT=1200   seconds per run
 #   DEGREES="1"
+#   NUMBER=float   number type of the levels and of the AMG, or double
+#   EXTRA=   further options of the driver, e.g. --time-step-halvings=10
 #   TEST_DIR=$HOME/codes/tet-exadg-surfactant-<job id> (fixed): source, build
 #     and logs (run/); must not exist yet, nothing is deleted
 
@@ -31,11 +33,14 @@ RUNS=${RUNS:-all}
 MESHES=${MESHES:-$HOME/codes/lung_application/meshes}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1200}
 DEGREES=${DEGREES:-"1"}
+NUMBER=${NUMBER:-float}
 TEST_DIR=$HOME/codes/tet-exadg-surfactant-${SLURM_JOB_ID:-$$}
 
 source "$ENV"
 hostname
 nvidia-smi --query-gpu=name,memory.total --format=csv
+[ "$NUMBER" = float ] || [ "$NUMBER" = double ] || { echo "NUMBER=$NUMBER is not float or double" >&2; exit 1; }
+echo "levels and AMG in $NUMBER, further options: $EXTRA"
 [ -x "$OMPI_CXX" ] || { echo "OMPI_CXX=$OMPI_CXX is not nvcc_wrapper" >&2; exit 1; }
 MESH=$MESHES/alveolar_tet_small.msh
 [ -f "$MESH" ] || { echo "no mesh $MESH" >&2; exit 1; }
@@ -57,7 +62,7 @@ git -C "$SRC" archive "$commit" | tar -x -C "$TEST_DIR/src" || exit 1
 
 { cmake -S "$TEST_DIR/src/source/newton_elasticity_tet" -B "$TEST_DIR/build" \
     -DDEAL_II_DIR="$DX_DEALII" -DCMAKE_BUILD_TYPE=Release \
-    -DNEWTON_ELASTICITY_PMG_NUMBER=float -DNEWTON_ELASTICITY_AMG_NUMBER=float &&
+    -DNEWTON_ELASTICITY_PMG_NUMBER=$NUMBER -DNEWTON_ELASTICITY_AMG_NUMBER=$NUMBER &&
   cmake --build "$TEST_DIR/build" --target program; } > "$TEST_DIR/build.log" 2>&1 \
   || { tail -n 60 "$TEST_DIR/build.log"; echo "the driver does not compile"; exit 1; }
 echo "driver built after $SECONDS s"
@@ -72,7 +77,7 @@ for degree in $DEGREES; do
       --periodic --surface-tension=wiechert --time-step=$(cat "$INPUTS/$run.dt") \
       --equilibration-time=$(cat "$INPUTS/$run.teq") \
       "--deformation-path=$(cat "$INPUTS/$run.path")" --extrapolate \
-      --pmg --coarse=amg --outer=gmres --macroscopic --amg-every=1000 --smoothing-degree=5 \
+      --pmg --coarse=amg --outer=gmres --macroscopic --amg-every=1000 --smoothing-degree=5 $EXTRA \
       > $name.log 2>&1 < /dev/null
     status=$?
     echo "$name: exit $status, load steps $(grep -c '^load step' $name.log), $(grep 'time: total' $name.log)"
