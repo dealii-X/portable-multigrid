@@ -23,6 +23,7 @@
 #   DEGREES="1"
 #   NUMBER=float   number type of the levels and of the AMG, or double
 #   EXTRA=   further options of the driver, e.g. --time-step-halvings=10
+#   LINEAR_TOL=1e-6   relative tolerance of the linear solver (ExaDG: 1e-3)
 #   TEST_DIR=$HOME/codes/tet-exadg-surfactant-<job id> (fixed): source, build
 #     and logs (run/); must not exist yet, nothing is deleted
 
@@ -34,13 +35,14 @@ MESHES=${MESHES:-$HOME/codes/lung_application/meshes}
 RUN_TIMEOUT=${RUN_TIMEOUT:-1200}
 DEGREES=${DEGREES:-"1"}
 NUMBER=${NUMBER:-float}
+LINEAR_TOL=${LINEAR_TOL:-1e-6}
 TEST_DIR=$HOME/codes/tet-exadg-surfactant-${SLURM_JOB_ID:-$$}
 
 source "$ENV"
 hostname
 nvidia-smi --query-gpu=name,memory.total --format=csv
 [ "$NUMBER" = float ] || [ "$NUMBER" = double ] || { echo "NUMBER=$NUMBER is not float or double" >&2; exit 1; }
-echo "levels and AMG in $NUMBER, further options: $EXTRA"
+echo "levels and AMG in $NUMBER, linear tolerance $LINEAR_TOL, further options: $EXTRA"
 [ -x "$OMPI_CXX" ] || { echo "OMPI_CXX=$OMPI_CXX is not nvcc_wrapper" >&2; exit 1; }
 MESH=$MESHES/alveolar_tet_small.msh
 [ -f "$MESH" ] || { echo "no mesh $MESH" >&2; exit 1; }
@@ -72,7 +74,7 @@ failed=0
 for degree in $DEGREES; do
   for run in $RUNS; do
     name=$run-p$degree
-    timeout -k 20 $RUN_TIMEOUT mpiexec --bind-to none -np 1 "$TEST_DIR/build/program" $degree 0 10 0 1e-6 \
+    timeout -k 20 $RUN_TIMEOUT mpiexec --bind-to none -np 1 "$TEST_DIR/build/program" $degree 0 10 0 $LINEAR_TOL \
       --newton-rel=1e-6 --newton-abs=1e-6 --cg-abs=1e-6 --cg-max=1000 --material=ogden --mesh="$MESH" \
       --periodic --surface-tension=wiechert --time-step=$(cat "$INPUTS/$run.dt") \
       --equilibration-time=$(cat "$INPUTS/$run.teq") \
