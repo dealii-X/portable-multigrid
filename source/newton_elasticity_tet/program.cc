@@ -210,6 +210,8 @@ struct Options
   // the AMG matrix (1: all of it, 2: its positive part)
   unsigned int surface_pmg         = 0;
   bool         surface_pmg_diagonal = true;
+  // the smoothers apply the positive semi-definite part of the surface tangent
+  bool surface_pmg_positive = false;
   unsigned int surface_amg         = 0;
   std::string  surface_amg_assembly = "device";
   bool         coarse_matrix_check = false;
@@ -796,14 +798,14 @@ run(const Options &options, const Material &material, const std::string &materia
             { s.owned->linearize_from(*surface, u_level); };
           pmg->set_level_addition(
             l,
-            [&s](PMGVector &dst, const PMGVector &src)
+            [&s, positive = options.surface_pmg_positive](PMGVector &dst, const PMGVector &src)
             {
               const SolverTimings::Scope timing("CG: preconditioner: surface tension");
               s.prepare(src);
               s.src = src;
               s.src.scale(s.mask);
               s.dst = 0.;
-              s.op->vmult_add(s.dst, s.src);
+              s.op->vmult_add(s.dst, s.src, positive);
               s.dst.scale(s.mask);
               dst += s.dst;
             },
@@ -820,7 +822,9 @@ run(const Options &options, const Material &material, const std::string &materia
                                            std::function<void(PMGVector &)>());
         }
       pcout << "surface tension tangent on " << pmg_surfaces.size() << " of " << n_levels
-            << " p-levels (--surface-pmg)" << std::endl;
+            << " p-levels (--surface-pmg"
+            << (options.surface_pmg_positive ? "=positive, its positive part" : "") << ")"
+            << std::endl;
     }
 
   // experiment (--surface-amg): gamma and dgamma/dS of the fine residual per face
@@ -1656,6 +1660,11 @@ main(int argc, char *argv[])
         options.surface_pmg = 1;
       else if (a == "--surface-pmg=all")
         options.surface_pmg = 2;
+      else if (a == "--surface-pmg=positive")
+        {
+          options.surface_pmg          = 2;
+          options.surface_pmg_positive = true;
+        }
       else if (a == "--surface-pmg-diagonal=0")
         options.surface_pmg_diagonal = false;
       else if (a.rfind("--surfactant-scaling=", 0) == 0)

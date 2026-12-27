@@ -319,6 +319,8 @@ namespace Portable
       const Number                                *linearization;
       const Number                                *src;
       Number                                      *dst;
+      // gamma term: only its positive semi-definite part
+      bool positive_part = false;
 
       static std::size_t
       scratch_size(const unsigned int n_base, const unsigned int n_q)
@@ -353,10 +355,16 @@ namespace Portable
             const Tensor<2, dim, Number> H      = this->gradient(w, face, q);
             const Tensor<1, dim, Number> N      = this->reference_normal(face, q);
             const Number                 dS0    = this->JxW(face, q);
-            this->store_test_tensor(tensors,
-                                    face,
-                                    q,
-                                    (gamma * dS0) * area_ratio_second_derivative(grad_u, N, H));
+            Tensor<2, dim, Number> X;
+            if (positive_part)
+              {
+                X = area_ratio_second_derivative_positive_part(grad_u, N, H);
+              }
+            else
+              {
+                X = area_ratio_second_derivative(grad_u, N, H);
+              }
+            this->store_test_tensor(tensors, face, q, (gamma * dS0) * X);
             const Tensor<2, dim, Number> P   = area_ratio_derivative(grad_u, N);
             Number                       P_H = 0.;
             for (unsigned int c = 0; c < dim; ++c)
@@ -631,7 +639,7 @@ namespace Portable
     // dst += the tangent of the last add_residual() applied to src, with
     // dgamma/dS of its tension
     void
-    vmult_add(VectorType &dst, const VectorType &src) const;
+    vmult_add(VectorType &dst, const VectorType &src, const bool positive_part = false) const;
 
     // dst += the diagonal of the operator of vmult_add()
     void
@@ -1011,7 +1019,9 @@ namespace Portable
 
   template <int dim, typename Number>
   void
-  SurfaceTensionOperator<dim, Number>::vmult_add(VectorType &dst, const VectorType &src) const
+  SurfaceTensionOperator<dim, Number>::vmult_add(VectorType       &dst,
+                                                 const VectorType &src,
+                                                 const bool        positive_part) const
   {
     Assert(linearized, ExcMessage("SurfaceTensionOperator::vmult_add() needs add_residual()"));
     src_local.copy_locally_owned_data_from(src);
@@ -1027,6 +1037,7 @@ namespace Portable
         kernel.linearization  = u_local.get_values();
         kernel.src            = src_local.get_values();
         kernel.dst            = r_local.get_values();
+        kernel.positive_part  = positive_part;
 
         Kokkos::parallel_for("SurfaceTensionOperator::vmult",
                              face_policy(kernel, Kernel::scratch_size(n_base, n_q)),
