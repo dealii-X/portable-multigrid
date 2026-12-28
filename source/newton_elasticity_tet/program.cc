@@ -904,10 +904,12 @@ run(const Options &options, const Material &material, const std::string &materia
   const auto update_surface_tension = [&]()
   {
     const bool equilibrating = time < options.equilibration_time;
+    // the film starts at the equilibration time (as ExaDG): the state is reset there too
+    const bool reset = time <= options.equilibration_time + 1e-6 * time_step;
     pcout << "  surface tension: t = " << time;
     if (wiechert)
       {
-        surface->update_states(surfactant_states, surfactant, time_step, equilibrating);
+        surface->update_states(surfactant_states, surfactant, time_step, reset);
         const auto summary = surface->summary(surfactant_states, surfactant);
         if (equilibrating)
           pcout << ", gamma " << ramped_gamma() << " (equilibrating)";
