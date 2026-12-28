@@ -129,19 +129,21 @@ namespace hybrid
 
 
   // Mesh hierarchy of one side on its communicator, built as in
-  // poisson_cube_*: levels[l] = coarse grid refined l times.
+  // poisson_cube_*: levels[l] = coarse grid refined l times. A rank owns
+  // at least min_cells_per_rank cells of a level, or none.
   template <int dim>
   struct MeshLevels
   {
     MeshLevels(const MPI_Comm     comm,
                const CoarseGrid  &coarse_grid,
-               const unsigned int n_refinements)
+               const unsigned int n_refinements,
+               const unsigned int min_cells_per_rank = 16)
       : fine(comm)
     {
       make_coarse_grid(fine, coarse_grid);
       fine.refine_global(n_refinements);
       levels = multigrid::create_refined_coarsening_sequence(
-        fine, RepartitioningPolicyTools::MinimalGranularityPolicy<dim>(16));
+        fine, RepartitioningPolicyTools::MinimalGranularityPolicy<dim>(min_cells_per_rank));
     }
 
     // levels.back() points to it without owning it, so it has to live as
