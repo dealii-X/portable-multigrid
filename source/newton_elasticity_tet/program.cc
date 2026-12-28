@@ -63,7 +63,9 @@
 // each load step, with --surface-tension the surface part, the alveolar area
 // and the mean surface tension); not here: --stretch-field (the stretch field
 // is set up on the host), --pressure-*. --output: u after each
-// load step, as output = 1 there. --pmg is the polynomial multigrid of
+// load step, as output = 1 there; --output=N: after each N-th step (the step
+// of --first-step not counted) and after the last one. --pmg is the
+// polynomial multigrid of
 // tangent_pmg_tet.h with the degrees p, p - 1, ..., 1.
 
 #include <deal.II/base/conditional_ostream.h>
@@ -184,7 +186,7 @@ struct Options
   unsigned int   time_step_halvings   = 6;
   unsigned int   cg_max               = 100000;
   bool           macroscopic          = false;
-  bool           output               = false;
+  unsigned int   output               = 0; // every N-th step, 0: none
   double         amg_adaptive         = 0.;
   bool           amg_timers           = false;
   bool           device_memory        = false;
@@ -1370,7 +1372,10 @@ run(const Options &options, const Material &material, const std::string &materia
       substep    = 0;
       if (options.macroscopic)
         print_macroscopic(load);
-      if (options.output)
+      // steps counted without the one of --first-step
+      const unsigned int regular_step = step - (options.first_step < 1. ? 1 : 0);
+      if (options.output > 0 &&
+          (step == loads.size() || (regular_step > 0 && regular_step % options.output == 0)))
         writer.write(u_on_host(load), step, has_path ? time : load);
     }
   if (!loads.empty())
@@ -1476,7 +1481,12 @@ main(int argc, char *argv[])
       else if (a == "--macroscopic")
         options.macroscopic = true;
       else if (a == "--output")
-        options.output = true;
+        options.output = 1;
+      else if (a.rfind("--output=", 0) == 0)
+        {
+          options.output = std::stoul(a.substr(9));
+          AssertThrow(options.output > 0, ExcMessage("--output=N: N > 0"));
+        }
       else if (a == "--pmg")
         options.pmg = true;
       else if (a == "--tangent=float")
@@ -1656,7 +1666,7 @@ main(int argc, char *argv[])
                 << " [--smoother-eigenvalues] [--smoother-eig-iterations=N] [--smoothing-range=r]"
                 << " [--coarse-tol=tol] [--smoothing-degree=k] [--youngs=E] [--newton-rel=tol]"
                 << " [--newton-abs=tol] [--cg-abs=tol] [--first-step=f] [--extrapolate]"
-                << " [--macroscopic] [--output] [--mesh-scale=s] [--newton-max=N] [--no-damping]"
+                << " [--macroscopic] [--output=N] [--mesh-scale=s] [--newton-max=N] [--no-damping]"
                 << " [--time-step-halvings=N] [--cg-max=N]"
                 << " [--surface-tension=none|constant|wiechert] [--surface-tension-value=gamma]"
                 << " [--surface-tension-id=id] [--surface-tension-tangent=consistent|dead]"
