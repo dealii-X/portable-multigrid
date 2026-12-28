@@ -53,8 +53,9 @@
 //
 // Newton steps are damped as in that driver (--no-damping: J > 0 only); with
 // damping --cg-abs counts only up to 0.1 of Newton's tolerance. A step that
-// fails (J <= 0, no admissible Newton step, Newton not converged, a linear
-// solve of --cg-max=N iterations, default 100000) is repeated as 2, 4, ...
+// fails (J <= 0, no admissible Newton step, Newton not converged or, with
+// damping, less than 5 % off |R| in 5 iterations, a linear solve of
+// --cg-max=N iterations, default 100000) is repeated as 2, 4, ...
 // substeps, at most --time-step-halvings=N times (default 6), as there. --amg-adaptive also
 // rebuilds after a linear solve of 20 or more iterations that is slower than f times the reference.
 //
@@ -1181,6 +1182,8 @@ run(const Options &options, const Material &material, const std::string &materia
       double       previous_norm = 0.;
       bool         converged     = false;
       unsigned int it            = 0;
+      // |R| of the iterations of this step
+      std::vector<double> residual_norms;
       for (; it <= max_newton && !failed; ++it)
         {
           pcout << "  it " << std::setw(2) << it << "  |R| = " << std::scientific
@@ -1195,6 +1198,16 @@ run(const Options &options, const Material &material, const std::string &materia
             {
               pcout << std::endl;
               converged = true;
+              break;
+            }
+          // damped steps that gain less than 5 % in 5 iterations: the step
+          // fails at once (a nearly singular tangent, steps of 1/64 only)
+          residual_norms.push_back(residual_norm);
+          if (options.damping && can_halve && it >= 5 &&
+              residual_norm > 0.95 * residual_norms[it - 5])
+            {
+              pcout << std::endl << "  Newton stagnates" << std::endl;
+              failed = true;
               break;
             }
 
