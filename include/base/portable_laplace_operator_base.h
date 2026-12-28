@@ -54,6 +54,76 @@ namespace Portable
     virtual value_type
     el(const types::global_dof_index row, const types::global_dof_index col) const = 0;
 
+    // Whether vmult_chebyshev_update() is available (see
+    // Portable::PreconditionChebyshevFused). Default false.
+    virtual bool
+    supports_vmult_chebyshev_update() const
+    {
+      return false;
+    }
+
+    // One step of a Chebyshev iteration with the matrix-vector product fused
+    // into the vector update, for all locally owned i:
+    //   x_old[i] <- factor2 * (P^{-1} (rhs - A x))[i]
+    //               + (1 + factor1) * x[i] - factor1 * x_old[i],
+    // the last term only with use_old (otherwise x_old is not read). P^{-1}
+    // is the point Jacobi with *diagonal_inverse, or with diagonal_inverse
+    // == nullptr the block Jacobi of apply_block_jacobi().
+    virtual void
+    vmult_chebyshev_update(VectorType       &x_old,
+                           const VectorType &x,
+                           const VectorType &rhs,
+                           const VectorType *diagonal_inverse,
+                           const value_type  factor1,
+                           const value_type  factor2,
+                           const bool        use_old) const
+    {
+      (void)x_old;
+      (void)x;
+      (void)rhs;
+      (void)diagonal_inverse;
+      (void)factor1;
+      (void)factor2;
+      (void)use_old;
+      AssertThrow(false, ExcNotImplemented());
+    }
+
+    // Whether vmult_residual_and_restrict() is available. Default false.
+    virtual bool
+    supports_residual_restriction() const
+    {
+      return false;
+    }
+
+    // coarse += R (rhs - A solution), with the restriction R of the transfer
+    // to the next coarser level, in a single pass (the residual is not stored)
+    virtual void
+    vmult_residual_and_restrict(VectorType       &coarse,
+                                const VectorType &rhs,
+                                const VectorType &solution) const
+    {
+      (void)coarse;
+      (void)rhs;
+      (void)solution;
+      AssertThrow(false, ExcNotImplemented());
+    }
+
+    // Whether apply_block_jacobi() is available. Default false.
+    virtual bool
+    supports_block_jacobi() const
+    {
+      return false;
+    }
+
+    // dst = P^{-1} src with an element-wise block-Jacobi preconditioner P
+    virtual void
+    apply_block_jacobi(VectorType &dst, const VectorType &src) const
+    {
+      (void)dst;
+      (void)src;
+      AssertThrow(false, ExcNotImplemented());
+    }
+
     // get_dof_handler(), get_colored_graph(), get_vector_partitioner() and
     // use_overlap_communication_computation() are inherited from
     // OperatorInfoBase<dim>.

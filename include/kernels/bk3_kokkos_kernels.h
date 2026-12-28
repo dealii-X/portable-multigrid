@@ -91,7 +91,134 @@ namespace BK3
 
     // Launches on `exec` and returns without fencing; the caller fences
     // before any host or MPI access to d_out.
-    template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+    // The default last step of KokkosKernelAbstracted(): distribute the cell
+    // results to the destination vector
+    struct NoEpilogue
+    {
+      static constexpr bool active = false;
+    };
+
+    // Residual and polynomial restriction fused into KokkosKernelAbstracted()
+    // instead of the distribution of A_K x_K (as ExaDG's restrict_residual()):
+    // with R = P^T and the cell prolongation P_K = P_1d x P_1d x P_1d,
+    //   coarse += R (rhs - A x) = sum_K S_c^T P_K^T (m_K o rhs_K - A_K x_K),
+    // where A_K x_K is the unassembled cell result on the unconstrained rows
+    // (all rows of the cell, ghost rows included), and the mask m_K is 1 for
+    // the one cell that reads a locally owned unconstrained DoF of rhs, 0
+    // otherwise. prolongation(i * nf + j): fine node j of coarse function i
+    // in 1D; coarse_dofs(i, cell): coarse DoF of lexicographic index i,
+    // invalid for constrained ones. dim == 3.
+    template <int nf, int nc, typename Number>
+    struct PRestrictionEpilogue
+    {
+      static constexpr bool active = true;
+
+      const Number                                                     *rhs    = nullptr;
+      Number                                                           *coarse = nullptr;
+      Kokkos::View<Number **, MemorySpace::Default::kokkos_space>       mask;
+      Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space> coarse_dofs;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>        prolongation;
+
+      // values: the cell results, cell e at values + e * nf^3; scratch: two
+      // regions of n_per_batch * scratch_stride entries
+      template <typename Member>
+      KOKKOS_INLINE_FUNCTION void
+      operator()(const Member          &team_member,
+                 Number                *values,
+                 Number                *scratch,
+                 const DoFIndicesView  &dof_indices,
+                 const CellRangeIdView &cell_range_ids,
+                 const int              batch_index,
+                 const int              n_per_batch,
+                 const int              c_n,
+                 const int              thread_id,
+                 const int              block_size,
+                 const int              scratch_stride) const
+      {
+        constexpr int nf2 = nf * nf, nf3 = nf2 * nf, nc2 = nc * nc, nc3 = nc2 * nc;
+        static_assert(nf2 * nc <= nf3 && nf * nc2 <= nf3, "Scratch size");
+
+        const auto cell_of = [&](const int e)
+        {
+          unsigned int cell = batch_index * n_per_batch + e;
+          if (cell_range_ids.size() > 0)
+            cell = cell_range_ids(cell);
+          return cell;
+        };
+        const Number *P = prolongation.data();
+
+        // v = m o rhs - A_K x_K on the unconstrained rows
+        for (int tid = thread_id; tid < c_n * nf3; tid += block_size)
+          {
+            const int          e    = tid / nf3;
+            const int          l    = tid % nf3;
+            const unsigned int cell = cell_of(e);
+            const unsigned int dof  = dof_indices(l, cell);
+            Number             v    = 0;
+            if (dof != numbers::invalid_unsigned_int)
+              {
+                const Number m = mask(l, cell);
+                v              = (m != Number(0) ? m * rhs[dof] : Number(0)) - values[tid];
+              }
+            values[tid] = v;
+          }
+        team_member.team_barrier();
+
+        // x: t1[(k nf + j) nc + a] = sum_i P[a nf + i] v[(k nf + j) nf + i]
+        for (int tid = thread_id; tid < c_n * nf2 * nc; tid += block_size)
+          {
+            const int     e  = tid / (nf2 * nc);
+            const int     r  = tid % (nf2 * nc);
+            const int     a  = r % nc;
+            const int     kj = r / nc;
+            const Number *v  = values + e * nf3 + kj * nf;
+            Number        sum = 0;
+            for (int i = 0; i < nf; ++i)
+              sum += P[a * nf + i] * v[i];
+            scratch[e * scratch_stride + r] = sum;
+          }
+        team_member.team_barrier();
+
+        // y: t2[(k nc + b) nc + a] = sum_j P[b nf + j] t1[(k nf + j) nc + a]
+        for (int tid = thread_id; tid < c_n * nf * nc2; tid += block_size)
+          {
+            const int     e   = tid / (nf * nc2);
+            const int     r   = tid % (nf * nc2);
+            const int     a   = r % nc;
+            const int     b   = (r / nc) % nc;
+            const int     k   = r / nc2;
+            const Number *t1  = scratch + e * scratch_stride + k * nf * nc + a;
+            Number        sum = 0;
+            for (int j = 0; j < nf; ++j)
+              sum += P[b * nf + j] * t1[j * nc];
+            scratch[(n_per_batch + e) * scratch_stride + r] = sum;
+          }
+        team_member.team_barrier();
+
+        // z and the sum into the coarse vector
+        for (int tid = thread_id; tid < c_n * nc3; tid += block_size)
+          {
+            const int     e   = tid / nc3;
+            const int     r   = tid % nc3;
+            const int     ab  = r % nc2;
+            const int     c   = r / nc2;
+            const Number *t2  = scratch + (n_per_batch + e) * scratch_stride + ab;
+            Number        sum = 0;
+            for (int k = 0; k < nf; ++k)
+              sum += P[c * nf + k] * t2[k * nc2];
+            const unsigned int coarse_dof = coarse_dofs(r, cell_of(e));
+            if (coarse_dof != numbers::invalid_unsigned_int)
+              Kokkos::atomic_add(&coarse[coarse_dof], sum);
+          }
+        team_member.team_barrier();
+      }
+    };
+
+    template <int dim,
+              int fe_degree,
+              int n_q_points_1d,
+              typename Number,
+              typename Epilogue = NoEpilogue>
     void
     KokkosKernelAbstracted(const ExecutionSpace    &exec,
                            const DeviceView<Number> d_shape_values,
@@ -104,7 +231,8 @@ namespace BK3
                            const unsigned int       n_blocks       = numbers::invalid_unsigned_int,
                            const unsigned int    threads_per_block = numbers::invalid_unsigned_int,
                            const unsigned int    n_cells_per_batch = numbers::invalid_unsigned_int,
-                           const CellRangeIdView cell_range_ids    = CellRangeIdView())
+                           const CellRangeIdView cell_range_ids    = CellRangeIdView(),
+                           const Epilogue        epilogue          = Epilogue())
     {
       if (n_cells == 0)
         return;
@@ -236,7 +364,24 @@ namespace BK3
                   fe_eval.integrate_values(s_values, s_values, s_gradients);
                 }
 
-                // 6. distribute dof values from shared memory to global memory
+                // 6. distribute dof values from shared memory to global memory,
+                // or the fused last step (s_gradients is free here)
+                if constexpr (Epilogue::active)
+                  {
+                    static_assert(dim == 3, "Epilogues need dim == 3");
+                    epilogue(team_member,
+                             s_values,
+                             s_gradients,
+                             dof_indices,
+                             cell_range_ids,
+                             batchIdx,
+                             nelmtPerBatch,
+                             c_nelmtPerBatch,
+                             threadIdx,
+                             blockSize,
+                             n_quad_points_total);
+                  }
+                else
                 {
                   Custom::Parallel::distribute_local_to_global<dim, n_local_dofs_1d>(
                     team_member,
