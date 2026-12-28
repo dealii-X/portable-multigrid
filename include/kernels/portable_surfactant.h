@@ -39,6 +39,15 @@ namespace Portable
                                                    const Tensor<1, dim, Number> &N,
                                                    const Tensor<2, dim, Number> &H);
 
+  // the positive semi-definite part of (d^2||n*||/dF^2) : H:
+  // ||n*|| n (x) F^-1 m, m = (I - n (x) n) F^-T H^T n, so that
+  // G : result = ||n*|| m(G) . m(H)
+  template <int dim, typename Number>
+  DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+                      area_ratio_second_derivative_positive_part(const Tensor<2, dim, Number> &grad_u,
+                                                                 const Tensor<1, dim, Number> &N,
+                                                                 const Tensor<2, dim, Number> &H);
+
 
 
   // the history of a surfactant face: relative concentration Gamma and
@@ -331,6 +340,80 @@ namespace Portable
     for (unsigned int d = 0; d < dim; ++d)
       norm_sq += n_star[d] * n_star[d];
     return Kokkos::sqrt(norm_sq);
+  }
+
+
+
+  template <int dim, typename Number>
+  DEAL_II_HOST_DEVICE Tensor<2, dim, Number>
+                      area_ratio_second_derivative_positive_part(const Tensor<2, dim, Number> &grad_u,
+                                                                 const Tensor<1, dim, Number> &N,
+                                                                 const Tensor<2, dim, Number> &H)
+  {
+    static_assert(dim == 2 || dim == 3, "area_ratio_second_derivative_positive_part: dim 2 or 3");
+    Tensor<2, dim, Number> F = grad_u;
+    for (unsigned int d = 0; d < dim; ++d)
+      F[d][d] += Number(1.);
+
+    // cof(F) = det(F) F^-T
+    Number cof[dim][dim];
+    if constexpr (dim == 2)
+      {
+        cof[0][0] = F[1][1];
+        cof[0][1] = -F[1][0];
+        cof[1][0] = -F[0][1];
+        cof[1][1] = F[0][0];
+      }
+    else
+      {
+        for (unsigned int r = 0; r < 3; ++r)
+          for (unsigned int c = 0; c < 3; ++c)
+            cof[r][c] = F[(r + 1) % 3][(c + 1) % 3] * F[(r + 2) % 3][(c + 2) % 3] -
+                        F[(r + 1) % 3][(c + 2) % 3] * F[(r + 2) % 3][(c + 1) % 3];
+      }
+    Number det = 0., a = 0., n[dim], H_n[dim], m[dim];
+    for (unsigned int d = 0; d < dim; ++d)
+      det += F[0][d] * cof[0][d];
+    for (unsigned int d = 0; d < dim; ++d)
+      {
+        n[d] = 0.;
+        for (unsigned int e = 0; e < dim; ++e)
+          n[d] += cof[d][e] * N[e];
+        a += n[d] * n[d];
+      }
+    a = Kokkos::sqrt(a);
+    for (unsigned int d = 0; d < dim; ++d)
+      n[d] /= a;
+
+    for (unsigned int e = 0; e < dim; ++e)
+      {
+        H_n[e] = 0.;
+        for (unsigned int c = 0; c < dim; ++c)
+          H_n[e] += H[c][e] * n[c];
+      }
+    Number along = 0.;
+    for (unsigned int d = 0; d < dim; ++d)
+      {
+        m[d] = 0.;
+        for (unsigned int e = 0; e < dim; ++e)
+          m[d] += cof[d][e] * H_n[e];
+        m[d] /= det;
+        along += m[d] * n[d];
+      }
+    for (unsigned int d = 0; d < dim; ++d)
+      m[d] -= along * n[d];
+
+    Tensor<2, dim, Number> result;
+    for (unsigned int e = 0; e < dim; ++e)
+      {
+        Number s = 0.;
+        for (unsigned int d = 0; d < dim; ++d)
+          s += cof[d][e] * m[d];
+        s *= a / det;
+        for (unsigned int c = 0; c < dim; ++c)
+          result[c][e] = n[c] * s;
+      }
+    return result;
   }
 
 
