@@ -1,0 +1,17 @@
+
+DEAL:0::dim = 2, degree = 1
+DEAL:0::surfactant faces: 4
+DEAL:0::constant gamma: diagonal OK
+DEAL:0::Wiechert: diagonal OK
+DEAL:0::dim = 2, degree = 2
+DEAL:0::surfactant faces: 4
+DEAL:0::constant gamma: diagonal OK
+DEAL:0::Wiechert: diagonal OK
+DEAL:0::dim = 3, degree = 1
+DEAL:0::surfactant faces: 8
+DEAL:0::constant gamma: diagonal OK
+DEAL:0::Wiechert: diagonal OK
+DEAL:0::dim = 3, degree = 2
+DEAL:0::surfactant faces: 8
+DEAL:0::constant gamma: diagonal OK
+DEAL:0::Wiechert: diagonal OK
