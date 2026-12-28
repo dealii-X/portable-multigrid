@@ -421,6 +421,9 @@ namespace Portable
                     ExcNotImplemented());
 
         const unsigned int n_q_face = Utilities::pow(quadrature.size(), dim - 1);
+        const unsigned int n_q_1d   = quadrature.size();
+
+        constexpr int symmetric_tensor_dim = (dim * (dim + 1)) / 2;
 
         face_values_at_quads = Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>(
           Kokkos::view_alloc("face_values_at_quads", Kokkos::WithoutInitializing),
@@ -498,11 +501,23 @@ namespace Portable
           Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
             Kokkos::view_alloc("normal_inner_face", Kokkos::WithoutInitializing),
             n_inner * dim * n_q_face);
+        piola_inner_face = Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>(
+          Kokkos::view_alloc("piola_inner_face", Kokkos::WithoutInitializing),
+            n_inner * dim * dim * n_q_face);
+        jacobians_gradient_inner_face =  Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("jacobians_gradient_inner_face", Kokkos::WithoutInitializing),
+            n_inner * dim * symmetric_tensor_dim * n_q_face);
+        inverse_jacobians_transpose_inner_face = Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("inverse_jacobians_transpose_inner_face", Kokkos::WithoutInitializing),
+            n_inner * dim * dim * n_q_face);
+        inverse_jacobian_determinant_inner_face = Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("inverse_jacobian_determinant_inner_face", Kokkos::WithoutInitializing),
+            n_inner * n_q_face);
+            
         jacobians_times_normal_boundary_face =
           Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
             Kokkos::view_alloc("jacobians_times_normal_boundary_face", Kokkos::WithoutInitializing),
             n_boundary * dim * n_q_face);
-        
         jxw_boundary_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
           Kokkos::view_alloc("jxw_boundary_face", Kokkos::WithoutInitializing),
           n_boundary * n_q_face);
@@ -514,21 +529,44 @@ namespace Portable
           Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
             Kokkos::view_alloc("normal_boundary_face", Kokkos::WithoutInitializing),
             n_boundary * dim * n_q_face);
+        piola_boundary_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("piola_boundary_face", Kokkos::WithoutInitializing),
+            n_boundary * dim * dim * n_q_face);
+        jacobians_gradient_boundary_face =  Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("jacobians_gradient_boundary_face", Kokkos::WithoutInitializing),
+            n_boundary * dim * symmetric_tensor_dim * n_q_face);
+        inverse_jacobians_transpose_boundary_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("inverse_jacobians_transpose_boundary_face", Kokkos::WithoutInitializing),
+            n_boundary * dim * dim * n_q_face);
+        inverse_jacobian_determinant_boundary_face = Kokkos::View<Number *, MemorySpace::Default::kokkos_space>(
+            Kokkos::view_alloc("inverse_jacobian_determinant_boundary_face", Kokkos::WithoutInitializing),
+            n_boundary * n_q_face);
+            
 
-        auto jtn_inner_host = Kokkos::create_mirror_view(jacobians_times_normal_inner_face);
-        auto jxw_inner_host = Kokkos::create_mirror_view(jxw_inner_face);
-        auto pen_inner_host = Kokkos::create_mirror_view(penalty_parameters_inner_face);
-        auto n_inner_host   = Kokkos::create_mirror_view(normal_inner_face);
-        auto jtn_bdry_host  = Kokkos::create_mirror_view(jacobians_times_normal_boundary_face);
-        auto jxw_bdry_host  = Kokkos::create_mirror_view(jxw_boundary_face);
-        auto pen_bdry_host  = Kokkos::create_mirror_view(penalty_parameters_boundary_face);
-        auto n_bdry_host    = Kokkos::create_mirror_view(normal_boundary_face);
+        auto jtn_inner_host                                 = Kokkos::create_mirror_view(jacobians_times_normal_inner_face);
+        auto jxw_inner_host                                 = Kokkos::create_mirror_view(jxw_inner_face);
+        auto pen_inner_host                                 = Kokkos::create_mirror_view(penalty_parameters_inner_face);
+        auto n_inner_host                                   = Kokkos::create_mirror_view(normal_inner_face);
+        auto inverse_jacobian_determinant_inner_face_host   = Kokkos::create_mirror_view(inverse_jacobian_determinant_inner_face);
+        auto piola_inner_face_host                          = Kokkos::create_mirror_view(piola_inner_face);
+        auto inverse_jacobians_transpose_inner_face_host    = Kokkos::create_mirror_view(inverse_jacobians_transpose_inner_face);
+        auto jacobians_gradient_inner_face_host             = Kokkos::create_mirror_view(jacobians_gradient_inner_face);
+        auto jtn_bdry_host                                  = Kokkos::create_mirror_view(jacobians_times_normal_boundary_face);
+        auto jxw_bdry_host                                  = Kokkos::create_mirror_view(jxw_boundary_face);
+        auto pen_bdry_host                                  = Kokkos::create_mirror_view(penalty_parameters_boundary_face);
+        auto n_bdry_host                                    = Kokkos::create_mirror_view(normal_boundary_face);
+        auto inverse_jacobian_determinant_bdry_face_host    = Kokkos::create_mirror_view(inverse_jacobian_determinant_boundary_face);
+        auto piola_bdry_face_host                           = Kokkos::create_mirror_view(piola_boundary_face);
+        auto inverse_jacobians_transpose_bdry_face_host = Kokkos::create_mirror_view(inverse_jacobians_transpose_boundary_face);
+        auto jacobians_gradient_bdry_face_host          = Kokkos::create_mirror_view(jacobians_gradient_boundary_face);
+        
 
         const unsigned int degree        = dof_handler.get_fe().degree;
         const double       degree_factor = std::max(degree, 1u) * (degree + 1.);
 
         const Quadrature<dim - 1> face_quadrature(quadrature);
-        const UpdateFlags flags = update_jacobians | update_normal_vectors | update_JxW_values;
+        const UpdateFlags flags = update_jacobians | update_normal_vectors | update_jacobian_grads |
+        update_inverse_jacobians | update_JxW_values;
         FEFaceValues<dim> fe_face_values(mapping, dof_handler.get_fe(), face_quadrature, flags);
         FEFaceValues<dim> fe_face_values_neighbor(mapping,
                                                   dof_handler.get_fe(),
@@ -548,19 +586,53 @@ namespace Portable
 
             for (unsigned int q = 0; q < n_q_face; ++q)
               {
-                const Tensor<1, dim> normal = fe_face_values.normal_vector(q);
+                const unsigned int qd = (dim == 3 && info[2] / 2 == 1) ? 
+                  q / n_q_1d + n_q_1d * (q % n_q_1d) : q;
+                const Tensor<1, dim> normal = fe_face_values.normal_vector(qd);
                 const Tensor<1, dim> m_minus =
-                  inverse_jacobian_times_normal(fe_face_values, normal, q);
+                  inverse_jacobian_times_normal(fe_face_values, normal, qd);
                 const Tensor<1, dim> m_plus =
-                  inverse_jacobian_times_normal(fe_face_values_neighbor, normal, q);
+                  inverse_jacobian_times_normal(fe_face_values_neighbor, normal, qd);
 
-                jxw_inner_host(f * n_q_face + q, 0) = fe_face_values.JxW(q);
-                jxw_inner_host(f * n_q_face + q, 1) = fe_face_values_neighbor.JxW(q);
+                const auto jacobian = fe_face_values.jacobian(qd);
+                const auto det = jacobian.determinant();
+                const auto jacobian_plus = fe_face_values_neighbor.jacobian(qd);
+                const auto det_plus = jacobian_plus.determinant();
+
+
+                const DerivativeForm<2, dim, dim> jacobian_gradient = fe_face_values.jacobian_grad(qd);
+                const DerivativeForm<1, dim, dim> inv_jacobian_transpose = transpose(fe_face_values.inverse_jacobian(qd));
+                const DerivativeForm<2, dim, dim> jacobian_gradient_plus = fe_face_values_neighbor.jacobian_grad(qd);
+                const DerivativeForm<1, dim, dim> inv_jacobian_transpose_plus = transpose(fe_face_values_neighbor.inverse_jacobian(qd));
+
+                jxw_inner_host(f * n_q_face + q, 0) = fe_face_values.JxW(qd);
+                jxw_inner_host(f * n_q_face + q, 1) = fe_face_values_neighbor.JxW(qd);
+                inverse_jacobian_determinant_inner_face_host(f * n_q_face + q, 0) = 1. / det;
+                inverse_jacobian_determinant_inner_face_host(f * n_q_face + q, 1) = 1. / det_plus;
+
+
+                unsigned int index = 0;
                 for (unsigned int d = 0; d < dim; ++d)
                   {
                     jtn_inner_host((f * dim + d) * n_q_face + q, 0) = m_minus[d];
                     jtn_inner_host((f * dim + d) * n_q_face + q, 1) = m_plus[d];
                     n_inner_host((f * dim + d) * n_q_face + q) = normal[d];
+                    for (unsigned int d1 = 0; d1 < dim; ++d1)
+                      {
+                        piola_inner_face_host(((f * dim + d) * dim + d1) * n_q_face + q, 0) = jacobian[d][d1]/det;
+                        piola_inner_face_host(((f * dim + d) * dim + d1) * n_q_face + q, 1) = jacobian_plus[d][d1]/det_plus;  
+                        inverse_jacobians_transpose_inner_face_host(((f * dim + d) * dim + d1) * n_q_face + q, 0) = 
+                          inv_jacobian_transpose[d][d1];
+                        inverse_jacobians_transpose_inner_face_host(((f * dim + d) * dim + d1) * n_q_face + q, 1) = 
+                          inv_jacobian_transpose_plus[d][d1];
+                        for (unsigned int d2 = d1; d2 < dim; ++d2)
+                          {
+                            const std::size_t i = (f * dim * symmetric_tensor_dim + index) * n_q_face + q;
+                            jacobians_gradient_inner_face_host(i, 0) = jacobian_gradient[d][d1][d2];
+                            jacobians_gradient_inner_face_host(i, 1) = jacobian_gradient_plus[d][d1][d2];
+                            ++index;
+                          }
+                      }
                   }
                 if (q == 0)
                   pen_inner_host(f) = (m_minus.norm() + m_plus.norm()) * degree_factor;
@@ -574,15 +646,37 @@ namespace Portable
 
             for (unsigned int q = 0; q < n_q_face; ++q)
               {
-                const Tensor<1, dim> normal = fe_face_values.normal_vector(q);
+                const unsigned int qd = (dim == 3 && info[2] / 2 == 1) ? 
+                  q / n_q_1d + n_q_1d * (q % n_q_1d) : q;
+                const Tensor<1, dim> normal = fe_face_values.normal_vector(qd);
                 const Tensor<1, dim> m =
-                  inverse_jacobian_times_normal(fe_face_values, normal, q);
+                  inverse_jacobian_times_normal(fe_face_values, normal, qd);
+                
+                const auto jacobian = fe_face_values.jacobian(qd);
+                const auto det = jacobian.determinant();
 
-                jxw_bdry_host(f * n_q_face + q) = fe_face_values.JxW(q);
+                const DerivativeForm<2, dim, dim> jacobian_gradient = fe_face_values.jacobian_grad(qd);
+                const DerivativeForm<1, dim, dim> inv_jacobian_transpose = transpose(fe_face_values.inverse_jacobian(qd));
+
+                jxw_bdry_host(f * n_q_face + q) = fe_face_values.JxW(qd);
+                inverse_jacobian_determinant_bdry_face_host(f * n_q_face + q) = 1. / det;
+                unsigned int index = 0;
                 for (unsigned int d = 0; d < dim; ++d)
                 {
                   jtn_bdry_host((f * dim + d) * n_q_face + q) = m[d];
                   n_bdry_host((f * dim + d) * n_q_face + q) = normal[d];
+                  for (unsigned int d1 = 0; d1 < dim; ++d1)
+                    {
+                      piola_bdry_face_host(((f * dim + d) * dim + d1) * n_q_face + q) = jacobian[d][d1]/det;
+                      inverse_jacobians_transpose_bdry_face_host(((f * dim + d) * dim + d1) * n_q_face + q) = 
+                          inv_jacobian_transpose[d][d1];
+                      for (unsigned int d2 = d1; d2 < dim; ++d2)
+                      {
+                        jacobians_gradient_bdry_face_host((f * dim * symmetric_tensor_dim + index) * n_q_face + q) =
+                          jacobian_gradient[d][d1][d2];
+                        ++index;
+                      }
+                    }
                 }
                 if (q == 0)
                   pen_bdry_host(f) = 2. * m.norm() * degree_factor;
@@ -593,11 +687,19 @@ namespace Portable
         Kokkos::deep_copy(jxw_inner_face, jxw_inner_host);
         Kokkos::deep_copy(penalty_parameters_inner_face, pen_inner_host);
         Kokkos::deep_copy(normal_inner_face, n_inner_host);
+        Kokkos::deep_copy(piola_inner_face, piola_inner_face_host);
         Kokkos::deep_copy(jacobians_times_normal_boundary_face, jtn_bdry_host);
         Kokkos::deep_copy(jxw_boundary_face, jxw_bdry_host);
         Kokkos::deep_copy(penalty_parameters_boundary_face, pen_bdry_host);
         Kokkos::deep_copy(normal_boundary_face, n_bdry_host);
-
+        Kokkos::deep_copy(piola_boundary_face, piola_bdry_face_host);
+        Kokkos::deep_copy(inverse_jacobian_determinant_inner_face, inverse_jacobian_determinant_inner_face_host);
+        Kokkos::deep_copy(inverse_jacobian_determinant_boundary_face, inverse_jacobian_determinant_bdry_face_host);
+        Kokkos::deep_copy(inverse_jacobians_transpose_inner_face, inverse_jacobians_transpose_inner_face_host);
+        Kokkos::deep_copy(jacobians_gradient_inner_face, jacobians_gradient_inner_face_host);
+        Kokkos::deep_copy(inverse_jacobians_transpose_boundary_face, inverse_jacobians_transpose_bdry_face_host);
+        Kokkos::deep_copy(jacobians_gradient_boundary_face, jacobians_gradient_bdry_face_host);
+        
         cell_piola =
           DeviceVector<Number>(Kokkos::view_alloc("cell_piola", Kokkos::WithoutInitializing),
                                std::size_t(n_cells) * dim * dim);
@@ -640,18 +742,27 @@ namespace Portable
                                                   Kokkos::WithoutInitializing),
                                n_cells * symmetric_tensor_dim * n_q_points);
         
+        cell_jacobians_gradient =
+          DeviceVector<Number>(Kokkos::view_alloc("cell_jacobians_gradient",
+                                                  Kokkos::WithoutInitializing),
+                               n_cells * dim * symmetric_tensor_dim * n_q_points);
+        
         cell_inverse_jacobian_determinant =
           DeviceVector<Number>(Kokkos::view_alloc("inverse_determinants", 
                                                   Kokkos::WithoutInitializing),
                                n_cells * n_q_points);
-
+        
+        quadrature_weights = 
+          DeviceVector<Number>(Kokkos::view_alloc("quadrature_weights", 
+                                                  Kokkos::WithoutInitializing),
+                               n_cells * n_q_points);
         cell_inverse_jacobians_transpose =
           DeviceVector<Number>(Kokkos::view_alloc("inverse_jacobian_transpose",
                                                   Kokkos::WithoutInitializing),
                                n_cells * dim * dim * n_q_points);
 
-        cell_inverse_jacobians =
-          DeviceVector<Number>(Kokkos::view_alloc("inverse_jacobian", Kokkos::WithoutInitializing),
+        cell_jacobians =
+          DeviceVector<Number>(Kokkos::view_alloc("jacobian", Kokkos::WithoutInitializing),
                                n_cells * dim * dim * n_q_points);
 
         auto geometric_tensor_mass_host = Kokkos::create_mirror_view(geometric_tensor_mass);
@@ -659,12 +770,18 @@ namespace Portable
         auto geometric_tensor_stiffness_host =
           Kokkos::create_mirror_view(geometric_tensor_stiffness);
 
+        auto cell_jacobians_gradient_host =
+          Kokkos::create_mirror_view(cell_jacobians_gradient);
+
         auto inverse_jacobian_determinant_host =
           Kokkos::create_mirror_view(cell_inverse_jacobian_determinant);
+        
+        auto quadrature_weights_host =
+          Kokkos::create_mirror_view(quadrature_weights);
 
         auto inverse_jacobian_transpose_host =
           Kokkos::create_mirror_view(cell_inverse_jacobians_transpose);
-        auto inverse_jacobian_host = Kokkos::create_mirror_view(cell_inverse_jacobians);
+        auto jacobian_host = Kokkos::create_mirror_view(cell_jacobians);
 
         // build tensor product quadrature
         Quadrature<dim> quadrature(quadrature_1d);
@@ -690,6 +807,7 @@ namespace Portable
                   {
                     const DerivativeForm<1, dim, dim> jacobian     = fe_values.jacobian(q);
                     const DerivativeForm<1, dim, dim> inv_jacobian = fe_values.inverse_jacobian(q);
+                    const DerivativeForm<2, dim, dim> jacobian_gradient = fe_values.jacobian_grad(q);
 
                     const DerivativeForm<1, dim, dim> inv_jacobian_transpose =
                       transpose(inv_jacobian);
@@ -730,20 +848,33 @@ namespace Portable
                           }
                         for (int d2 = 0; d2 < dim; ++d2)
                           {
-                            for (int k = 0; k < dim; ++k)
-                              {
-                                inverse_jacobian_host(cell_counter * dim * dim * n_q_points +
-                                                      (d1 * dim + d2) * n_q_points + q) =
-                                  inv_jacobian[d1][d2];
+                            jacobian_host(cell_counter * dim * dim * n_q_points +
+                                                  (d1 * dim + d2) * n_q_points + q) =
+                              jacobian[d1][d2];
 
-                                inverse_jacobian_transpose_host(cell_counter * dim * dim *
-                                                                  n_q_points +
-                                                                (d1 * dim + d2) * n_q_points + q) =
-                                  inv_jacobian_transpose[d1][d2];
+                            inverse_jacobian_transpose_host(cell_counter * dim * dim *
+                                                              n_q_points +
+                                                            (d1 * dim + d2) * n_q_points + q) =
+                              inv_jacobian_transpose[d1][d2];
+                          }
+                      }
+
+                      index = 0;
+                      for (int sd = 0; sd < dim; ++sd)
+                      {
+                        for (int d1 = 0; d1 < dim; ++d1)
+                          {
+                            for (int d2 = d1; d2 < dim; ++d2)
+                              {
+                                cell_jacobians_gradient_host(
+                                  cell_counter * dim * symmetric_tensor_dim * n_q_points +
+                                  index * n_q_points + q) = jacobian_gradient[sd][d1][d2];
+                                ++index;
                               }
                           }
                       }
                       inverse_jacobian_determinant_host(cell_counter * n_q_points + q) = 1. / determinant;
+                      quadrature_weights_host(cell_counter * n_q_points + q) = quad_weights[q];
 
 
                     // for (unsigned int c = 0; c < symmetric_tensor_dim; ++c)
@@ -764,12 +895,16 @@ namespace Portable
         Kokkos::fence();
         Kokkos::deep_copy(geometric_tensor_stiffness, geometric_tensor_stiffness_host);
         Kokkos::fence();
+        Kokkos::deep_copy(cell_jacobians_gradient, cell_jacobians_gradient_host);
+        Kokkos::fence();
         Kokkos::deep_copy(cell_inverse_jacobian_determinant, inverse_jacobian_determinant_host);
+        Kokkos::fence();
+        Kokkos::deep_copy(quadrature_weights, quadrature_weights_host);
         Kokkos::fence();
 
         Kokkos::deep_copy(cell_inverse_jacobians_transpose, inverse_jacobian_transpose_host);
         Kokkos::fence();
-        Kokkos::deep_copy(cell_inverse_jacobians, inverse_jacobian_host);
+        Kokkos::deep_copy(cell_jacobians, jacobian_host);
         Kokkos::fence();
       }
 
@@ -835,7 +970,11 @@ namespace Portable
                                                          shape_info[0].shape_gradients_collocation,
                                                          geometric_tensor_mass,
                                                          geometric_tensor_stiffness,
+                                                         cell_jacobians,
+                                                         cell_inverse_jacobians_transpose,
+                                                         cell_jacobians_gradient,
                                                          cell_inverse_jacobian_determinant,
+                                                         quadrature_weights,
                                                          src_device,
                                                          src_speed_device,
                                                          dst_device,
@@ -856,9 +995,13 @@ namespace Portable
 
           compute_faces_abstracted<dim, n_q, Number, 2>("rt_compute_inner_faces_abstracted",
                                                         shape_info[0].shape_gradients_collocation,
-                                                        cell_piola,
+                                                        //cell_piola,
+                                                        piola_inner_face,
+                                                        inverse_jacobian_determinant_inner_face,
                                                         jacobians_times_normal_inner_face,
                                                         jxw_inner_face,
+                                                        jacobians_gradient_inner_face,
+                                                        inverse_jacobians_transpose_inner_face,
                                                         normal_inner_face,
                                                         penalty_parameters_inner_face,
                                                         face_values_at_quads,
@@ -874,9 +1017,13 @@ namespace Portable
                                                         launch);
           compute_faces_abstracted<dim, n_q, Number, 1>("rt_compute_boundary_faces_abstracted",
                                                         shape_info[0].shape_gradients_collocation,
-                                                        cell_piola,
+                                                        //cell_piola,
+                                                        piola_boundary_face,
+                                                        inverse_jacobian_determinant_boundary_face,
                                                         jacobians_times_normal_boundary_face,
                                                         jxw_boundary_face,
+                                                        jacobians_gradient_boundary_face,
+                                                        inverse_jacobians_transpose_boundary_face,
                                                         normal_boundary_face,
                                                         penalty_parameters_boundary_face,
                                                         face_values_at_quads,
@@ -956,11 +1103,13 @@ namespace Portable
 
       DeviceVector<Number> geometric_tensor_mass;
       DeviceVector<Number> geometric_tensor_stiffness;
+      DeviceVector<Number> cell_jacobians_gradient;
       
 
       DeviceVector<Number> cell_inverse_jacobians_transpose;
-      DeviceVector<Number> cell_inverse_jacobians;
-      DeviceVector<Number> cell_inverse_jacobian_determinant;   // 1 / det J per cell (affine)
+      DeviceVector<Number> cell_jacobians;
+      DeviceVector<Number> cell_inverse_jacobian_determinant;
+      DeviceVector<Number> quadrature_weights;
 
       // std::array<std::vector<std::array<Number, 2>>, 2> interpolate_quad_to_boundary;
 
@@ -986,12 +1135,29 @@ namespace Portable
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space>    penalty_parameters_inner_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
         normal_inner_face;
+      Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space>
+        piola_inner_face;
+      Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> 
+        jacobians_gradient_inner_face;
+      Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> 
+        inverse_jacobians_transpose_inner_face;
+      Kokkos::View<Number *[2], MemorySpace::Default::kokkos_space> 
+        inverse_jacobian_determinant_inner_face;
+
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
         jacobians_times_normal_boundary_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space> jxw_boundary_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space> penalty_parameters_boundary_face;
       Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
         normal_boundary_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space>
+        piola_boundary_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space> 
+        jacobians_gradient_boundary_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space> 
+        inverse_jacobians_transpose_boundary_face;
+      Kokkos::View<Number *, MemorySpace::Default::kokkos_space> 
+        inverse_jacobian_determinant_boundary_face;
 
       // Piola matrix J / det J per cell, row-major
       DeviceVector<Number> cell_piola;

@@ -219,13 +219,17 @@ namespace Portable
       const DeviceView<Number> co_shape_gradients,
       const DeviceView<Number> geometric_tensor_mass,
       const DeviceView<Number> geometric_tensor_stiffness,
+      const DeviceView<Number> jacobian,
+      const DeviceView<Number> jacobian_inverse_transpose,
+      const DeviceView<Number> gradient_jacobian,
       const DeviceView <Number> cell_inverse_jacobian_determinant,
+      const DeviceView <Number> quadrature_weights,
       const DeviceView<Number> vector_in,
       const DeviceView<Number> speed_in,
       DeviceView<Number>       vector_out,
       const DoFIndicesView     dof_indices,
       const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>
-        interpolate_quad_to_boundary,
+                         interpolate_quad_to_boundary,
       const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space> face_values_at_quads,
       const Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>
                          face_speed_values_at_quads,
@@ -359,7 +363,7 @@ namespace Portable
                                                          threadIdx,
                                                          blockSize);
 
-              // dofs -> quadrature points, the gradient slots as scratch
+              // dofs -> quadrature points (for the value field), the gradient slots as scratch
               vector_values<dim, n_t, n_q, true>(team_member,
                                                  s_shape_values_normal,
                                                  s_shape_values_tangential,
@@ -370,7 +374,7 @@ namespace Portable
                                                  c_nelmtPerBatch,
                                                  threadIdx,
                                                  blockSize);
-              // dofs -> quadrature points, the gradient slots as scratch
+              // dofs -> quadrature points (for the convective speed), the gradient slots as scratch
               vector_values<dim, n_t, n_q, true>(team_member,
                                                  s_shape_values_normal,
                                                  s_shape_values_tangential,
@@ -420,28 +424,107 @@ namespace Portable
                     geometric_tensor_mass.data() +
                     static_cast<std::size_t>(first_cell + tid / n_q_total) * n_sym * n_q_total +
                     tid % n_q_total;
+
+                  const Number *tensor_stiffness =
+                    geometric_tensor_stiffness.data() +
+                    static_cast<std::size_t>(first_cell + tid / n_q_total) * n_sym * n_q_total +
+                    tid % n_q_total;
                   
                   const Number inverse_jacobian_determinant =
                         cell_inverse_jacobian_determinant[static_cast<std::size_t>(first_cell + tid / n_q_total) 
                                                   * n_q_total + tid % n_q_total];
+                  const Number quad_weight =
+                        quadrature_weights[static_cast<std::size_t>(first_cell + tid / n_q_total) 
+                                                  * n_q_total + tid % n_q_total];
+                  const Number *tensor_gradient_jacobian = gradient_jacobian.data() + 
+                    static_cast<std::size_t>(first_cell + tid / n_q_total) * dim * n_sym * n_q_total +
+                    tid % n_q_total;
+                  
+                  const Number *tensor_jacobian_inverse_transpose =
+                    jacobian_inverse_transpose.data() + 
+                    static_cast<std::size_t>(first_cell + tid / n_q_total) * dim * dim * n_q_total +
+                    tid % n_q_total;
+                  const Number *tensor_jacobian = 
+                    jacobian.data() + 
+                    static_cast<std::size_t>(first_cell + tid / n_q_total) * dim * dim * n_q_total +
+                    tid % n_q_total; 
 
-                  Number G[dim][dim];
+                  //Unwrapping necessary Jacobians and related tensors
+                  Number G[dim][dim], J[dim][dim], J_inv_transpose[dim][dim],
+                      gradJ[dim][dim][dim], J_inv_transpose_gradJ[dim], G_stiff[dim][dim];
                   for (int d1 = 0, s = 0; d1 < dim; ++d1)
                     for (int d2 = d1; d2 < dim; ++d2, ++s)
                       {
                         G[d1][d2] = tensor[s * n_q_total];
                         G[d2][d1] = G[d1][d2];
-                      }
 
-                  Number value[dim], gradient[dim][dim], speed[dim], outer_product[dim][dim];
+                        G_stiff[d1][d2] = tensor_stiffness[s * n_q_total];
+                        G_stiff[d2][d1] = G_stiff[d1][d2];
+                      }
+                  for (int d1 = 0; d1 < dim; ++d1)
+                    for (int d2 = 0; d2 < dim; ++d2)
+                    {
+                      J[d1][d2] = tensor_jacobian[(d1 * dim + d2) * n_q_total];
+                      J_inv_transpose[d1][d2] = tensor_jacobian_inverse_transpose[(d1 * dim +d2) * n_q_total];
+                    }
+                  for (int c = 0, s = 0; c < dim; ++c)
+                    for (int d1 = 0; d1 < dim; ++d1)
+                      for (int d2 = d1; d2 < dim; ++d2, ++s)
+                      {
+                        gradJ[c][d1][d2] = tensor_gradient_jacobian[s * n_q_total];
+                        gradJ[c][d2][d1] = gradJ[c][d1][d2];
+                      }
+                  for (int c = 0; c < dim; ++c)
+                    {
+                      J_inv_transpose_gradJ[c] = 0;
+                      for (int d1 = 0; d1 < dim; ++d1)
+                        for (int d2 = 0; d2 < dim; ++d2)
+                          J_inv_transpose_gradJ[c] += J_inv_transpose[d1][d2] * gradJ[d1][d2][c];
+                    }
+                  Number value[dim], gradient[dim][dim], speed[dim], outer_product[dim][dim],
+                      gradient_temp[dim][dim];
+                  Number value_temp[dim], geometric_tensor_2Dtemp[dim][dim], geometric_tensor_temp[dim],
+                      gradJtU[dim][dim], JtU[dim];
                   for (int c = 0; c < dim; ++c)
                     {
                       value[c] = s_values[c * slot + tid];
                       speed[c] = s_speeds[c * slot + tid];
+                      geometric_tensor_temp[c] = 0;
+                      value_temp[c] = value[c];
+                      JtU[c] = 0;
                       for (int d = 0; d < dim; ++d)
+                      {
                         gradient[c][d] = factor_laplace * s_gradients[(c * dim + d) * slot + tid];
+                        //value[c] -= gradient[c][d] * J_inv_transpose_gradJ[d];
+                        gradient_temp[c][d] = 0;
+                        geometric_tensor_2Dtemp[c][d] = 0;
+                        gradJtU[c][d] = 0;
+                      }
                     }
                   
+                  for (int c = 0; c < dim; ++c)
+                    for (int d = 0; d < dim; ++d)
+                    {
+                      geometric_tensor_temp[c] += J_inv_transpose_gradJ[d] *
+                        G_stiff[d][c]; 
+                      
+                      JtU[c] += J[c][d] * value_temp[d];
+                      for (int k = 0; k < dim; ++k)
+                      {
+                        gradient_temp[c][d] += gradient[k][d] * J[c][k];
+                        gradJtU[c][d] += gradJ[c][k][d] * value_temp[k];
+                      }
+                    }
+                  for (int c = 0; c < dim; ++c)
+                    for (int d = 0; d < dim; ++d)
+                    {
+
+                      for (int k = 0; k < dim; ++k)
+                      {
+                        geometric_tensor_2Dtemp[c][d] += 
+                          gradJtU[c][k] * G_stiff[k][d];
+                      }
+                    } 
                   for (int c = 0; c < dim; ++c)
                     {
                       Number sum = 0, sum_c = 0;
@@ -456,7 +539,32 @@ namespace Portable
                         {
                           Number sum_d = 0;
                           for (int k = 0; k < dim; ++k)
+                          {
                             sum_d += G[c][k] * gradient[k][d];
+                            sum_d -= factor_laplace * geometric_tensor_temp[d] * G[c][k] 
+                              * value_temp[k];
+                            sum_d += factor_laplace * J[k][c] * geometric_tensor_2Dtemp[k][d] * 
+                              inverse_jacobian_determinant * quad_weight; 
+                            //Adding terms coming from the Laplace operator with general mesh
+                            s_values[c * slot + tid] -= G[c][k] * gradient[k][d] *
+                              J_inv_transpose_gradJ[d]; 
+                            s_values[c * slot + tid] += gradient_temp[d][k] * gradJ[d][c][k] * 
+                              inverse_jacobian_determinant * quad_weight;
+                            s_values[c * slot + tid] += factor_laplace * geometric_tensor_2Dtemp[d][k] * 
+                              (-J_inv_transpose_gradJ[k] * J[d][c] + gradJ[d][c][k]) * 
+                              inverse_jacobian_determinant * quad_weight;
+                            s_values[c * slot + tid] += factor_laplace * G[k][c] * value_temp[k] * 
+                              geometric_tensor_temp[d] * J_inv_transpose_gradJ[d];
+                            s_values[c * slot + tid] -= factor_laplace * gradJ[k][c][d] * JtU[k] *
+                              geometric_tensor_temp[d] * inverse_jacobian_determinant * quad_weight;
+                            
+                            //Adding terms coming from convective operator with general mesh
+                            s_values[c * slot + tid] -= JtU[d] * speed[k] * gradJ[d][c][k] *
+                              inverse_jacobian_determinant * inverse_jacobian_determinant * quad_weight;
+                            s_values[c * slot + tid] += G[d][c] * J_inv_transpose_gradJ[k] *
+                              value_temp[d] * speed[k] * inverse_jacobian_determinant;
+                            
+                          }
                           s_gradients[(c * dim + d) * slot + tid] = sum_d;
                           outer_product[c][d] = 
                                 -sum_c * speed[d] * inverse_jacobian_determinant;
@@ -511,9 +619,12 @@ namespace Portable
     compute_faces_abstracted(
       const char                                                      *label,
       const DeviceView<Number>                                         co_shape_gradients,
-      const DeviceView<Number>                                         cell_piola,
+      const GeometryView                                               piola_face,
+      const GeometryView                                               det_J_inv,
       const GeometryView                                               jacobians_times_normal,
       const GeometryView                                               jxw_values,
+      const GeometryView                                               gradJ,
+      const GeometryView                                               J_inv_T,
       const FaceView                                                   normals,
       const Kokkos::View<Number *, MemorySpace::Default::kokkos_space> penalty_parameters,
       Kokkos::View<Number ***, MemorySpace::Default::kokkos_space>     face_values_at_quads,
@@ -539,6 +650,7 @@ namespace Portable
       constexpr int n_scratch_arrays = n_sides * dim * dim;
 
       const int nelmt = n_faces;
+      constexpr int n_sym                = (dim * (dim + 1)) / 2;
 
       const BK3::DG::LaunchParameters launch =
         BK3::DG::launch_parameters<Number>(nelmt,
@@ -625,13 +737,15 @@ namespace Portable
                   const int normal_direction = face_info(f, 2) / 2;
 
                   Number u[n_sides][dim], w[n_sides][dim], normal_derivative[n_sides][dim], piola[n_sides][dim][dim],
-                    jac_per_n[n_sides][dim], jxw[n_sides], normal[n_sides][dim], lambdas[n_sides], uxwxn[n_sides][dim];
+                    jac_per_n[n_sides][dim], jxw[n_sides], normal[n_sides][dim], lambdas[n_sides], uxwxn[n_sides][dim],
+                    gradj[n_sides][dim][dim][dim], inv_transp_j[n_sides][dim][dim], det_inv[n_sides], J_invTxgradJxJInvn[n_sides];
 
                   for (int s = 0; s < n_sides; ++s)
                     {
                       const std::size_t cell = face_info(f, s);
 
                       jxw[s] = BK3::DG::side_entry(jxw_values, std::size_t(f) * n_q_face + m, s);
+                      det_inv[s] = BK3::DG::side_entry(det_J_inv, std::size_t(f) * n_q_face + m, s);
                       for (int d = 0; d < dim; ++d)
                         {
                           jac_per_n[s][d] =
@@ -642,13 +756,25 @@ namespace Portable
                             BK3::DG::side_entry(normals, 
                                                 (std::size_t(f) * dim + d) * n_q_face + m, s);
                         }
+                      int index = 0;
                       for (int i = 0; i < dim; ++i)
                         for (int j = 0; j < dim; ++j)
-                          piola[s][i][j] = cell_piola[(cell * dim + i) * dim + j];
-
-                      Number u_ref[dim], w_ref[dim], normal_derivative_ref[dim];
+                        {
+                          piola[s][i][j] = BK3::DG::side_entry(piola_face, ((std::size_t(f) * dim + i) * dim + j) * n_q_face + m, s);
+                          inv_transp_j[s][i][j] = BK3::DG::side_entry(J_inv_T, 
+                            ((std::size_t(f) * dim + i) * dim + j) * n_q_face + m, s);
+                          for (int k = j; k < dim; ++k)
+                            {
+                              const Number v = BK3::DG::side_entry(gradJ, (std::size_t(f) * dim * n_sym + index) * n_q_face + m, s);
+                              gradj[s][i][j][k] = v;
+                              gradj[s][i][k][j] = v;
+                              ++index;
+                            }
+                        }
+                      Number u_ref[dim], w_ref[dim], normal_derivative_ref[dim], J_inv_TxgradJ[dim], gradJxU[dim][dim];
                       for (int c = 0; c < dim; ++c)
                         {
+                          Number sum = 0; 
                           const int i = (s * dim + c) * block + tid;
 
                           u_ref[c] = s_values[i];
@@ -666,10 +792,21 @@ namespace Portable
                           for (int t = 0; t < dim - 1; ++t)
                             normal_derivative_ref[c] += s_tangential[t * component_stride + i] *
                                                         jac_per_n[s][t + (t >= normal_direction)];
+                          for (int d = 0; d < dim; ++d)
+                          {
+                            gradJxU[c][d] = 0;
+                            for (int k = 0; k<dim; ++k)
+                            {
+                              sum += inv_transp_j[s][d][k] * gradj[s][d][k][c];
+                            }
+                          }
+                          J_inv_TxgradJ[c] = sum;
                         }
                       lambdas[s] = 0;
+                      J_invTxgradJxJInvn[s] = 0;
                       for (int c = 0; c < dim; ++c)
                         {
+                          J_invTxgradJxJInvn[s] += J_inv_TxgradJ[c] * jac_per_n[s][c];
                           u[s][c]                 = 0;
                           w[s][c]                 = 0;
                           normal_derivative[s][c] = 0;
@@ -678,15 +815,22 @@ namespace Portable
                               u[s][c] += piola[s][c][k] * u_ref[k];
                               w[s][c] += piola[s][c][k] * w_ref[k];
                               normal_derivative[s][c] += piola[s][c][k] * normal_derivative_ref[k];
+                              for (int d = 0; d<dim; ++d)
+                              {
+                                gradJxU[c][k] += gradj[s][c][d][k] * u_ref[d];
+                              }
                             }
                             lambdas[s] += w[s][c] * normal[s][c];
                         }
+                      
                       for (int c = 0; c < dim; ++c)
                         {
                           uxwxn[s][c]              = 0;
                           for (int k = 0; k < dim; ++k)
                             {
                               uxwxn[s][c] += u[s][c] * w[s][k] * normal[s][k];
+                              normal_derivative[s][c] += gradJxU[c][k] * jac_per_n[s][k]  * det_inv[s];
+                              normal_derivative[s][c] -= J_inv_TxgradJ[k] * jac_per_n[s][k] * u[s][c];
                             }
                           }
                       lambdas[s] = Kokkos::abs(lambdas[s]);
@@ -723,13 +867,14 @@ namespace Portable
                             average_normal_derivative =
                               dirichlet ? normal_derivative[0][c] : Number(0);
                             average_outer_product_normal = dirichlet ? Number(0) : uxwxn[0][c];
-                          }
+                          }                        
 
                         value_test[c] =
                           factor_laplace * (solution_jump * sigma - average_normal_derivative)
                           + average_outer_product_normal + lambda * solution_jump;
                         normal_test[c] = -factor_laplace * Number(0.5) * solution_jump;
                       }
+
                   }
 
                   // to the reference test functions: transposed Piola, JxW
@@ -740,6 +885,7 @@ namespace Portable
                       for (int c = 0; c < dim; ++c)
                         {
                           Number value_ref = 0, normal_ref = 0;
+
                           for (int k = 0; k < dim; ++k)
                             {
                               value_ref += piola[s][k][c] * value_test[k];
@@ -747,7 +893,17 @@ namespace Portable
                             }
                           value_ref *= (s == 0 ? 1 : -1) * jxw[s];
                           normal_ref *= jxw[s];
-
+                          
+                          Number sum  = 0;
+                          for (int d = 0; d <  dim; ++d)
+                            {
+                              for (int k = 0; k < dim; ++k)
+                                {
+                                  sum += normal_test[k] * gradj[s][k][c][d] * jac_per_n[s][d] * det_inv[s];
+                                }
+                              sum -= normal_test[d] * J_invTxgradJxJInvn[s] * piola[s][d][c];
+                            }
+                          value_ref  += sum * jxw[s];
                           const int i = (s * dim + c) * block + tid;
 
                           s_values[i] = value_ref;
