@@ -17,10 +17,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 
 #include "base/portable_laplace_operator_base.h"
+#include "kernels/laplace_dg_cell_centric_kernel.h"
 #include "kernels/laplace_dg_diagonal_kernel.h"
 #include "kernels/laplace_dg_kokkos_kernels.h"
 #include "kernels/laplace_dg_kokkos_kernels_abstracted.h"
@@ -144,7 +146,13 @@ namespace Portable
     exchange_face_traces_start() const;
 
     void
-    exchange_face_traces_finish() const;
+    exchange_face_traces_finish(const bool unpack = true) const;
+
+    // the second half of exchange_face_traces_start(): post the MPI messages
+    // of the packed send buffer. Public because nvcc rejects a KOKKOS_LAMBDA
+    // inside a private member function (in start())
+    void
+    post_face_trace_messages() const;
 
     // rhs_i = value * integral of phi_i over the owned cells, 0 on the
     // constrained DoFs; requires AdditionalData::axis_aligned_cells
@@ -174,6 +182,23 @@ namespace Portable
 
     bool
     get_overlap_in_vmult() const;
+
+    // Evaluate vmult() in a single cell-centric kernel (each cell computes
+    // its cell and face integrals, reading the DoFs of its neighbors, see
+    // BK3::DG::compute_cell_centric()) instead of the cell, face and
+    // distribute kernels. n_cells_per_batch cells per team, 0 selects a
+    // default. With neighbors on other MPI ranks, the traces of the faces to
+    // them are computed from the DoFs (BK3::DG::compute_face_traces()) and
+    // exchanged; with set_overlap_in_vmult(), the cells without such faces
+    // are computed while the traces are in flight. Only for dim == 3.
+    // Default false.
+    void
+    set_cell_centric(const bool         cell_centric,
+                     const unsigned int n_cells_per_batch = 0,
+                     const unsigned int threads_per_cell  = 0);
+
+    bool
+    get_cell_centric() const;
 
 
   private:
@@ -253,6 +278,23 @@ namespace Portable
     unsigned int                                            n_owned_inner_faces = 0;
 
     bool overlap_in_vmult = false;
+
+    // see set_cell_centric()
+    bool                  cell_centric                   = false;
+    unsigned int          cell_centric_n_cells_per_batch = 0;
+    unsigned int          cell_centric_threads_per_cell  = 0;
+    BK3::DG::CellFaceView cell_faces;
+    // the DoFs of each owned cell are contiguous and unconstrained
+    bool cell_dofs_contiguous = false;
+
+    // cells of the cell-centric kernel: those without a face to a cell of
+    // another rank first, the n_owned_cells - n_interior_cells others last
+    Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space> cell_list;
+    unsigned int                                                     n_interior_cells = 0;
+
+    // fill cell_faces from face_info_cpu and receive_faces, and cell_list
+    void
+    setup_cell_faces();
 
     // the MPI requests between exchange_face_traces_start() and _finish()
     mutable std::vector<MPI_Request> trace_requests;
@@ -423,6 +465,13 @@ namespace Portable
     face_info_cpu          = other.face_info_cpu;
     n_owned_inner_faces    = other.n_owned_inner_faces;
     overlap_in_vmult       = other.overlap_in_vmult;
+    cell_centric           = other.cell_centric;
+    cell_centric_n_cells_per_batch = other.cell_centric_n_cells_per_batch;
+    cell_centric_threads_per_cell  = other.cell_centric_threads_per_cell;
+    cell_faces             = other.cell_faces;
+    cell_list              = other.cell_list;
+    n_interior_cells       = other.n_interior_cells;
+    cell_dofs_contiguous   = other.cell_dofs_contiguous;
     face_info              = other.face_info;
     trace_partitioner      = other.trace_partitioner;
     send_faces             = other.send_faces;
@@ -578,6 +627,101 @@ namespace Portable
     const unsigned int n_cells          = n_owned_cells;
     const unsigned int n_inner_faces    = face_info_cpu[0].size();
     const unsigned int n_boundary_faces = face_info_cpu[1].size();
+
+    // single cell-centric kernel, see set_cell_centric()
+    if constexpr (!abstracted_kernels && dim == 3 && fe_degree + 1 <= n_q_points_1d)
+      if (cell_centric)
+        {
+          constexpr int nm = fe_degree + 1;
+
+          // the faces to cells of other ranks: compute the own traces from
+          // the DoFs and post the messages
+          const bool exchange = ghost_exchange_on && send_faces.extent(0) > 0;
+          if (exchange)
+            {
+              BK3::DG::compute_face_traces<dim, nm, n_q_points_1d, Number>(
+                shape_data.shape_values,
+                interpolate_quad_to_boundary,
+                src_device,
+                dof_indices,
+                send_faces,
+                trace_send_buffer,
+                cell_dofs_contiguous);
+              post_face_trace_messages();
+            }
+
+          // with overlap, the cells without faces to other ranks while the
+          // traces are in flight, the others after they arrived
+          const bool overlap_cells = exchange && overlap_in_vmult && computation_on;
+
+          if (computation_on && n_cells > 0)
+            {
+              constexpr int nm = fe_degree + 1;
+              constexpr int bytes_per_cell =
+                BK3::DG::cell_centric_scratch_per_cell<nm, n_q_points_1d>() * sizeof(Number);
+              constexpr int bytes_shared =
+                BK3::DG::cell_centric_scratch_shared<nm, n_q_points_1d>() * sizeof(Number);
+              const unsigned int batch =
+                cell_centric_n_cells_per_batch > 0 ?
+                  cell_centric_n_cells_per_batch :
+                  std::max(1, (32768 - bytes_shared) / bytes_per_cell);
+
+              const unsigned int threads = cell_centric_threads_per_cell > 0 ?
+                                             cell_centric_threads_per_cell :
+                                             n_q_points_1d * n_q_points_1d;
+
+              const auto run = [&](const unsigned int first,
+                                   const unsigned int count,
+                                   const bool         fence)
+              {
+                BK3::DG::compute_cell_centric<dim, nm, n_q_points_1d, Number>(
+                  shape_data.shape_values,
+                  shape_data.shape_gradients_collocation,
+                  geometric_transformation_symmetric_cell,
+                  src_device,
+                  dst_device,
+                  interpolate_quad_to_boundary,
+                  dof_indices,
+                  cell_faces,
+                  jacobians_times_normal_inner_face,
+                  jxw_inner_face,
+                  penalty_parameters_inner_face,
+                  jacobians_times_normal_boundary_face,
+                  jxw_boundary_face,
+                  penalty_parameters_boundary_face,
+                  trace_receive_buffer,
+                  cell_list,
+                  first,
+                  count,
+                  batch,
+                  threads,
+                  cell_dofs_contiguous,
+                  fence);
+              };
+
+              if (overlap_cells)
+                {
+                  // MPI_Waitall while the interior cells run, the copy of the
+                  // receive buffer (without device-aware MPI) and the
+                  // remaining cells in the same execution space instance
+                  run(0, n_interior_cells, /*fence*/ false);
+                  exchange_face_traces_finish(/*unpack*/ false);
+                  run(n_interior_cells, n_cells - n_interior_cells, /*fence*/ true);
+                }
+              else
+                {
+                  if (exchange)
+                    exchange_face_traces_finish(/*unpack*/ false);
+                  run(0, n_cells, /*fence*/ true);
+                }
+            }
+          else if (exchange)
+            exchange_face_traces_finish(/*unpack*/ false);
+
+          if (ghost_exchange_on)
+            copy_constrained_values(src, dst);
+          return;
+        }
 
     if (computation_on && n_cells > 0)
       {
@@ -832,9 +976,19 @@ namespace Portable
         });
     }
 
-    // the send buffer is complete and the last unpack has read the receive
-    // buffer, before MPI uses them
-    exec.fence();
+    post_face_trace_messages();
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::post_face_trace_messages() const
+  {
+    if (send_faces.extent(0) == 0)
+      return;
+
+    // the send buffer is complete and the last kernel reading the receive
+    // buffer (unpack or cell-centric kernel) has finished, before MPI uses them
+    Kokkos::fence();
 
 #ifdef DEAL_II_MPI_WITH_DEVICE_SUPPORT
     const Number *send_ptr    = trace_send_buffer.data();
@@ -872,7 +1026,8 @@ namespace Portable
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
   void
-  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::exchange_face_traces_finish() const
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::exchange_face_traces_finish(
+    const bool unpack) const
   {
     const std::size_t n_faces = receive_faces.extent(0);
     if (n_faces == 0)
@@ -890,9 +1045,11 @@ namespace Portable
     trace_requests.clear();
 
 #ifndef DEAL_II_MPI_WITH_DEVICE_SUPPORT
-    Kokkos::deep_copy(trace_receive_buffer, trace_receive_buffer_host);
+    Kokkos::deep_copy(exec, trace_receive_buffer, trace_receive_buffer_host);
 #endif
 
+    // the cell-centric kernel reads the receive buffer directly
+    if (unpack)
     {
       const auto faces  = receive_faces;
       const auto buffer = trace_receive_buffer;
@@ -1942,6 +2099,147 @@ namespace Portable
   LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_overlap_in_vmult() const
   {
     return overlap_in_vmult;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::set_cell_centric(
+    const bool         cell_centric,
+    const unsigned int n_cells_per_batch,
+    const unsigned int threads_per_cell)
+  {
+    if (cell_centric)
+      {
+        AssertThrow(dim == 3 && fe_degree + 1 <= n_q_points_1d,
+                    ExcMessage("The cell-centric vmult needs dim == 3 and "
+                               "n_q_points_1d >= fe_degree + 1."));
+        for (const auto &faces : face_info_cpu)
+          for (const auto &info : faces)
+            AssertThrow(info[4] == 0,
+                        ExcMessage("The cell-centric vmult needs faces in standard "
+                                   "orientation."));
+        setup_cell_faces();
+      }
+    this->cell_centric                   = cell_centric;
+    this->cell_centric_n_cells_per_batch = n_cells_per_batch;
+    this->cell_centric_threads_per_cell  = threads_per_cell;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  bool
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::get_cell_centric() const
+  {
+    return cell_centric;
+  }
+
+  template <int dim, int fe_degree, int n_q_points_1d, typename Number>
+  void
+  LaplaceOperatorDG<dim, fe_degree, n_q_points_1d, Number>::setup_cell_faces()
+  {
+    constexpr unsigned int invalid = numbers::invalid_unsigned_int;
+
+    cell_faces = BK3::DG::CellFaceView(Kokkos::view_alloc("cell_faces",
+                                                          Kokkos::WithoutInitializing),
+                                       3,
+                                       2 * dim,
+                                       n_owned_cells);
+    auto cell_faces_host = Kokkos::create_mirror_view(cell_faces);
+    for (unsigned int c = 0; c < n_owned_cells; ++c)
+      for (unsigned int f = 0; f < 2 * dim; ++f)
+        for (unsigned int k = 0; k < 3; ++k)
+          cell_faces_host(k, f, c) = invalid;
+
+    const auto set = [&](const unsigned int cell,
+                         const unsigned int face_no,
+                         const unsigned int entry_0,
+                         const unsigned int entry_1)
+    {
+      AssertThrow(cell < n_owned_cells && face_no < 2 * dim, ExcInternalError());
+      AssertThrow(cell_faces_host(0, face_no, cell) == invalid,
+                  ExcMessage("Face of a cell found twice"));
+      cell_faces_host(0, face_no, cell) = entry_0;
+      cell_faces_host(1, face_no, cell) = entry_1;
+    };
+
+    // inner faces: (face << 2) | side, neighbor (cell << 3) | face number
+    for (unsigned int i = 0; i < face_info_cpu[0].size(); ++i)
+      {
+        const auto &info = face_info_cpu[0][i];
+        AssertThrow(i < (1u << 29) && info[0] < (1u << 28) && info[1] < (1u << 28),
+                    ExcMessage("Too many cells or faces for the cell-centric face table"));
+        set(info[0], info[2], (i << 2) | 0u, (info[1] << 3) | info[3]);
+        if (info[1] < n_owned_cells)
+          set(info[1], info[3], (i << 2) | 1u, (info[0] << 3) | info[2]);
+      }
+    // boundary faces: (face << 2) | 2, boundary id
+    for (unsigned int i = 0; i < face_info_cpu[1].size(); ++i)
+      {
+        const auto &info = face_info_cpu[1][i];
+        set(info[0], info[2], (i << 2) | 2u, info[3]);
+      }
+
+    for (unsigned int c = 0; c < n_owned_cells; ++c)
+      for (unsigned int f = 0; f < 2 * dim; ++f)
+        AssertThrow(cell_faces_host(0, f, c) != invalid,
+                    ExcMessage("Face of a cell without inner or boundary face entry"));
+
+    // faces to ghost cells: block of the ghost's trace in the receive buffer,
+    // receive_faces(block) = (ghost cell, ghost face)
+    {
+      std::map<std::pair<unsigned int, unsigned int>, std::pair<unsigned int, unsigned int>>
+        owned_side;
+      for (const auto &info : face_info_cpu[0])
+        if (info[1] >= n_owned_cells)
+          owned_side[{info[1], info[3]}] = {info[0], info[2]};
+
+      const auto receive_faces_host =
+        Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), receive_faces);
+      AssertThrow(receive_faces_host.extent(0) == owned_side.size(), ExcInternalError());
+      for (unsigned int b = 0; b < receive_faces_host.extent(0); ++b)
+        {
+          const auto it = owned_side.find({receive_faces_host(b, 0), receive_faces_host(b, 1)});
+          AssertThrow(it != owned_side.end(), ExcInternalError());
+          AssertThrow(cell_faces_host(2, it->second.second, it->second.first) == invalid,
+                      ExcInternalError());
+          cell_faces_host(2, it->second.second, it->second.first) = b;
+        }
+    }
+
+    // interior cells first
+    {
+      std::vector<unsigned int> interior, at_rank_boundary;
+      for (unsigned int c = 0; c < n_owned_cells; ++c)
+        {
+          bool remote = false;
+          for (unsigned int f = 0; f < 2 * dim; ++f)
+            remote |= cell_faces_host(2, f, c) != invalid;
+          (remote ? at_rank_boundary : interior).push_back(c);
+        }
+      n_interior_cells = interior.size();
+      interior.insert(interior.end(), at_rank_boundary.begin(), at_rank_boundary.end());
+
+      cell_list = Kokkos::View<unsigned int *, MemorySpace::Default::kokkos_space>(
+        Kokkos::view_alloc("cell_list", Kokkos::WithoutInitializing), n_owned_cells);
+      const auto cell_list_host = Kokkos::create_mirror_view(cell_list);
+      for (unsigned int i = 0; i < n_owned_cells; ++i)
+        cell_list_host(i) = interior[i];
+      Kokkos::deep_copy(cell_list, cell_list_host);
+    }
+
+    Kokkos::deep_copy(cell_faces, cell_faces_host);
+    Kokkos::fence();
+
+    const auto dof_indices_host =
+      Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), dof_indices);
+    cell_dofs_contiguous = true;
+    for (unsigned int c = 0; c < n_owned_cells && cell_dofs_contiguous; ++c)
+      for (unsigned int i = 0; i < n_local_dofs; ++i)
+        if (dof_indices_host(0, c) == numbers::invalid_unsigned_int ||
+            dof_indices_host(i, c) != dof_indices_host(0, c) + i)
+          {
+            cell_dofs_contiguous = false;
+            break;
+          }
   }
 
   template <int dim, int fe_degree, int n_q_points_1d, typename Number>
