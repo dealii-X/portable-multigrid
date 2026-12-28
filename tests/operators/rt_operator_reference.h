@@ -57,6 +57,22 @@ namespace rt_operator_test
 
 
 
+  // smooth non-affine perturbation of [0, 2]^dim, applied before shear():
+  // the cells become general (non-parallelogram) quadrilaterals/hexahedra
+  // with MappingQ(1), so that grad J != 0
+  template <int dim>
+  Point<dim>
+  bend(const Point<dim> &p)
+  {
+    Point<dim> q = p;
+    for (unsigned int d = 0; d < dim; ++d)
+      q[d] += 0.05 * std::sin(0.5 * numbers::PI * p[(d + 1) % dim]) * std::sin(0.5 * numbers::PI * p[d]);
+      //q[d] += 0.05 * std::sin(numbers::PI * p[(d + 1) % dim]) * std::sin(0.5 * numbers::PI * p[d]);
+    return q;
+  }
+
+
+
   // non-constant convective speed, interpolated into the RT space
   template <int dim>
   class SpeedFunction : public Function<dim>
@@ -303,19 +319,23 @@ namespace rt_operator_test
 
   // Portable operator against apply_reference() for a few coefficient
   // pairs; with_convection: speed = SpeedFunction interpolated into the RT
-  // space, otherwise zero (no convective terms)
+  // space, otherwise zero (no convective terms); non_affine: bend() before
+  // shear(), general cells
   template <int dim>
   void
   test(const unsigned int                            degree,
        const bool                                    with_faces,
        const std::vector<std::pair<double, double>> &factors,
-       const bool                                    with_convection = false)
+       const bool                                    with_convection = false,
+       const bool                                    non_affine      = false)
   {
     deallog << "dim = " << dim << ", degree = " << degree << std::endl;
 
     parallel::distributed::Triangulation<dim> tria(MPI_COMM_WORLD);
     GridGenerator::hyper_cube(tria, 0., 2.);
     tria.refine_global(dim == 2 ? 3 : 1);
+    if (non_affine)
+      GridTools::transform(&bend<dim>, tria);
     GridTools::transform(&shear<dim>, tria);
 
     // homogeneous Dirichlet on the faces at x = 0, natural elsewhere
@@ -391,7 +411,8 @@ namespace rt_operator_test
 
         std::ostringstream name;
         name << (with_faces ? "vmult_abstracted(" : "cell_operator_abstracted(") << factor_mass
-             << ", " << factor_laplace << ")" << (with_convection ? " + convection" : "");
+             << ", " << factor_laplace << ")" << (with_convection ? " + convection" : "")
+             << (non_affine ? ", non-affine" : "");
         deformed_mesh_test::report(name.str(),
                                    deformed_mesh_test::relative_l2_difference(dst, dst_ref_device),
                                    1e-12);
