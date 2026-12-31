@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -108,6 +109,28 @@ namespace Portable
     bool
     use_overlap_communication_computation() const override;
 
+    // Set up vmult_residual_and_restrict() for the polynomial restriction to
+    // degree p_coarse on the same mesh (Portable::PolynomialTransfer): the
+    // restriction runs at the end of the cell kernel instead of the
+    // distribution of A_K x_K, see BK3::Parallel::PRestrictionEpilogue.
+    // prolongation_1d and coarse_dofs_per_color as the transfer's (the cells
+    // in the order of this operator's colored graph). dim == 3.
+    template <int p_coarse>
+    void
+    setup_residual_restriction(
+      const Kokkos::View<number *, MemorySpace::Default::kokkos_space> &prolongation_1d,
+      const std::vector<Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space>>
+        &coarse_dofs_per_color);
+
+    bool
+    supports_residual_restriction() const override;
+
+    // coarse += R (rhs - A solution) in one pass of the cell kernel
+    void
+    vmult_residual_and_restrict(VectorType       &coarse,
+                                const VectorType &rhs,
+                                const VectorType &solution) const override;
+
     // With overlap_communication_computation, the cells have the three colors
     // that the transfers to the neighboring levels require, and vmult()
     // overlaps the ghost exchange with the computation. Setting this to false
@@ -188,6 +211,10 @@ namespace Portable
 
     // per color: G[(cell * symmetric_tensor_dim + c) * n_q_points + q]
     std::vector<Kokkos::View<number *, MemorySpace::Default::kokkos_space>> G_tensors;
+
+    // see setup_residual_restriction()
+    std::function<void(VectorType &, const VectorType &, const VectorType &)>
+      residual_restriction;
 
     // per color: JxW[cell * n_q_points + q], used by compute_rhs() only
     std::vector<Kokkos::View<number *, MemorySpace::Default::kokkos_space>> JxW_per_color;
@@ -708,6 +735,129 @@ namespace Portable
       threadsPerBlock);
   }
 
+
+
+  template <int dim, int fe_degree, typename number, int n_q_points_1d>
+  template <int p_coarse>
+  void
+  LaplaceOperatorBK3<dim, fe_degree, number, n_q_points_1d>::setup_residual_restriction(
+    const Kokkos::View<number *, MemorySpace::Default::kokkos_space> &prolongation_1d,
+    const std::vector<Kokkos::View<unsigned int **, MemorySpace::Default::kokkos_space>>
+      &coarse_dofs_per_color)
+  {
+    static_assert(p_coarse >= 1 && p_coarse < fe_degree, "Restriction to a lower degree");
+    constexpr int nf = fe_degree + 1, nc = p_coarse + 1;
+
+    if constexpr (dim == 3)
+      {
+        const unsigned int n_colors = colored_graph.size();
+        AssertDimension(coarse_dofs_per_color.size(), n_colors);
+        AssertDimension(prolongation_1d.extent(0), std::size_t(nf * nc));
+
+        // mask: the first cell (in color order) with a locally owned
+        // unconstrained DoF reads it from the right-hand side
+        const std::size_t n_owned =
+          partitioner ? partitioner->locally_owned_size() : dof_handler->n_dofs();
+        std::vector<char> claimed(n_owned, 0);
+        std::vector<Kokkos::View<number **, MemorySpace::Default::kokkos_space>> masks(n_colors);
+        for (unsigned int color = 0; color < n_colors; ++color)
+          {
+            const unsigned int n_cells = colored_graph[color].size();
+            if (n_cells == 0)
+              continue;
+            AssertDimension(coarse_dofs_per_color[color].extent(1), n_cells);
+            const auto dofs = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                                  dof_indices_per_color[color]);
+            masks[color]    = Kokkos::View<number **, MemorySpace::Default::kokkos_space>(
+              "residual_restriction_mask", n_local_dofs, n_cells);
+            auto mask_host = Kokkos::create_mirror_view(masks[color]);
+            for (unsigned int c = 0; c < n_cells; ++c)
+              for (unsigned int l = 0; l < n_local_dofs; ++l)
+                {
+                  const unsigned int dof = dofs(l, c);
+                  const bool         read =
+                    dof != numbers::invalid_unsigned_int && dof < n_owned && !claimed[dof];
+                  if (read)
+                    claimed[dof] = 1;
+                  mask_host(l, c) = read ? 1 : 0;
+                }
+            Kokkos::deep_copy(masks[color], mask_host);
+          }
+
+        residual_restriction = [this, masks, coarse_dofs_per_color, prolongation_1d](
+                                 VectorType &coarse, const VectorType &rhs, const VectorType &x)
+        {
+          ExecutionSpace exec;
+          const bool     ghosts = partitioner && (partitioner->n_ghost_indices() > 0 ||
+                                              partitioner->n_import_indices() > 0);
+          if (ghosts)
+            x.update_ghost_values();
+
+          DeviceVector<number> src_device(x.get_values(), mpi_local_size(x));
+
+          constexpr bool is_serial =
+            std::is_same<Kokkos::DefaultExecutionSpace, Kokkos::DefaultHostExecutionSpace>::value;
+          const unsigned int numBlocks       = is_serial ? 1u : numbers::invalid_unsigned_int;
+          const unsigned int threadsPerBlock = is_serial ? 1u : numbers::invalid_unsigned_int;
+
+          for (unsigned int color = 0; color < colored_graph.size(); ++color)
+            {
+              const unsigned int n_cells = colored_graph[color].size();
+              if (n_cells == 0)
+                continue;
+              BK3::Parallel::PRestrictionEpilogue<nf, nc, number> epilogue;
+              epilogue.rhs          = rhs.get_values();
+              epilogue.coarse       = coarse.get_values();
+              epilogue.mask         = masks[color];
+              epilogue.coarse_dofs  = coarse_dofs_per_color[color];
+              epilogue.prolongation = prolongation_1d;
+              BK3::Parallel::KokkosKernelAbstracted<dim,
+                                                    fe_degree,
+                                                    n_q_points_1d,
+                                                    number,
+                                                    decltype(epilogue)>(
+                exec,
+                shape_values,
+                co_shape_gradients,
+                G_tensors[color],
+                src_device,
+                src_device, // not written
+                dof_indices_per_color[color],
+                n_cells,
+                numBlocks,
+                threadsPerBlock,
+                numbers::invalid_unsigned_int,
+                BK3::Parallel::CellRangeIdView(),
+                epilogue);
+            }
+          exec.fence();
+          if (ghosts)
+            x.zero_out_ghost_values();
+          coarse.compress(VectorOperation::add);
+        };
+      }
+    else
+      AssertThrow(false, ExcNotImplemented());
+  }
+
+  template <int dim, int fe_degree, typename number, int n_q_points_1d>
+  bool
+  LaplaceOperatorBK3<dim, fe_degree, number, n_q_points_1d>::supports_residual_restriction() const
+  {
+    return static_cast<bool>(residual_restriction);
+  }
+
+  template <int dim, int fe_degree, typename number, int n_q_points_1d>
+  void
+  LaplaceOperatorBK3<dim, fe_degree, number, n_q_points_1d>::vmult_residual_and_restrict(
+    VectorType       &coarse,
+    const VectorType &rhs,
+    const VectorType &solution) const
+  {
+    AssertThrow(supports_residual_restriction(),
+                ExcMessage("Call setup_residual_restriction() first"));
+    residual_restriction(coarse, rhs, solution);
+  }
 
 
   template <int dim, int fe_degree, typename number, int n_q_points_1d>
